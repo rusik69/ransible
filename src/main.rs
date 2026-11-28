@@ -254,6 +254,27 @@ enum Cmd {
         /// Peer IP addresses allowed to set the identity header (repeatable; default: loopback)
         #[arg(long = "proxy-trusted-ip")]
         proxy_trusted_ip: Vec<std::net::IpAddr>,
+        /// OIDC issuer URL (enables "Sign in with SSO"; authorization-code flow with PKCE)
+        #[arg(long)]
+        oidc_issuer: Option<String>,
+        #[arg(long, requires = "oidc_issuer")]
+        oidc_client_id: Option<String>,
+        /// File holding the OIDC client secret (omit for public clients)
+        #[arg(long, requires = "oidc_issuer")]
+        oidc_client_secret_file: Option<PathBuf>,
+        /// Redirect URI registered at the IdP, e.g. https://ransible.example.com/api/v2/auth/oidc/callback/
+        #[arg(long, requires = "oidc_issuer")]
+        oidc_redirect_uri: Option<String>,
+        #[arg(long, default_value = "preferred_username")]
+        oidc_username_claim: String,
+        #[arg(long, default_value = "groups")]
+        oidc_groups_claim: String,
+        /// Members of this group (groups claim) become admins
+        #[arg(long)]
+        oidc_admin_group: Option<String>,
+        /// Members of this group become operators (others are viewers)
+        #[arg(long)]
+        oidc_operator_group: Option<String>,
     },
     /// Run jobs for a ransible server (remote execution node)
     Worker {
@@ -1001,6 +1022,14 @@ fn run() -> Result<i32> {
             proxy_admin_group,
             proxy_operator_group,
             proxy_trusted_ip,
+            oidc_issuer,
+            oidc_client_id,
+            oidc_client_secret_file,
+            oidc_redirect_uri,
+            oidc_username_claim,
+            oidc_groups_claim,
+            oidc_admin_group,
+            oidc_operator_group,
         } => {
             let data_dir = data_dir.unwrap_or_else(|| {
                 PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
@@ -1021,6 +1050,26 @@ fn run() -> Result<i32> {
                 admin_password,
                 max_jobs: max_concurrent_jobs,
                 tls: tls_cert.zip(tls_key),
+                oidc: match oidc_issuer {
+                    Some(issuer) => Some(server::OidcCfg {
+                        issuer,
+                        client_id: oidc_client_id.ok_or_else(|| {
+                            anyhow!("--oidc-client-id is required with --oidc-issuer")
+                        })?,
+                        client_secret: match oidc_client_secret_file {
+                            Some(f) => Some(std::fs::read_to_string(&f)?.trim().to_string()),
+                            None => None,
+                        },
+                        redirect_uri: oidc_redirect_uri.ok_or_else(|| {
+                            anyhow!("--oidc-redirect-uri is required with --oidc-issuer")
+                        })?,
+                        username_claim: oidc_username_claim,
+                        groups_claim: oidc_groups_claim,
+                        admin_group: oidc_admin_group,
+                        operator_group: oidc_operator_group,
+                    }),
+                    None => None,
+                },
                 proxy_auth: proxy_auth_header.map(|header| server::ProxyAuth {
                     header,
                     groups_header: proxy_groups_header,

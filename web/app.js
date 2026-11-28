@@ -96,7 +96,9 @@ function loginView() {
   const f = form([{ name: 'username', label: 'Username' }, { name: 'password', label: 'Password', type: 'password' }]);
   const go = guard(async () => { const r = await api('/auth/login/', { method: 'POST', body: f.get() }); token = r.token; localStorage.setItem('rs_token', token); me = r.user; route(); });
   f.inputs.password.addEventListener('keydown', (e) => e.key === 'Enter' && go());
-  $app.replaceChildren(h('div', { class: 'login' }, h('div', { class: 'card' }, h('h1', {}, h('span', { class: 'brand' }, h('i', {}, 'R')), 'Ransible'), f.el, h('div', { class: 'foot', style: 'margin-top:16px' }, h('button', { class: 'primary', style: 'width:100%', onclick: go }, 'Sign in')))));
+  const sso = h('div', { class: 'sso', hidden: true });
+  fetch('/api/v2/auth/oidc/').then((r) => r.json()).then((o) => { if (o && o.enabled) { sso.hidden = false; sso.replaceChildren(h('a', { class: 'button', href: o.login_url }, 'Sign in with SSO')); } }).catch(() => {});
+  $app.replaceChildren(h('div', { class: 'login' }, h('div', { class: 'card' }, h('h1', {}, h('span', { class: 'brand' }, h('i', {}, 'R')), 'Ransible'), f.el, sso, h('div', { class: 'foot', style: 'margin-top:16px' }, h('button', { class: 'primary', style: 'width:100%', onclick: go }, 'Sign in')))));
 }
 
 // ---------- views ----------

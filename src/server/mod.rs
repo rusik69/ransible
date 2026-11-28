@@ -2,6 +2,8 @@
 mod cron;
 mod db;
 mod jobs;
+mod oidc;
+pub use oidc::OidcCfg;
 mod remote;
 mod survey;
 mod tls;
@@ -115,6 +117,8 @@ impl ProxyAuth {
 #[derive(Clone)]
 pub struct AppState {
     pub proxy: Arc<Option<ProxyAuth>>,
+    pub oidc: Arc<Option<oidc::OidcCfg>>,
+    pub oidc_pending: oidc::PendingMap,
     pub db: Arc<Mutex<Connection>>,
     pub master: Arc<String>,
     pub data_dir: Arc<PathBuf>,
@@ -215,6 +219,7 @@ pub struct Options {
     pub max_jobs: usize,
     pub tls: Option<(PathBuf, PathBuf)>,
     pub proxy_auth: Option<ProxyAuth>,
+    pub oidc: Option<oidc::OidcCfg>,
 }
 
 // ---------- errors ----------
@@ -2237,6 +2242,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v2/job_templates/{id}/github/", post(webhook_github))
         .route("/api/v2/job_templates/{id}/gitlab/", post(webhook_gitlab))
         .route("/api/v2/auth/login/", post(login))
+        .route("/api/v2/auth/oidc/", get(oidc::info))
+        .route("/api/v2/auth/oidc/login/", get(oidc::login))
+        .route("/api/v2/auth/oidc/callback/", get(oidc::callback))
         .route("/api/v2/auth/logout/", post(logout))
         .route("/api/v2/me/", get(me))
         .route("/api/v2/me/password/", post(password_change))
@@ -2316,10 +2324,13 @@ pub fn build_state(
     max_jobs: usize,
     conn: Connection,
     proxy: Option<ProxyAuth>,
+    oidc: Option<oidc::OidcCfg>,
 ) -> Result<AppState> {
     std::fs::create_dir_all(data_dir)?;
     Ok(AppState {
         proxy: Arc::new(proxy),
+        oidc: Arc::new(oidc),
+        oidc_pending: Default::default(),
         db: Arc::new(Mutex::new(conn)),
         master: Arc::new(load_master(data_dir)?),
         data_dir: Arc::new(data_dir.to_path_buf()),
@@ -2416,7 +2427,13 @@ async fn scheduler(st: AppState) {
 pub async fn serve(opts: Options) -> Result<()> {
     std::fs::create_dir_all(&opts.data_dir)?;
     let conn = db::open(&opts.data_dir.join("ransible.db"))?;
-    let st = build_state(&opts.data_dir, opts.max_jobs, conn, opts.proxy_auth.clone())?;
+    let st = build_state(
+        &opts.data_dir,
+        opts.max_jobs,
+        conn,
+        opts.proxy_auth.clone(),
+        opts.oidc.clone(),
+    )?;
     bootstrap_admin(&st, opts.admin_password)?;
     // jobs left running by a previous process cannot be resumed
     {

@@ -2023,3 +2023,119 @@ fn project_update_on_launch_pulls_new_commits() {
     // no manual sync: update_on_launch fetches the new commit
     run("second-version");
 }
+
+#[test]
+fn oidc_login_with_pkce_creates_session_and_maps_groups() {
+    if !curl_ok() || Command::new("python3").arg("--version").output().is_err() {
+        return;
+    }
+    let idp_port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut idp = Command::new("python3")
+        .args(["tests/fixtures/mock_idp.py", &idp_port.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let issuer = format!("http://127.0.0.1:{idp_port}");
+    // wait for the IdP
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(10)
+        && !Command::new("curl")
+            .args(["-sf", &format!("{issuer}/.well-known/openid-configuration")])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let s = start_with(
+        "oidc",
+        &[
+            "--oidc-issuer",
+            &issuer,
+            "--oidc-client-id",
+            "cid",
+            "--oidc-redirect-uri",
+            "http://127.0.0.1/cb",
+            "--oidc-admin-group",
+            "admins",
+        ],
+    );
+    let get = |path: &str| -> String {
+        let o = Command::new("curl")
+            .args(["-s", "-i", "-m", "20", &format!("{}{}", s.base, path)])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    assert_eq!(
+        j(curl(&s, "GET", "/api/v2/auth/oidc/", None, None))["enabled"],
+        true
+    );
+    let r = get("/api/v2/auth/oidc/login/");
+    assert!(r.starts_with("HTTP/1.1 302"), "{r}");
+    let loc = r
+        .lines()
+        .find(|l| l.to_lowercase().starts_with("location:"))
+        .unwrap()
+        .to_string();
+    assert!(
+        loc.contains("code_challenge_method=S256") && loc.contains("code_challenge="),
+        "{loc}"
+    );
+    let param = |k: &str| -> String {
+        let q = loc.split('?').nth(1).unwrap();
+        q.split('&')
+            .find_map(|kv| kv.trim().strip_prefix(&format!("{k}=")))
+            .unwrap()
+            .trim()
+            .to_string()
+    };
+    let (state, nonce) = (param("state"), param("nonce"));
+    // wrong nonce in the id_token -> rejected
+    let r2 = get(&format!(
+        "/api/v2/auth/oidc/callback/?code=c-wrongnonce&state={state}"
+    ));
+    assert!(r2.starts_with("HTTP/1.1 401"), "{r2}");
+    // the state is single use, so start over for the happy path
+    let r = get("/api/v2/auth/oidc/login/");
+    let loc2 = r
+        .lines()
+        .find(|l| l.to_lowercase().starts_with("location:"))
+        .unwrap()
+        .to_string();
+    let p2 = |k: &str| -> String {
+        let q = loc2.split('?').nth(1).unwrap();
+        q.split('&')
+            .find_map(|kv| kv.trim().strip_prefix(&format!("{k}=")))
+            .unwrap()
+            .trim()
+            .to_string()
+    };
+    let _ = nonce;
+    let (state2, nonce2) = (p2("state"), p2("nonce"));
+    let ok = get(&format!(
+        "/api/v2/auth/oidc/callback/?code=c-{nonce2}&state={state2}"
+    ));
+    assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+    let tok = ok
+        .split("setItem('rs_token',\"")
+        .nth(1)
+        .and_then(|t| t.split('"').next())
+        .unwrap()
+        .to_string();
+    let me = j(curl(&s, "GET", "/api/v2/me/", Some(&tok), None));
+    assert_eq!(me["username"], "sso-user", "{me}");
+    assert_eq!(me["role"], "admin", "{me}");
+    // replaying the state fails
+    let again = get(&format!(
+        "/api/v2/auth/oidc/callback/?code=c-{nonce2}&state={state2}"
+    ));
+    assert!(again.starts_with("HTTP/1.1 400"), "{again}");
+    let _ = idp.kill();
+    let _ = idp.wait();
+}
