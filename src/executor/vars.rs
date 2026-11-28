@@ -321,6 +321,12 @@ impl Runner {
                 args.push(a);
             }
         }
+        // per-host connect timeout (`ansible_ssh_timeout` / `ansible_timeout`)
+        if let Some(t) =
+            s(&["ansible_ssh_timeout", "ansible_timeout"]).filter(|t| t.parse::<u32>().is_ok())
+        {
+            args.push(format!("-o ConnectTimeout={t}"));
+        }
         Conn {
             kind,
             local,

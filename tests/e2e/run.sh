@@ -26,7 +26,7 @@ reset() {
     podman rm -f "rt$i" >/dev/null 2>&1
     podman run -d --systemd=always --name "rt$i" -p "$((BASEPORT+i)):22" $IMAGE >/dev/null
   done
-  for i in $(seq 1 $N); do for _ in $(seq 1 30); do ssh -q -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$WORK/key" -p "$((BASEPORT+i))" deploy@127.0.0.1 true 2>/dev/null && break; sleep 1; done; done
+  for i in $(seq 1 $N); do for _ in $(seq 1 90); do ssh -q -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$WORK/key" -p "$((BASEPORT+i))" deploy@127.0.0.1 true 2>/dev/null && break; sleep 1; done; done
 }
 inventory() {
   { echo "[app]"; for i in $(seq 1 $N); do echo "c$i ansible_host=127.0.0.1 ansible_port=$((BASEPORT+i))"; done
@@ -76,7 +76,7 @@ for c in "${cases[@]}"; do
     if [ -z "$r" ]; then ok=0; msgs+=" run$run:ransible-produced-no-recap($(tail -1 "$WORK/$c.ransible.$run.log" | cut -c1-120))"; continue; fi
     cols="3 4 5"; [ "${STRICT:-0}" = 1 ] && cols="2 3 4 5 6"
     for f in $cols; do
-      [ "$(field "$a" $f)" = "$(field "$r" $f)" ] || { ok=0; msgs+=" run$run:col$f-differs"; }
+      [ "$(field "$a" $f)" = "$(field "$r" $f)" ] || { ok=0; msgs+=" run$run:col$f-differs"; [ -n "${E2E_DEBUG:-1}" ] && { echo "--- recap ansible:" >&2; echo "$a" >&2; echo "--- recap ransible:" >&2; echo "$r" >&2; grep -m5 -E "UNREACHABLE|FAILED|fatal" "$WORK/$c.ansible.$run.log" "$WORK/$c.ransible.$run.log" >&2; }; }
     done
   done
   if ! diff -q "$WORK/$c.ansible.snap" "$WORK/$c.ransible.snap" >/dev/null; then ok=0; msgs+=" snapshot-differs"; diff "$WORK/$c.ansible.snap" "$WORK/$c.ransible.snap" | head -40 >&2; fi
