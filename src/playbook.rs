@@ -532,7 +532,53 @@ pub fn load_playbook(path: &Path) -> Result<Vec<Play>> {
             .as_object()
             .ok_or_else(|| anyhow!("play must be a mapping"))?;
         if let Some(Value::String(pb)) = m.get("import_playbook") {
-            plays.extend(load_playbook(&dir.join(pb))?);
+            let mut sub = load_playbook(&dir.join(pb))?;
+            // keywords on the import apply to every imported play
+            let mut kw = Map::new();
+            for k in ["when", "tags"] {
+                if let Some(v) = m.get(k) {
+                    kw.insert(k.into(), v.clone());
+                }
+            }
+            for play in &mut sub {
+                if let Some(Value::Object(iv)) = m.get("vars") {
+                    for (k, v) in iv {
+                        play.vars.entry(k.clone()).or_insert(v.clone());
+                    }
+                }
+                if let Some(t) = kw.get("tags") {
+                    let mut cur = as_list(play.kw.get("tags"));
+                    for x in as_list(Some(t)) {
+                        if !cur.contains(&x) {
+                            cur.push(x);
+                        }
+                    }
+                    play.kw.insert("tags".into(), Value::Array(cur));
+                }
+                if !kw.is_empty() {
+                    apply_inherit(&kw, &mut play.pre_tasks);
+                    apply_inherit(&kw, &mut play.tasks);
+                    apply_inherit(&kw, &mut play.post_tasks);
+                    for r in &mut play.roles {
+                        for (k, v) in &kw {
+                            let mut cur = as_list(r.kw.get(k));
+                            let mut add = as_list(Some(v));
+                            if k == "when" {
+                                add.extend(cur);
+                                cur = add;
+                            } else {
+                                for x in add {
+                                    if !cur.contains(&x) {
+                                        cur.push(x);
+                                    }
+                                }
+                            }
+                            r.kw.insert(k.clone(), Value::Array(cur));
+                        }
+                    }
+                }
+            }
+            plays.extend(sub);
             continue;
         }
         plays.push(parse_play(m, &dir)?);
@@ -602,7 +648,7 @@ fn parse_play(m: &Map<String, Value>, dir: &Path) -> Result<Play> {
     }
     for k in INHERIT
         .iter()
-        .chain(["tags", "when", "max_fail_percentage"].iter())
+        .chain(["tags", "when", "max_fail_percentage", "order"].iter())
     {
         if let Some(v) = m.get(*k) {
             p.kw.insert((*k).into(), v.clone());

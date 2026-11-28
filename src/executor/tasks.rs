@@ -127,7 +127,7 @@ impl Runner {
                 },
             }
         };
-        let args = match self.templar.render_value(&t.args, vars) {
+        let mut args = match self.templar.render_value(&t.args, vars) {
             Ok(v) if v.is_object() => match crate::modules::strip_omit(v) {
                 Value::Object(m) => m,
                 _ => unreachable!(),
@@ -135,6 +135,20 @@ impl Runner {
             Ok(_) => return fail("module arguments must be a mapping".into(), false),
             Err(e) => return fail(format!("{e:#}"), false),
         };
+        // module_defaults: entries keyed by module name (short or FQCN); task args win
+        if let Some(Value::Object(md)) = t.kw.get("module_defaults") {
+            let short = t.module.rsplit('.').next().unwrap_or(&t.module).to_string();
+            for (k, dv) in md {
+                let kshort = k.rsplit('.').next().unwrap_or(k);
+                if (k == &t.module || kshort == short)
+                    && let Ok(Value::Object(d)) = self.templar.render_value(dv, vars)
+                {
+                    for (dk, dval) in d {
+                        args.entry(dk).or_insert(dval);
+                    }
+                }
+            }
+        }
         // connection
         let delegate =
             t.kw.get("delegate_to")
@@ -193,10 +207,9 @@ impl Runner {
                         .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
                 })
                 .unwrap_or(15);
-        let check = if t.kw.get("check_mode").and_then(loose_bool) == Some(false) {
-            false
-        } else {
-            self.opts.check
+        let check = match t.kw.get("check_mode").and_then(loose_bool) {
+            Some(b) => b,
+            None => self.opts.check,
         };
         let diff =
             t.kw.get("diff")
@@ -319,7 +332,12 @@ impl Runner {
                 Some(Ok(b)) => {
                     failed = b;
                     if b && !res.contains_key("msg") {
-                        res.insert("msg".into(), "failed_when condition was True".into());
+                        res.insert(
+                            "msg".into(),
+                            "Task failed: Action failed: A 'failed_when' expression evaluated to 'True'."
+                                .into(),
+                        );
+                        res.insert("failed_when_result".into(), true.into());
                     }
                 }
                 Some(Err(e)) => return fail(format!("{e:#}"), false),
@@ -520,7 +538,15 @@ impl Runner {
                     o => vstr(o),
                 })
             });
+            let label = if no_log && label.is_some() {
+                Some("(censored due to no_log)".to_string())
+            } else {
+                label
+            };
             let mut ev_res = out.res.clone();
+            if no_log {
+                ev_res.insert("_ansible_no_log".into(), true.into());
+            }
             if let Some(d) =
                 t.kw.get("delegate_to")
                     .and_then(|d| self.templar.render_string(&vstr(d), &base_vars).ok())
@@ -566,6 +592,16 @@ impl Runner {
         {
             run.events.push(Event::Message {
                 text: "...ignoring".into(),
+            });
+        }
+        if items.as_ref().is_some_and(|v| v.is_empty()) {
+            run.events.push(Event::HostResult {
+                host: hn.clone(),
+                status: "skipped".into(),
+                module: t.module.clone(),
+                item: None,
+                ignored: false,
+                result: json!({"changed": false, "skipped": true, "skip_reason": "No items in the list"}),
             });
         }
         if items.is_some() && all_skipped && !results.is_empty() {
@@ -664,6 +700,7 @@ impl Runner {
                 ));
             }
         } else if all_skipped && !results.is_empty()
+            || items.as_ref().is_some_and(|v| v.is_empty())
             || (items.is_none() && agg.get("skipped").and_then(|s| s.as_bool()) == Some(true))
         {
             h.stats.skipped += 1;

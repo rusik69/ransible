@@ -70,6 +70,11 @@ pub(super) fn out_to_res(
     r
 }
 
+/// The command text as the user wrote it (`_raw_params`/`cmd`).
+fn cmdline_raw(a: &Args) -> String {
+    st_any(a, &["_raw_params", "cmd"]).unwrap_or_default()
+}
+
 pub(super) fn command(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     let raw = st_any(a, &["_raw_params", "cmd"]);
     let cmdline = if let Some(Value::Array(argv)) = a.get("argv") {
@@ -89,30 +94,60 @@ pub(super) fn command(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         }
     };
     if module != "raw" {
+        let skip = |c: &str, exists: bool| -> Res {
+            let mut r = res(false);
+            let note = if exists {
+                format!("skipped, since {c} exists")
+            } else {
+                format!("skipped, since {c} does not exist")
+            };
+            let msg = if exists {
+                format!("Did not run command since '{c}' exists")
+            } else {
+                format!("Did not run command since '{c}' does not exist")
+            };
+            r.insert(
+                "cmd".into(),
+                if module == "command" {
+                    Value::Array(
+                        split_args(&cmdline_raw(a))
+                            .into_iter()
+                            .map(Value::String)
+                            .collect(),
+                    )
+                } else {
+                    Value::String(cmdline_raw(a))
+                },
+            );
+            r.insert("delta".into(), Value::Null);
+            r.insert("end".into(), Value::Null);
+            r.insert("msg".into(), msg.into());
+            r.insert("rc".into(), 0.into());
+            r.insert("start".into(), Value::Null);
+            r.insert("stderr".into(), "".into());
+            r.insert("stderr_lines".into(), Value::Array(vec![]));
+            r.insert("stdout".into(), note.clone().into());
+            r.insert("stdout_lines".into(), Value::Array(vec![note.into()]));
+            r
+        };
         if let Some(c) = st(a, "creates")
             && ctx.conn.exec(&format!("test -e {}", q(&c)))?.rc == 0
         {
-            let mut r = res(false);
-            r.insert("skipped".into(), true.into());
-            r.insert("msg".into(), format!("skipped, since {c} exists").into());
-            return Ok(r);
+            return Ok(skip(&c, true));
         }
         if let Some(c) = st(a, "removes")
             && ctx.conn.exec(&format!("test -e {}", q(&c)))?.rc != 0
         {
-            let mut r = res(false);
-            r.insert("skipped".into(), true.into());
-            r.insert(
-                "msg".into(),
-                format!("skipped, since {c} does not exist").into(),
-            );
-            return Ok(r);
+            return Ok(skip(&c, false));
         }
     }
     if ctx.check {
         let mut r = res(false);
         r.insert("skipped".into(), true.into());
-        r.insert("msg".into(), "skipped in check mode".into());
+        r.insert(
+            "msg".into(),
+            "Command would have run if not in check mode".into(),
+        );
         return Ok(r);
     }
     let mut full = match st(a, "chdir") {

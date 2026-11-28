@@ -1,0 +1,5 @@
+- hosts: web
+  gather_facts: no
+  tasks:
+    - debug: msg="sub {{ inventory_hostname }} {{ subvar | default('unset') }}"
+      tags: [subtag]

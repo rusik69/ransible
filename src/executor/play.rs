@@ -125,6 +125,29 @@ impl Runner {
             let lim = self.inv.read().unwrap().select(l);
             names.retain(|h| lim.contains(h));
         }
+        match play.kw.get("order").and_then(|o| o.as_str()) {
+            Some("sorted") => names.sort(),
+            Some("reverse_sorted") => {
+                names.sort();
+                names.reverse();
+            }
+            Some("reverse_inventory") => names.reverse(),
+            Some("shuffle") => {
+                // deterministic-enough shuffle without an RNG dependency
+                let seed = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.subsec_nanos() as usize)
+                    .unwrap_or(0);
+                let n = names.len();
+                for i in (1..n).rev() {
+                    names.swap(
+                        i,
+                        (seed.wrapping_mul(2654435761).wrapping_add(i * 40503)) % (i + 1),
+                    );
+                }
+            }
+            _ => {}
+        }
         if names.is_empty() && play.hosts == "localhost" {
             // implicit localhost
             names.push("localhost".into());
@@ -315,12 +338,27 @@ impl Runner {
         let mut start = 0;
         let mut si = 0;
         while start < total {
-            let sz = match play.serial.get(si.min(play.serial.len().saturating_sub(1))) {
+            // serial values may be templated (`serial: "{{ batch }}"`): extra vars, then play vars
+            let raw = play
+                .serial
+                .get(si.min(play.serial.len().saturating_sub(1)))
+                .map(|v| match v {
+                    Value::String(s) if s.contains("{{") => {
+                        let mut vars = play.vars.clone();
+                        vars.extend(self.opts.extra_vars.clone());
+                        self.templar
+                            .render_string(s, &vars)
+                            .map(Value::String)
+                            .unwrap_or_else(|_| v.clone())
+                    }
+                    o => o.clone(),
+                });
+            let sz = match raw.as_ref() {
                 None => total,
                 Some(Value::String(s)) if s.ends_with('%') => {
                     ((total as f64) * s.trim_end_matches('%').parse::<f64>().unwrap_or(100.0)
                         / 100.0)
-                        .ceil()
+                        .floor()
                         .max(1.0) as usize
                 }
                 Some(v) => v

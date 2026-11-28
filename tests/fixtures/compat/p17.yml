@@ -1,0 +1,34 @@
+- import_playbook: sub17.yml
+  vars: {subvar: fromimport}
+- import_playbook: sub17.yml
+  when: false
+- import_playbook: sub17.yml
+  tags: [other]
+- hosts: web
+  gather_facts: no
+  order: reverse_sorted
+  tasks:
+    - name: first
+      debug: msg="1 {{ inventory_hostname }}"
+    - name: second
+      debug: msg="2 {{ inventory_hostname }}"
+    - name: third
+      debug: msg="3 {{ inventory_hostname }} {{ ev | default('noev') }}"
+    - name: unreach
+      debug: msg=unreach-skip
+      ignore_unreachable: true
+- hosts: web
+  gather_facts: no
+  serial: [1, "{{ pct }}"]
+  tasks:
+    - debug: msg="serial {{ inventory_hostname }} {{ ansible_play_batch }}"
+- hosts: web
+  gather_facts: no
+  tasks:
+    - debug: msg=x
+      when: 1 == 2
+    - debug: msg=x
+      loop: [1, 2]
+      when: item == 3
+    - debug: msg=x
+      loop: []

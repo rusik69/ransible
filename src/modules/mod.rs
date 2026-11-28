@@ -446,7 +446,10 @@ mod tests {
             &[("/tmp/marker", "")],
             false,
         );
-        assert_eq!(r["skipped"], true);
+        // Ansible reports an ok (unchanged) result, not a skip
+        assert_eq!(r["changed"], false);
+        assert_eq!(r["rc"], 0);
+        assert_eq!(r["msg"], "Did not run command since '/tmp/marker' exists");
         assert!(!seen.iter().any(|(c, _)| c.contains("echo hi")));
     }
 }

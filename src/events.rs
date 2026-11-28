@@ -92,9 +92,45 @@ impl<W: Write + Send> Sink for JsonSink<W> {
     }
 }
 
+/// Console output flavour (`ANSIBLE_STDOUT_CALLBACK`, `ANSIBLE_CALLBACK_RESULT_FORMAT`).
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Style {
+    #[default]
+    Default,
+    /// default callback with `result_format=yaml`
+    Yaml,
+    Minimal,
+    Oneline,
+    Null,
+}
+
+impl Style {
+    pub fn from_env() -> Style {
+        let cb = std::env::var("ANSIBLE_STDOUT_CALLBACK")
+            .ok()
+            .or_else(|| crate::config::get().stdout_callback.clone())
+            .unwrap_or_default();
+        match cb.rsplit('.').next().unwrap_or("") {
+            "minimal" => Style::Minimal,
+            "oneline" => Style::Oneline,
+            "null" => Style::Null,
+            "yaml" => Style::Yaml,
+            _ => {
+                let fmt = std::env::var("ANSIBLE_CALLBACK_RESULT_FORMAT").unwrap_or_default();
+                if fmt == "yaml" {
+                    Style::Yaml
+                } else {
+                    Style::Default
+                }
+            }
+        }
+    }
+}
+
 pub struct ConsoleSink {
     pub color: bool,
     pub verbose: u8,
+    pub style: Style,
 }
 
 impl ConsoleSink {
@@ -134,8 +170,28 @@ impl ConsoleSink {
             Some(Value::String(d)) => format!("{host} -> {d}"),
             _ => host.to_string(),
         };
+        let no_log = obj.remove("_ansible_no_log").is_some();
         let item_lbl = item.map(|i| format!("(item={i})"));
-        let compact = |r: &Map<String, Value>| pyjson(&Value::Object(r.clone()));
+        let yaml = self.style == Style::Yaml;
+        // compact JSON, or (result_format=yaml) a 4-space indented YAML block after "=> "
+        let compact = |r: &Map<String, Value>| {
+            if yaml {
+                let mut r = r.clone();
+                let keys: Vec<String> = r.keys().cloned().collect();
+                for k in keys {
+                    if let Some(base) = k.strip_suffix("_lines")
+                        && r.get(base).is_some_and(|v| v.is_string())
+                    {
+                        r.insert(k, Value::String("<omitted>".into()));
+                    }
+                }
+                let y = crate::pyfmt::yaml_dump(&Value::Object(r), 2, true);
+                let body: Vec<String> = y.lines().map(|l| format!("    {l}")).collect();
+                format!("\n{}", body.join("\n"))
+            } else {
+                pyjson(&Value::Object(r.clone()))
+            }
+        };
         match status {
             "ok" | "changed" => {
                 let (code, word) = if status == "ok" {
@@ -150,13 +206,20 @@ impl ConsoleSink {
                         None => format!("{word}: [{host}]"),
                     },
                 );
-                if module == "debug" {
+                if module == "debug" && !no_log {
                     let mut r = obj.clone();
+                    if let Some(Value::String(lv)) = obj.get("ansible_loop_var") {
+                        r.remove(lv.as_str());
+                    }
                     for k in ["changed", "failed", "item", "ansible_loop_var"] {
                         r.remove(k);
                     }
-                    format!("{head} => {}", pretty4(&Value::Object(r)))
-                } else if self.verbose > 0 {
+                    if yaml {
+                        format!("{head} => {}", compact(&r))
+                    } else {
+                        format!("{head} => {}", pretty4(&Value::Object(r)))
+                    }
+                } else if self.verbose > 0 && !no_log {
                     // `failed: false` is internal bookkeeping; Ansible's callback does not print it
                     let mut shown = obj.clone();
                     shown.remove("failed");
@@ -165,13 +228,42 @@ impl ConsoleSink {
                     head
                 }
             }
-            "skipped" => self.paint(
-                "36",
-                &match &item_lbl {
+            "skipped" => {
+                let head = match &item_lbl {
                     Some(l) => format!("skipping: [{host}] => {l} "),
                     None => format!("skipping: [{host}]"),
-                },
-            ),
+                };
+                let body = if self.verbose > 0 {
+                    // Ansible shows only the condition (and the loop item), not the bookkeeping keys
+                    let mut shown = obj.clone();
+                    match shown.get("skip_reason").and_then(|v| v.as_str()) {
+                        Some("All items skipped") => {
+                            shown.insert("msg".into(), "All items skipped".into());
+                        }
+                        Some("No items in the list") => {
+                            shown.insert("skipped_reason".into(), "No items in the list".into());
+                        }
+                        _ => {}
+                    }
+                    for k in [
+                        "changed",
+                        "skipped",
+                        "skip_reason",
+                        "failed",
+                        "ansible_loop_var",
+                    ] {
+                        shown.remove(k);
+                    }
+                    if shown.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" => {}", compact(&shown))
+                    }
+                } else {
+                    String::new()
+                };
+                self.paint("36", &format!("{head}{body}"))
+            }
             "unreachable" => self.paint(
                 "31",
                 &format!("fatal: [{host}]: UNREACHABLE! => {}", compact(&obj)),
@@ -201,6 +293,11 @@ impl ConsoleSink {
 impl ConsoleSink {
     /// Render an event to text (what the console prints; also used by the server for job output).
     pub fn render(&self, e: &Event) -> String {
+        match self.style {
+            Style::Null => return String::new(),
+            Style::Minimal | Style::Oneline => return self.render_terse(e),
+            _ => {}
+        }
         match e {
             Event::PlaybookStart { .. } | Event::PlaybookEnd { .. } => String::new(),
             Event::Banner { kind, name, role } => self.banner(kind, name, role.as_deref()),
@@ -258,6 +355,95 @@ impl ConsoleSink {
 impl Sink for ConsoleSink {
     fn emit(&self, e: &Event) {
         print!("{}", self.render(e));
+    }
+}
+
+impl ConsoleSink {
+    /// `minimal` / `oneline` callbacks: one record per host result, no banners or recap.
+    fn render_terse(&self, e: &Event) -> String {
+        let Event::HostResult {
+            host,
+            status,
+            module,
+            result,
+            ..
+        } = e
+        else {
+            return String::new();
+        };
+        let mut obj = result.as_object().cloned().unwrap_or_default();
+        for k in [
+            "_ansible_delegated_to",
+            "_ansible_no_log",
+            "ansible_loop_var",
+            "failed",
+            "invocation",
+        ] {
+            obj.remove(k);
+        }
+        let oneline = self.style == Style::Oneline;
+        let no_json = ["command", "shell", "script", "raw"].contains(&module.as_str());
+        let g = |k: &str| {
+            obj.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        let dump = |o: &Map<String, Value>, pretty: bool| -> String {
+            let v = Value::Object(o.clone());
+            if oneline {
+                // oneline keeps the 4-space indent only for results Ansible always prints verbosely
+                let t = if pretty {
+                    pretty4(&v)
+                } else {
+                    pyjson(&v).replace(", ", ",")
+                };
+                t.replace('\n', "")
+            } else {
+                pretty4(&v)
+            }
+        };
+        if status == "skipped" {
+            return format!("{host} | SKIPPED\n");
+        }
+        let caption = match status.as_str() {
+            "changed" => "CHANGED",
+            "ok" => "SUCCESS",
+            "unreachable" => "UNREACHABLE!",
+            _ => "FAILED",
+        };
+        if no_json && status != "unreachable" && obj.contains_key("rc") {
+            let rc = obj.get("rc").map(|v| v.to_string()).unwrap_or("-1".into());
+            return if oneline {
+                let mut line = format!("{host} | {caption} | rc={rc} |");
+                if !g("stdout").is_empty() {
+                    line += &format!(" (stdout) {}", g("stdout").replace('\n', "\\n"));
+                }
+                if !g("stderr").is_empty() {
+                    line += &format!(" (stderr) {}", g("stderr").replace('\n', "\\n"));
+                }
+                line + "\n"
+            } else {
+                format!(
+                    "{host} | {caption} | rc={rc} >>\n{}{}{}\n",
+                    g("stdout"),
+                    g("stderr"),
+                    g("msg")
+                )
+            };
+        }
+        let mut shown = obj.clone();
+        if !oneline && module == "debug" {
+            shown.remove("changed");
+        }
+        let cap = if matches!(status.as_str(), "failed" | "unreachable") && !caption.ends_with('!')
+        {
+            format!("{caption}!")
+        } else {
+            caption.to_string()
+        };
+        let verbose_always = module == "debug";
+        format!("{host} | {cap} => {}\n", dump(&shown, verbose_always))
     }
 }
 
@@ -362,6 +548,69 @@ mod tests {
         let j = serde_json::to_value(&e).unwrap();
         assert_eq!(j["event"], "banner");
         assert_eq!(j["kind"], "TASK");
+    }
+
+    fn host_result(module: &str, status: &str, result: Value) -> Event {
+        Event::HostResult {
+            host: "w1".into(),
+            status: status.into(),
+            module: module.into(),
+            item: None,
+            ignored: false,
+            result,
+        }
+    }
+
+    #[test]
+    fn minimal_and_oneline_styles_match_ansible() {
+        let sink = |style| ConsoleSink {
+            color: false,
+            verbose: 0,
+            style,
+        };
+        let dbg = host_result(
+            "debug",
+            "ok",
+            serde_json::json!({"changed": false, "msg": "hi"}),
+        );
+        assert_eq!(
+            sink(Style::Minimal).render(&dbg),
+            "w1 | SUCCESS => {\n    \"msg\": \"hi\"\n}\n"
+        );
+        assert_eq!(
+            sink(Style::Oneline).render(&dbg),
+            "w1 | SUCCESS => {    \"changed\": false,    \"msg\": \"hi\"}\n"
+        );
+        let cmd = host_result(
+            "command",
+            "changed",
+            serde_json::json!({"changed": true, "rc": 0, "stdout": "out", "stderr": ""}),
+        );
+        assert_eq!(
+            sink(Style::Minimal).render(&cmd),
+            "w1 | CHANGED | rc=0 >>\nout\n"
+        );
+        let skip = host_result("debug", "skipped", serde_json::json!({"skipped": true}));
+        assert_eq!(sink(Style::Minimal).render(&skip), "w1 | SKIPPED\n");
+        assert_eq!(sink(Style::Null).render(&skip), "");
+    }
+
+    #[test]
+    fn yaml_result_format_indents_failed_body() {
+        let sink = ConsoleSink {
+            color: false,
+            verbose: 0,
+            style: Style::Yaml,
+        };
+        let e = host_result(
+            "fail",
+            "failed",
+            serde_json::json!({"changed": false, "failed": true, "msg": "boom"}),
+        );
+        assert_eq!(
+            sink.render(&e),
+            "fatal: [w1]: FAILED! => \n    changed: false\n    msg: boom\n"
+        );
     }
 
     #[test]

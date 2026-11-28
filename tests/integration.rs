@@ -497,28 +497,31 @@ fn compat_text_edit_modules_match_ansible() {
 
 #[test]
 fn compat_loop_item_and_delegate_output_matches_ansible() {
-    let (stdout, code) = run(
-        &[
-            "playbook",
-            "tests/fixtures/compat/p15.yml",
-            "-i",
-            "tests/fixtures/compat/inv.ini",
-        ],
-        "/tmp/ransible-it-compat-p15",
-    );
-    assert_eq!(code, 0, "{stdout}");
-    let pick = |t: &str| -> Vec<String> {
-        t.lines()
-            .filter(|l| {
-                ["ok:", "changed:", "failed:", "skipping:", "fatal:", "..."]
-                    .iter()
-                    .any(|p| l.starts_with(p))
-            })
-            .map(|l| l.chars().take(60).collect())
-            .collect()
-    };
-    let want = std::fs::read_to_string("tests/fixtures/compat/p15.expected").unwrap();
-    assert_eq!(pick(&stdout), pick(&want));
+    for case in ["p15", "p16"] {
+        let (stdout, code) = run(
+            &[
+                "playbook",
+                &format!("tests/fixtures/compat/{case}.yml"),
+                "-i",
+                "tests/fixtures/compat/inv.ini",
+            ],
+            &format!("/tmp/ransible-it-compat-{case}"),
+        );
+        assert_eq!(code, 0, "{case}: {stdout}");
+        let pick = |t: &str| -> Vec<String> {
+            t.lines()
+                .filter(|l| {
+                    ["ok:", "changed:", "failed:", "skipping:", "fatal:", "..."]
+                        .iter()
+                        .any(|p| l.starts_with(p))
+                })
+                .map(|l| l.chars().take(60).collect())
+                .collect()
+        };
+        let want =
+            std::fs::read_to_string(format!("tests/fixtures/compat/{case}.expected")).unwrap();
+        assert_eq!(pick(&stdout), pick(&want), "{case}");
+    }
 }
 
 #[test]
@@ -704,4 +707,25 @@ fn compat_serial_failure_semantics_match_ansible() {
         let want = std::fs::read_to_string(format!("tests/fixtures/compat/{p}.expected")).unwrap();
         assert_eq!(norm(&stdout), norm(&want), "{p} differs from real Ansible");
     }
+}
+
+#[test]
+fn compat_import_playbook_order_serial_and_skip_output_match_ansible() {
+    let (stdout, code) = run(
+        &[
+            "playbook",
+            "tests/fixtures/compat/p17.yml",
+            "-i",
+            "tests/fixtures/compat/inv.ini",
+            "-e",
+            "pct=50%",
+            "-e",
+            "ev=cli",
+            "-v",
+        ],
+        "/tmp/ransible-it-compat-p17",
+    );
+    assert_eq!(code, 0, "{stdout}");
+    let want = std::fs::read_to_string("tests/fixtures/compat/p17.expected").unwrap();
+    assert_eq!(stdout.trim_end(), want.trim_end());
 }

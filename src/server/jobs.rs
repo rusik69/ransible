@@ -42,6 +42,7 @@ pub fn render(e: &Event) -> String {
     ConsoleSink {
         color: true,
         verbose: 0,
+        style: crate::events::Style::Default,
     }
     .render(e)
 }

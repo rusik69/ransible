@@ -1,0 +1,89 @@
+- hosts: all
+  gather_facts: no
+  tasks:
+    - name: loop_control label/index
+      debug: msg="{{ item.n }}"
+      loop: [{n: a, v: 1}, {n: b, v: 2}]
+      loop_control: {label: "{{ item.n }}", index_var: i}
+      run_once: true
+    - name: extended
+      debug: msg="{{ ansible_loop.index }}/{{ ansible_loop.length }} first={{ ansible_loop.first }} last={{ ansible_loop.last }} prev={{ ansible_loop.previtem | default('none') }}"
+      loop: [x, y, z]
+      loop_control: {extended: true}
+      run_once: true
+    - name: loop_var rename
+      debug: msg="{{ thing }}"
+      loop: [1, 2]
+      loop_control: {loop_var: thing}
+      run_once: true
+    - name: loop with when
+      debug: msg="{{ item }}"
+      loop: [1, 2, 3, 4]
+      when: item is even
+      run_once: true
+    - name: loop empty
+      debug: msg="never"
+      loop: []
+      run_once: true
+    - name: loop register
+      command: echo {{ item }}
+      loop: [p, q]
+      register: lr
+      changed_when: false
+      run_once: true
+    - debug: msg="{{ lr.results | map(attribute='stdout') | list }} {{ lr.results[0].item }} {{ lr.results[0].ansible_loop_var }}"
+      run_once: true
+    - name: no_log
+      command: echo secret
+      no_log: true
+      register: nl
+      run_once: true
+    - name: no_log fail
+      command: "false"
+      no_log: true
+      ignore_errors: true
+      run_once: true
+    - name: no_log loop
+      debug: msg="{{ item }}"
+      loop: [s1, s2]
+      no_log: true
+      run_once: true
+    - name: check_mode kw
+      command: touch /tmp/cb1-should-not-exist
+      check_mode: yes
+      run_once: true
+    - name: check_mode false in check
+      command: echo real
+      check_mode: no
+      run_once: true
+    - name: throttle
+      debug: msg="t {{ inventory_hostname }}"
+      throttle: 1
+    - name: local_action
+      local_action: command echo la
+      run_once: true
+    - name: delegate
+      command: echo d
+      delegate_to: w2
+      run_once: true
+    - debug: msg="post-end-host {{ inventory_hostname }}"
+    - meta: clear_host_errors
+    - name: module_defaults
+      module_defaults:
+        debug: {msg: "from defaults"}
+      block:
+        - debug:
+        - debug: msg="override"
+    - name: until
+      command: echo u
+      register: ur
+      until: ur.stdout == "u"
+      retries: 3
+      delay: 0
+      run_once: true
+    - name: failed_when/changed_when
+      command: echo hi
+      register: fw
+      failed_when: "'hi' in fw.stdout"
+      ignore_errors: true
+      run_once: true

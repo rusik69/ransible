@@ -18,6 +18,7 @@ pub struct Config {
     pub ssh_args: Option<String>,
     pub timeout: Option<u64>,
     pub path: Option<PathBuf>,
+    pub stdout_callback: Option<String>,
 }
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
@@ -110,6 +111,7 @@ pub fn load() -> Config {
     c.become_user = get("privilege_escalation", "become_user");
     c.become_method = get("privilege_escalation", "become_method");
     c.ssh_args = get("ssh_connection", "ssh_args");
+    c.stdout_callback = get("defaults", "stdout_callback");
     // environment overrides
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     if let Some(v) = env("ANSIBLE_INVENTORY") {

@@ -1,0 +1,149 @@
+
+PLAY [all] *********************************************************************
+
+TASK [loop_control label/index] ************************************************
+ok: [w1] => (item=a) => {
+    "msg": "a"
+}
+ok: [w1] => (item=b) => {
+    "msg": "b"
+}
+
+TASK [extended] ****************************************************************
+ok: [w1] => (item=x) => {
+    "msg": "1/3 first=True last=False prev=none"
+}
+ok: [w1] => (item=y) => {
+    "msg": "2/3 first=False last=False prev=x"
+}
+ok: [w1] => (item=z) => {
+    "msg": "3/3 first=False last=True prev=y"
+}
+
+TASK [loop_var rename] *********************************************************
+ok: [w1] => (item=1) => {
+    "msg": 1
+}
+ok: [w1] => (item=2) => {
+    "msg": 2
+}
+
+TASK [loop with when] **********************************************************
+skipping: [w1] => (item=1) 
+ok: [w1] => (item=2) => {
+    "msg": 2
+}
+skipping: [w1] => (item=3) 
+ok: [w1] => (item=4) => {
+    "msg": 4
+}
+
+TASK [loop empty] **************************************************************
+skipping: [w1]
+
+TASK [loop register] ***********************************************************
+ok: [w1] => (item=p)
+ok: [w1] => (item=q)
+
+TASK [debug] *******************************************************************
+ok: [w1] => {
+    "msg": "['p', 'q'] p item"
+}
+
+TASK [no_log] ******************************************************************
+changed: [w1]
+
+TASK [no_log fail] *************************************************************
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/compat/p16.yml:41:7
+
+39       register: nl
+40       run_once: true
+41     - name: no_log fail
+         ^ column 7
+
+fatal: [w1]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+...ignoring
+
+TASK [no_log loop] *************************************************************
+ok: [w1] => (item=(censored due to no_log))
+ok: [w1] => (item=(censored due to no_log))
+
+TASK [check_mode kw] ***********************************************************
+skipping: [w1]
+
+TASK [check_mode false in check] ***********************************************
+changed: [w1]
+
+TASK [throttle] ****************************************************************
+ok: [w1] => {
+    "msg": "t w1"
+}
+ok: [w2] => {
+    "msg": "t w2"
+}
+ok: [d1] => {
+    "msg": "t d1"
+}
+
+TASK [local_action] ************************************************************
+changed: [w1 -> localhost]
+
+TASK [delegate] ****************************************************************
+changed: [w1 -> w2]
+
+TASK [debug] *******************************************************************
+ok: [w1] => {
+    "msg": "post-end-host w1"
+}
+ok: [w2] => {
+    "msg": "post-end-host w2"
+}
+ok: [d1] => {
+    "msg": "post-end-host d1"
+}
+
+TASK [meta] ********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [w1] => {
+    "msg": "from defaults"
+}
+ok: [w2] => {
+    "msg": "from defaults"
+}
+ok: [d1] => {
+    "msg": "from defaults"
+}
+
+TASK [debug] *******************************************************************
+ok: [w1] => {
+    "msg": "override"
+}
+ok: [w2] => {
+    "msg": "override"
+}
+ok: [d1] => {
+    "msg": "override"
+}
+
+TASK [until] *******************************************************************
+changed: [w1]
+
+TASK [failed_when/changed_when] ************************************************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/compat/p16.yml:84:7
+
+82       delay: 0
+83       run_once: true
+84     - name: failed_when/changed_when
+         ^ column 7
+
+fatal: [w1]: FAILED! => {"changed": true, "cmd": ["echo", "hi"], "delta": "0:00:00.009752", "end": "2026-11-28 14:34:57.116949", "failed_when_result": true, "msg": "Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.", "rc": 0, "start": "2026-11-28 14:34:57.107197", "stderr": "", "stderr_lines": [], "stdout": "hi", "stdout_lines": ["hi"]}
+...ignoring
+
+PLAY RECAP *********************************************************************
+d1                         : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+w1                         : ok=18   changed=7    unreachable=0    failed=0    skipped=2    rescued=0    ignored=2   
+w2                         : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

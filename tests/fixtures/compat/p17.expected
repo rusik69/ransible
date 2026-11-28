@@ -1,0 +1,98 @@
+No config file found; using defaults
+
+PLAY [web] *********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [w1] => {
+    "msg": "sub w1 fromimport"
+}
+ok: [w2] => {
+    "msg": "sub w2 fromimport"
+}
+
+PLAY [web] *********************************************************************
+
+TASK [debug] *******************************************************************
+skipping: [w1] => {"false_condition": false}
+skipping: [w2] => {"false_condition": false}
+
+PLAY [web] *********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [w1] => {
+    "msg": "sub w1 unset"
+}
+ok: [w2] => {
+    "msg": "sub w2 unset"
+}
+
+PLAY [web] *********************************************************************
+
+TASK [first] *******************************************************************
+ok: [w2] => {
+    "msg": "1 w2"
+}
+ok: [w1] => {
+    "msg": "1 w1"
+}
+
+TASK [second] ******************************************************************
+ok: [w2] => {
+    "msg": "2 w2"
+}
+ok: [w1] => {
+    "msg": "2 w1"
+}
+
+TASK [third] *******************************************************************
+ok: [w2] => {
+    "msg": "3 w2 cli"
+}
+ok: [w1] => {
+    "msg": "3 w1 cli"
+}
+
+TASK [unreach] *****************************************************************
+ok: [w2] => {
+    "msg": "unreach-skip"
+}
+ok: [w1] => {
+    "msg": "unreach-skip"
+}
+
+PLAY [web] *********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [w1] => {
+    "msg": "serial w1 ['w1']"
+}
+
+PLAY [web] *********************************************************************
+
+TASK [debug] *******************************************************************
+ok: [w2] => {
+    "msg": "serial w2 ['w2']"
+}
+
+PLAY [web] *********************************************************************
+
+TASK [debug] *******************************************************************
+skipping: [w1] => {"false_condition": "1 == 2"}
+skipping: [w2] => {"false_condition": "1 == 2"}
+
+TASK [debug] *******************************************************************
+skipping: [w1] => (item=1)  => {"false_condition": "item == 3", "item": 1}
+skipping: [w1] => (item=2)  => {"false_condition": "item == 3", "item": 2}
+skipping: [w1] => {"msg": "All items skipped"}
+skipping: [w2] => (item=1)  => {"false_condition": "item == 3", "item": 1}
+skipping: [w2] => (item=2)  => {"false_condition": "item == 3", "item": 2}
+skipping: [w2] => {"msg": "All items skipped"}
+
+TASK [debug] *******************************************************************
+skipping: [w1] => {"skipped_reason": "No items in the list"}
+skipping: [w2] => {"skipped_reason": "No items in the list"}
+
+PLAY RECAP *********************************************************************
+w1                         : ok=7    changed=0    unreachable=0    failed=0    skipped=4    rescued=0    ignored=0   
+w2                         : ok=7    changed=0    unreachable=0    failed=0    skipped=4    rescued=0    ignored=0   
+

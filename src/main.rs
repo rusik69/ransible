@@ -413,7 +413,19 @@ fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
             tags: split(&c.tags),
             skip_tags: split(&c.skip_tags),
             extra_vars: extra,
-            limit: c.limit.clone(),
+            limit: c.limit.as_ref().map(|l| match l.strip_prefix('@') {
+                // `--limit @file`: one pattern per line
+                Some(f) => std::fs::read_to_string(f)
+                    .map(|t| {
+                        t.lines()
+                            .map(str::trim)
+                            .filter(|x| !x.is_empty() && !x.starts_with('#'))
+                            .collect::<Vec<_>>()
+                            .join(":")
+                    })
+                    .unwrap_or_else(|_| l.clone()),
+                None => l.clone(),
+            }),
             forks: c.forks.or(cfg.forks).unwrap_or(5),
             ..Default::default()
         },
@@ -424,6 +436,7 @@ fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
             std::sync::Arc::new(events::ConsoleSink {
                 color: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
                 verbose: c.verbose,
+                style: events::Style::from_env(),
             })
         },
         need_hostvars,
@@ -713,11 +726,17 @@ fn run() -> Result<i32> {
                 plays.extend(playbook::load_playbook(pb)?);
             }
             if syntax_check {
-                println!("playbook: {}", pbs[0].display());
+                println!("\nplaybook: {}", pbs[0].display());
                 return Ok(0);
             }
             if list_tasks || list_hosts || list_tags {
                 println!("\nplaybook: {}", pbs[0].display());
+            }
+            if common.verbose > 0 {
+                match &config::get().path {
+                    Some(p) => println!("Using {} as config file", p.display()),
+                    None => println!("No config file found; using defaults"),
+                }
             }
             runner.sink.emit(&events::Event::PlaybookStart {
                 playbook: pbs[0].display().to_string(),
