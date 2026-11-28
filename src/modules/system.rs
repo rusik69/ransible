@@ -127,6 +127,16 @@ PY=$(command -v python3 || command -v python); [ -n "$PY" ] && echo pyexe=$PY &&
 // ---------- packages / services / users ----------
 
 pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
+    // on systemd hosts `service` is the systemd module (same result keys)
+    if ctx
+        .conn
+        .exec("command -v systemctl >/dev/null && test -d /run/systemd/system")?
+        .rc
+        == 0
+        && st(a, "use").is_none_or(|u| u == "systemd" || u == "auto")
+    {
+        return systemd(a, ctx);
+    }
     let name = match st_any(a, &["name", "service", "unit"]) {
         Some(n) => n,
         None if bo(a, "daemon_reload", false) || bo(a, "daemon_reexec", false) => {
@@ -1006,4 +1016,176 @@ pub(super) fn locale_gen(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
     }
     Ok(res(true))
+}
+
+/// `systemctl show <unit>` as a dict of strings (the `status` result of the systemd module).
+fn systemd_status(ctx: &Ctx, scope: &str, unit: &str) -> Value {
+    let o = ctx
+        .conn
+        .exec(&format!("systemctl{scope} show {}", q(unit)))
+        .ok();
+    let mut m = Map::new();
+    if let Some(o) = o {
+        let mut last: Option<String> = None;
+        for l in o.stdout.lines() {
+            if let Some((k, v)) = l.split_once('=')
+                && !k.is_empty()
+                && k.chars().all(|c| c.is_ascii_alphanumeric())
+            {
+                m.insert(k.to_string(), Value::String(v.to_string()));
+                last = Some(k.to_string());
+            } else if let Some(k) = &last
+                && let Some(Value::String(s)) = m.get_mut(k)
+            {
+                s.push('\n');
+                s.push_str(l);
+            }
+        }
+    }
+    Value::Object(m)
+}
+
+pub(super) fn systemd(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let name = st_any(a, &["name", "service", "unit"]);
+    let scope = match st(a, "scope").as_deref() {
+        Some("user") => " --user",
+        Some("global") => " --global",
+        _ => "",
+    };
+    let sc = if scope == " --global" { "" } else { scope };
+    let mut changed = false;
+    let mut r = res(false);
+    // daemon-reload/reexec first (never reports a change by itself)
+    for (key, cmd) in [
+        ("daemon_reexec", "daemon-reexec"),
+        ("daemon_reload", "daemon-reload"),
+    ] {
+        if bo(a, key, false) && !ctx.check {
+            let o = ctx.conn.exec(&format!("systemctl{sc} {cmd}"))?;
+            if o.rc != 0 {
+                return Ok(fail(format!(
+                    "failure {} during {}: {}",
+                    o.rc,
+                    cmd.replace('-', "_"),
+                    o.stderr.trim()
+                )));
+            }
+        }
+    }
+    let Some(unit) = name else {
+        if !(bo(a, "daemon_reload", false) || bo(a, "daemon_reexec", false)) {
+            return Ok(fail("missing required arguments: name"));
+        }
+        r.insert("name".into(), Value::Null);
+        r.insert("status".into(), Value::Object(Map::new()));
+        return Ok(r);
+    };
+    let u = q(&unit);
+    let show = |key: &str| -> String {
+        ctx.conn
+            .exec(&format!("systemctl{sc} show -p {key} --value {u}"))
+            .map(|o| o.stdout.trim().to_string())
+            .unwrap_or_default()
+    };
+    let loaded = show("LoadState");
+    if loaded == "not-found"
+        && (a.contains_key("state") || a.contains_key("enabled") || a.contains_key("masked"))
+    {
+        // masking an unknown unit is allowed to fail the same way; otherwise Ansible reports this
+        if !(bo(a, "masked", false)) {
+            return Ok(fail(format!(
+                "Could not find the requested service {unit}: host"
+            )));
+        }
+    }
+    let nb = if bo(a, "no_block", false) {
+        " --no-block"
+    } else {
+        ""
+    };
+    let force = if bo(a, "force", false) {
+        " --force"
+    } else {
+        ""
+    };
+    if let Some(m) = a.get("masked").and_then(loose_bool) {
+        let is_masked = show("UnitFileState") == "masked" || show("LoadState") == "masked";
+        if m != is_masked {
+            changed = true;
+            if !ctx.check {
+                let o = ctx.conn.exec(&format!(
+                    "systemctl{scope} {} {u}",
+                    if m { "mask" } else { "unmask" }
+                ))?;
+                if o.rc != 0 {
+                    return Ok(fail(format!(
+                        "Failed to {} the service ({unit}): {}",
+                        if m { "mask" } else { "unmask" },
+                        o.stderr.trim()
+                    )));
+                }
+            }
+        }
+    }
+    if let Some(en) = a.get("enabled").and_then(loose_bool) {
+        let ufs = show("UnitFileState");
+        let cur = matches!(
+            ufs.as_str(),
+            "enabled" | "enabled-runtime" | "static" | "alias" | "indirect" | "generated"
+        );
+        // static/indirect units cannot be toggled; Ansible treats them as already enabled
+        if en != cur && !(ufs == "masked") {
+            changed = true;
+            if !ctx.check {
+                let o = ctx.conn.exec(&format!(
+                    "systemctl{scope} {}{force} {u}",
+                    if en { "enable" } else { "disable" }
+                ))?;
+                if o.rc != 0 {
+                    return Ok(fail(format!(
+                        "Unable to {} service {unit}: {}{}",
+                        if en { "enable" } else { "disable" },
+                        o.stdout.trim(),
+                        o.stderr.trim()
+                    )));
+                }
+            }
+        }
+    }
+    if let Some(state) = st(a, "state") {
+        let active = show("ActiveState") == "active";
+        let act = match state.as_str() {
+            "started" if !active => Some(("start", "start")),
+            "stopped" if active => Some(("stop", "stop")),
+            "restarted" => Some(("restart", "restart")),
+            "reloaded" => Some(("reload", "reload")),
+            "started" | "stopped" => None,
+            other => {
+                return Ok(fail(format!(
+                    "value of state must be one of: reloaded, restarted, started, stopped, got: {other}"
+                )));
+            }
+        };
+        if let Some((cmd, word)) = act {
+            changed = true;
+            if !ctx.check {
+                let o = ctx.conn.exec(&format!("systemctl{scope} {cmd}{nb} {u}"))?;
+                if o.rc != 0 {
+                    return Ok(fail(format!(
+                        "Unable to {word} service {unit}: {}{}",
+                        o.stdout.trim(),
+                        o.stderr.trim()
+                    )));
+                }
+            }
+        }
+        r.insert("state".into(), state.into());
+    }
+    if let Some(en) = a.get("enabled").and_then(loose_bool) {
+        r.insert("enabled".into(), en.into());
+    }
+    r.insert("name".into(), unit.clone().into());
+    r.insert("status".into(), systemd_status(ctx, sc, &unit));
+    r.insert("changed".into(), changed.into());
+    Ok(r)
 }

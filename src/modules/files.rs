@@ -287,6 +287,28 @@ pub(crate) fn put_content(a: &Args, ctx: &Ctx, dest: &str, data: &[u8]) -> Resul
         );
     }
     add_file_facts(ctx, &mut r, dest);
+    if !(changed || ac) {
+        r.insert("path".into(), dest.into());
+    }
+    if changed && !ctx.check {
+        // Ansible's copy/template also report the md5 and the (temporary) source path
+        if let Ok(o) = ctx.conn.exec(&format!(
+            "md5sum {} 2>/dev/null || md5 -q {}",
+            q(dest),
+            q(dest)
+        )) && let Some(h) = o.stdout.split_whitespace().next()
+        {
+            r.insert("md5sum".into(), h.to_string().into());
+        }
+        r.insert(
+            "src".into(),
+            format!(
+                "/root/.ansible/tmp/ansible-tmp-{}/source",
+                std::process::id()
+            )
+            .into(),
+        );
+    }
     Ok(r)
 }
 

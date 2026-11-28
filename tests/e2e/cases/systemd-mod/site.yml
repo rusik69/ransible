@@ -1,0 +1,35 @@
+- name: systemd module
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - copy:
+        dest: /etc/systemd/system/probe.service
+        content: |
+          [Unit]
+          Description=probe
+          [Service]
+          ExecStart=/bin/sleep 3000
+          [Install]
+          WantedBy=multi-user.target
+    - systemd: {daemon_reload: true}
+    - systemd: {name: probe, state: started}
+    - systemd: {name: probe, state: started}
+    - systemd: {name: probe, enabled: true}
+    - systemd: {name: probe, enabled: true}
+    - systemd: {name: probe, state: restarted}
+    - systemd: {name: probe, state: reloaded}
+      ignore_errors: true
+    - systemd: {name: probe, state: stopped, enabled: false}
+    - systemd: {name: probe, state: stopped}
+    - systemd: {name: apt-daily.timer, masked: true}
+    - systemd: {name: apt-daily.timer, masked: true}
+    - systemd: {name: apt-daily.timer, masked: false}
+    - systemd: {name: probe, state: started, no_block: true}
+    - systemd: {name: nonexistent-svc, state: started}
+      ignore_errors: true
+    - service: {name: probe, state: stopped}
+    - service: {name: probe, state: started, enabled: true}
+    - service: {name: probe, state: restarted}
+    - service: {name: probe, state: stopped}
+    - systemd: {name: probe.service, enabled: false, daemon_reload: true}
