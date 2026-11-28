@@ -260,7 +260,12 @@ impl Runner {
         for g in inv.groups.keys() {
             groups.insert(
                 g.clone(),
-                Value::Array(inv.group_hosts(g).into_iter().map(Value::from).collect()),
+                Value::Array(
+                    inv.group_hosts_ordered(g)
+                        .into_iter()
+                        .map(Value::from)
+                        .collect(),
+                ),
             );
         }
         let groups = Value::Object(groups);

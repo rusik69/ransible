@@ -363,6 +363,170 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
                 .map(|d| vec![d])
                 .ok_or_else(|| format!("key {key} not found in {file}"))
         }
+        "config" => {
+            // a few well-known settings with Ansible's defaults
+            let k = first();
+            let cfg = crate::config::get();
+            let v = match k.as_str() {
+                "DEFAULT_FORKS" => Value::from(cfg.forks.unwrap_or(5)),
+                "DEFAULT_REMOTE_USER" => cfg
+                    .remote_user
+                    .clone()
+                    .map(Value::from)
+                    .unwrap_or(Value::Null),
+                "DEFAULT_TIMEOUT" => Value::from(cfg.timeout.unwrap_or(10)),
+                "HOST_KEY_CHECKING" => Value::Bool(cfg.host_key_checking.unwrap_or(true)),
+                "DEFAULT_BECOME_USER" => {
+                    Value::from(cfg.become_user.clone().unwrap_or_else(|| "root".into()))
+                }
+                "DEFAULT_BECOME_METHOD" => {
+                    Value::from(cfg.become_method.clone().unwrap_or_else(|| "sudo".into()))
+                }
+                "DEFAULT_ROLES_PATH" => cfg
+                    .roles_path
+                    .clone()
+                    .map(Value::from)
+                    .unwrap_or(Value::Null),
+                "DEFAULT_HOST_LIST" => cfg
+                    .inventory
+                    .clone()
+                    .map(|i| Value::Array(vec![i.into()]))
+                    .unwrap_or(Value::Null),
+                "DEFAULT_GATHERING" => Value::from("implicit"),
+                "DEFAULT_STRATEGY" => Value::from("linear"),
+                "DEFAULT_LOAD_CALLBACK_PLUGINS" => Value::Bool(false),
+                other => {
+                    return default
+                        .map(|d| vec![d])
+                        .ok_or_else(|| format!("Unable to find setting {other}"));
+                }
+            };
+            Ok(vec![v])
+        }
+        "inventory_hostnames" => {
+            let pat = first();
+            let groups = cx.vars.get("groups").and_then(|g| g.as_object());
+            let mut out: Vec<String> = vec![];
+            for part in pat.split([':', ',']) {
+                let part = part.trim();
+                if part.is_empty() {
+                    continue;
+                }
+                if let Some(g) = groups.and_then(|g| g.get(part)).and_then(|v| v.as_array()) {
+                    out.extend(g.iter().filter_map(|x| x.as_str().map(String::from)));
+                } else if part == "all" {
+                    if let Some(a) = groups.and_then(|g| g.get("all")).and_then(|v| v.as_array()) {
+                        out.extend(a.iter().filter_map(|x| x.as_str().map(String::from)));
+                    }
+                } else {
+                    out.push(part.to_string());
+                }
+            }
+            out.dedup();
+            Ok(out.into_iter().map(Value::String).collect())
+        }
+        "random_string" => {
+            use rand::Rng;
+            let n = kw.get("length").and_then(|v| v.as_u64()).unwrap_or(8) as usize;
+            let b = |k: &str, d: bool| kw.get(k).and_then(|v| v.as_bool()).unwrap_or(d);
+            let mut set = String::new();
+            if b("upper", true) {
+                set += "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            }
+            if b("lower", true) {
+                set += "abcdefghijklmnopqrstuvwxyz";
+            }
+            if b("numbers", true) {
+                set += "0123456789";
+            }
+            if b("special", true) {
+                set += "@#+_-<>!$%&*=?";
+            }
+            if let Some(Value::String(o)) = kw.get("override_all") {
+                set = o.clone();
+            }
+            if let Some(Value::String(o)) = kw.get("override_special") {
+                set = set.replace("@#+_-<>!$%&*=?", "") + o;
+            }
+            let chars: Vec<char> = set.chars().collect();
+            if chars.is_empty() {
+                return Err("random_string: empty character set".into());
+            }
+            let mut r = rand::thread_rng();
+            Ok(vec![Value::String(
+                (0..n).map(|_| chars[r.gen_range(0..chars.len())]).collect(),
+            )])
+        }
+        "password" => {
+            // lookup('password', '/path length=20 chars=ascii_letters,digits'): persisted in the file
+            use rand::Rng;
+            let spec = first();
+            let mut parts = spec.split_whitespace();
+            let path = parts.next().unwrap_or("").to_string();
+            let (mut length, mut chars) = (20usize, "ascii_letters,digits,punctuation".to_string());
+            let mut seed_chars: Option<String> = None;
+            for p in parts {
+                if let Some((k, v)) = p.split_once('=') {
+                    match k {
+                        "length" => length = v.parse().unwrap_or(20),
+                        "chars" => chars = v.to_string(),
+                        _ => {}
+                    }
+                }
+            }
+            for (k, v) in kw {
+                match k.as_str() {
+                    "length" => length = v.as_u64().unwrap_or(20) as usize,
+                    "chars" => {
+                        chars = match v {
+                            Value::Array(a) => a.iter().map(vstr).collect::<Vec<_>>().join(","),
+                            o => vstr(o),
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let _ = &mut seed_chars;
+            let p = Path::new(&path);
+            if path != "/dev/null"
+                && let Ok(t) = std::fs::read_to_string(p)
+            {
+                return Ok(vec![Value::String(
+                    t.trim_end_matches('\n')
+                        .split(" salt=")
+                        .next()
+                        .unwrap_or("")
+                        .to_string(),
+                )]);
+            }
+            let mut set = String::new();
+            for c in chars.split(',') {
+                set += match c {
+                    "ascii_letters" => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                    "ascii_lowercase" => "abcdefghijklmnopqrstuvwxyz",
+                    "ascii_uppercase" => "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                    "digits" => "0123456789",
+                    "hexdigits" => "0123456789abcdefABCDEF",
+                    "punctuation" => "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~",
+                    "letters" => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                    other => other,
+                };
+            }
+            let cs: Vec<char> = set.chars().collect();
+            if cs.is_empty() {
+                return Err("password: empty character set".into());
+            }
+            let mut r = rand::thread_rng();
+            let pw: String = (0..length).map(|_| cs[r.gen_range(0..cs.len())]).collect();
+            if path != "/dev/null" {
+                if let Some(d) = p.parent() {
+                    let _ = std::fs::create_dir_all(d);
+                }
+                std::fs::write(p, format!("{pw}\n"))
+                    .map_err(|e| format!("password: cannot write {path}: {e}"))?;
+            }
+            Ok(vec![Value::String(pw)])
+        }
         other => Err(format!("unsupported lookup plugin '{other}'")),
     }
 }

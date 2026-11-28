@@ -83,6 +83,9 @@ impl Runner {
             v.extend(rp.clone());
         }
         v.insert("inventory_hostname".into(), h.name.clone().into());
+        v.entry("ansible_host")
+            .or_insert_with(|| h.name.clone().into());
+        v.entry("ansible_facts").or_insert_with(|| json!({}));
         v.insert(
             "inventory_hostname_short".into(),
             h.name.split('.').next().unwrap_or("").into(),
@@ -155,8 +158,44 @@ impl Runner {
         );
         v.insert(
             "ansible_version".into(),
-            json!({"full": "2.16.0", "major": 2, "minor": 16, "string": "2.16.0"}),
+            json!({"full": "2.16.0", "major": 2, "minor": 16, "revision": 0, "string": "2.16.0"}),
         );
+        v.insert(
+            "ansible_verbosity".into(),
+            (self.opts.verbose as u64).into(),
+        );
+        v.insert(
+            "ansible_forks".into(),
+            (self.opts.forks.max(1) as u64).into(),
+        );
+        v.insert(
+            "ansible_config_file".into(),
+            crate::config::get()
+                .path
+                .as_ref()
+                .map(|p| {
+                    Value::from(
+                        std::fs::canonicalize(p)
+                            .unwrap_or(p.clone())
+                            .display()
+                            .to_string(),
+                    )
+                })
+                .unwrap_or(Value::Null),
+        );
+        v.insert("ansible_playbook_python".into(), "/usr/bin/python3".into());
+        if let Some(l) = &self.opts.limit {
+            v.insert("ansible_limit".into(), l.clone().into());
+        }
+        if let Some(src) = self.inv.read().unwrap().source.clone() {
+            v.insert(
+                "ansible_inventory_sources".into(),
+                Value::Array(vec![src.display().to_string().into()]),
+            );
+            if src.is_file() {
+                v.insert("inventory_file".into(), src.display().to_string().into());
+            }
+        }
         if let Some(hv) = env.hostvars {
             v.insert("hostvars".into(), hv.clone());
         }
@@ -181,6 +220,26 @@ impl Runner {
         }
         v.extend(self.opts.extra_vars.clone());
         v.insert("role_path".into(), t.dir.display().to_string().into());
+        if let Some(Value::Array(chain)) = t.kw.get("_parent_roles") {
+            let names: Vec<Value> = chain
+                .iter()
+                .filter_map(|c| c.get("name").cloned())
+                .collect();
+            let paths: Vec<Value> = chain
+                .iter()
+                .filter_map(|c| c.get("path").cloned())
+                .collect();
+            v.insert("ansible_parent_role_names".into(), Value::Array(names));
+            v.insert("ansible_parent_role_paths".into(), Value::Array(paths));
+        }
+        if let Some(r) = &t.role {
+            v.insert("role_name".into(), r.clone().into());
+            v.insert("ansible_role_name".into(), r.clone().into());
+            v.insert(
+                "ansible_role_names".into(),
+                Value::Array(vec![r.clone().into()]),
+            );
+        }
         self.resolve_vars(&mut v);
         v
     }

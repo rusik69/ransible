@@ -873,6 +873,7 @@ impl Templar {
                 .unwrap_or(0);
             MValue::from(t)
         });
+        crate::filters2::register(&mut env);
         Templar { env }
     }
 

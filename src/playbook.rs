@@ -748,6 +748,17 @@ pub fn set_role_params(ts: &mut [Task], p: &std::sync::Arc<Map<String, Value>>) 
     }
 }
 
+/// Record the roles that (dynamically) included these tasks' role (`ansible_parent_role_names`).
+pub fn set_parent_roles(ts: &mut [Task], parents: &Value) {
+    for t in ts {
+        t.kw.entry("_parent_roles".to_string())
+            .or_insert_with(|| parents.clone());
+        set_parent_roles(&mut t.block, parents);
+        set_parent_roles(&mut t.rescue, parents);
+        set_parent_roles(&mut t.always, parents);
+    }
+}
+
 pub fn tag_role(ts: &mut [Task], role: &str) {
     for t in ts {
         if t.role.is_none() {

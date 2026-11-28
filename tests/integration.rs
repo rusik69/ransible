@@ -729,3 +729,19 @@ fn compat_import_playbook_order_serial_and_skip_output_match_ansible() {
     let want = std::fs::read_to_string("tests/fixtures/compat/p17.expected").unwrap();
     assert_eq!(stdout.trim_end(), want.trim_end());
 }
+
+#[test]
+fn compat_extra_filters_match_ansible() {
+    let (stdout, code) = run(
+        &[
+            "playbook",
+            "tests/fixtures/compat/p18.yml",
+            "-i",
+            "tests/fixtures/compat/inv_local.ini",
+        ],
+        "/tmp/ransible-it-compat-p18",
+    );
+    assert_eq!(code, 0, "{stdout}");
+    let want = std::fs::read_to_string("tests/fixtures/compat/p18.expected").unwrap();
+    assert_eq!(stdout.trim_end(), want.trim_end());
+}

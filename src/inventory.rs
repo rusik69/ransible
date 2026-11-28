@@ -18,6 +18,8 @@ pub struct Inventory {
     pub hosts: Vec<String>, // in order of appearance
     pub base_dir: PathBuf,
     pub extra_var_dirs: Vec<PathBuf>, // e.g. playbook dir: group_vars/host_vars next to the playbook
+    /// the inventory source as given (file or directory path), for `inventory_file`/`ansible_inventory_sources`
+    pub source: Option<PathBuf>,
 }
 
 fn parse_scalar(s: &str) -> Value {
@@ -134,6 +136,9 @@ impl Inventory {
         let mut inv = Inventory::default();
         inv.groups.insert("all".into(), Group::default());
         inv.groups.insert("ungrouped".into(), Group::default());
+        if p.exists() {
+            inv.source = std::fs::canonicalize(p).ok();
+        }
         if p.is_dir() {
             inv.base_dir = p.to_path_buf();
             let mut files: Vec<_> = std::fs::read_dir(p)?
@@ -444,6 +449,24 @@ impl Inventory {
         let mut out = BTreeSet::new();
         let mut seen = BTreeSet::new();
         self.collect(g, &mut out, &mut seen);
+        out
+    }
+
+    /// Hosts of a group in inventory order of appearance (what `groups[...]` shows).
+    pub fn group_hosts_ordered(&self, g: &str) -> Vec<String> {
+        let members = self.group_hosts(g);
+        let mut out: Vec<String> = self
+            .hosts
+            .iter()
+            .filter(|h| g == "all" || members.contains(*h))
+            .cloned()
+            .collect();
+        // hosts only known through a group (not in the global list)
+        for m in members {
+            if !out.contains(&m) {
+                out.push(m);
+            }
+        }
         out
     }
 

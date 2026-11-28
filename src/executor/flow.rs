@@ -338,8 +338,8 @@ impl Runner {
         overlay: &Map<String, Value>,
     ) -> Result<()> {
         let sub = self.include_when(ps, act, t, overlay);
-        if t.module == "include_tasks" {
-            self.include_banner(ps, act, &sub, t, "include_tasks".into());
+        if t.module == "include_tasks" && sub.is_empty() {
+            self.include_banner(ps, act, &sub, t, "include_tasks".into(), None);
         }
         if sub.is_empty() {
             return Ok(());
@@ -361,6 +361,17 @@ impl Runner {
             .ok_or_else(|| anyhow!("include_tasks requires a file"))?;
         let file = self.templar.render_string(&raw, &vars)?;
         let path = self.include_path(t, ps.play, &file)?;
+        if t.module == "include_tasks" {
+            let shown = std::fs::canonicalize(&path).unwrap_or(path.clone());
+            self.include_banner(
+                ps,
+                act,
+                &sub,
+                t,
+                "include_tasks".into(),
+                Some(shown.display().to_string()),
+            );
+        }
         let mut tasks = crate::playbook::parse_tasks(&read_yaml(&path)?, &t.dir)?;
         if let Some(r) = &t.role {
             crate::playbook::tag_role(&mut tasks, r);
@@ -430,6 +441,8 @@ impl Runner {
     }
 
     /// Dynamic includes print a task banner and an ok/skipped line per host, like Ansible.
+    /// `TASK [include_*]` banner, `skipping:` lines for hosts whose `when` was false, then
+    /// Ansible's `included: <target> for <hosts>` line.
     fn include_banner(
         &self,
         ps: &mut PlayState,
@@ -437,28 +450,39 @@ impl Runner {
         sub: &[usize],
         t: &Task,
         default_name: String,
+        target: Option<String>,
     ) {
         let name = t.name.clone().unwrap_or(default_name);
         self.emit(Event::Banner {
             kind: "TASK".into(),
             name,
-            role: t.role.clone(),
+            // include_tasks inside a role carries the role prefix; include_role does not
+            role: if t.module == "include_tasks" {
+                t.role.clone()
+            } else {
+                None
+            },
         });
         for &i in act {
-            let ran = sub.contains(&i);
-            self.emit(Event::HostResult {
-                host: ps.hosts[i].name.clone(),
-                status: if ran { "ok" } else { "skipped" }.into(),
-                module: t.module.clone(),
-                item: None,
-                ignored: false,
-                result: json!({"changed": false}),
-            });
-            if ran {
+            if sub.contains(&i) {
                 ps.hosts[i].stats.ok += 1;
             } else {
+                self.emit(Event::HostResult {
+                    host: ps.hosts[i].name.clone(),
+                    status: "skipped".into(),
+                    module: t.module.clone(),
+                    item: None,
+                    ignored: false,
+                    result: json!({"changed": false, "skipped": true, "skip_reason": "Conditional result was False"}),
+                });
                 ps.hosts[i].stats.skipped += 1;
             }
+        }
+        if let (Some(tg), false) = (target, sub.is_empty()) {
+            let hosts: Vec<String> = sub.iter().map(|&i| ps.hosts[i].name.clone()).collect();
+            self.emit(Event::Message {
+                text: format!("included: {tg} for {}", hosts.join(", ")),
+            });
         }
     }
 
@@ -500,8 +524,8 @@ impl Runner {
     ) -> Result<()> {
         let sub = self.include_when(ps, act, t, overlay);
         let rname = t.args.get("name").map(vstr).unwrap_or_default();
-        if t.module == "include_role" {
-            self.include_banner(ps, act, &sub, t, format!("include_role : {rname}"));
+        if t.module == "include_role" && sub.is_empty() {
+            self.include_banner(ps, act, &sub, t, format!("include_role : {rname}"), None);
         }
         if sub.is_empty() {
             return Ok(());
@@ -522,6 +546,16 @@ impl Runner {
             let vars = self.task_vars(&ps.hosts[sub[0]], t, &env, None);
             self.templar.render_string(&name, &vars)?
         };
+        if t.module == "include_role" {
+            self.include_banner(
+                ps,
+                act,
+                &sub,
+                t,
+                format!("include_role : {rname}"),
+                Some(name.clone()),
+            );
+        }
         let tf = t.args.get("tasks_from").map(vstr);
         let mut params = Map::new();
         if let Some(Value::Object(v)) = t.args.get("vars") {
@@ -560,6 +594,14 @@ impl Runner {
                 kw.remove("tags");
             }
             apply_inherit(&kw, &mut tasks);
+            if let Some(parent) = &t.role {
+                let mut chain: Vec<Value> = match t.kw.get("_parent_roles") {
+                    Some(Value::Array(a)) => a.clone(),
+                    _ => vec![],
+                };
+                chain.push(json!({"name": parent, "path": t.dir.display().to_string()}));
+                crate::playbook::set_parent_roles(&mut tasks, &Value::Array(chain));
+            }
             let mut hs = role.handlers.clone();
             crate::playbook::set_role_params(&mut hs, &params_arc);
             apply_inherit(&kw, &mut hs);

@@ -2,6 +2,7 @@ mod config;
 mod conn;
 mod events;
 mod executor;
+mod filters2;
 mod galaxy;
 mod inventory;
 mod lookup;
