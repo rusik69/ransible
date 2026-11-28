@@ -1,0 +1,1 @@
+cat /root/.ssh/config 2>&1; cat /tmp/ht 2>&1 | cut -d: -f1; cat /etc/cron.d/probe_vars 2>&1; crontab -l 2>&1 | head -3; cat /etc/modprobe.d/blacklist.conf 2>&1; cat /tmp/patchme.txt; getfacl -p /srv-acl 2>&1 | grep -v "^#"

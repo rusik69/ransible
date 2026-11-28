@@ -1,0 +1,56 @@
+- name: assorted modules
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - apt: {name: [acl, patch, apache2-utils, cron, python3-paramiko, python3-passlib], state: present, update_cache: true}
+    - cronvar: {name: FOO, value: bar, cron_file: probe_vars}
+    - cronvar: {name: FOO, value: bar, cron_file: probe_vars}
+    - cronvar: {name: FOO, value: baz, cron_file: probe_vars}
+    - cronvar: {name: BAR, value: "1", cron_file: probe_vars, insertbefore: FOO}
+    - cronvar: {name: FOO, state: absent, cron_file: probe_vars}
+    - community.general.cronvar: {name: PATH, value: /usr/bin, user: root}
+    - community.general.cronvar: {name: PATH, value: /usr/bin, user: root}
+    - copy: {content: "hello\n", dest: /srv-acl}
+    - ansible.posix.acl: {path: /srv-acl, entity: deploy, etype: user, permissions: r, state: present}
+      ignore_errors: true
+    - ansible.posix.acl: {path: /srv-acl, entity: deploy, etype: user, permissions: r, state: present}
+      ignore_errors: true
+    - ansible.posix.acl: {path: /srv-acl, entity: deploy, etype: user, state: absent}
+      ignore_errors: true
+    - file: {path: /etc/modprobe.d, state: directory}
+    - community.general.kernel_blacklist: {name: pcspkr}
+    - community.general.kernel_blacklist: {name: pcspkr}
+    - community.general.kernel_blacklist: {name: pcspkr, state: absent}
+    - community.general.ssh_config: {host: probe, hostname: 10.0.0.1, remote_user: bob, port: 2222, user: root}
+      ignore_errors: true
+    - community.general.ssh_config: {host: probe, hostname: 10.0.0.1, remote_user: bob, port: 2222, user: root}
+      ignore_errors: true
+    - community.general.ssh_config: {host: probe, state: absent, user: root}
+      ignore_errors: true
+    - community.general.htpasswd: {path: /tmp/ht, name: alice, password: secret}
+      ignore_errors: true
+    - community.general.htpasswd: {path: /tmp/ht, name: alice, password: secret}
+      ignore_errors: true
+    - community.general.htpasswd: {path: /tmp/ht, name: alice, state: absent}
+      ignore_errors: true
+    - copy: {content: "line1\n", dest: /tmp/patchme.txt}
+    - copy:
+        dest: /tmp/p.diff
+        content: |
+          --- a/patchme.txt
+          +++ b/patchme.txt
+          @@ -1 +1,2 @@
+           line1
+          +line2
+    - ansible.posix.patch: {src: /tmp/p.diff, basedir: /tmp, strip: 1, remote_src: true}
+    - ansible.posix.patch: {src: /tmp/p.diff, basedir: /tmp, strip: 1, remote_src: true}
+    - ansible.builtin.validate_argument_spec:
+        argument_spec: {name: {type: str, required: true}, n: {type: int, default: 3}}
+        provided_arguments: {name: x}
+    - ansible.builtin.validate_argument_spec:
+        argument_spec: {name: {type: str, required: true}}
+        provided_arguments: {other: 1}
+      ignore_errors: true
+    - ansible.windows.win_ping:
+      ignore_errors: true

@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn detect_pkg(ctx: &Ctx) -> Result<String> {
-    for m in ["apt-get", "dnf", "yum", "apk", "brew"] {
+    for m in ["apt-get", "dnf", "yum", "zypper", "pacman", "apk", "brew"] {
         if ctx.conn.exec(&format!("command -v {m}"))?.rc == 0 {
             return Ok(if m == "apt-get" {
                 "apt".into()
@@ -21,7 +21,8 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     }
     let mgr = match module {
         "apt" => "apt".to_string(),
-        "yum" | "dnf" | "apk" => module.to_string(),
+        "yum" | "dnf" | "apk" | "pacman" | "zypper" => module.to_string(),
+        "dnf5" => "dnf".to_string(),
         "homebrew" | "brew" => "brew".into(),
         _ => detect_pkg(ctx)?,
     };
@@ -37,6 +38,8 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         let cmd = match mgr.as_str() {
             "apt" => "apt-get update",
             "apk" => "apk update",
+            "pacman" => "pacman -Sy",
+            "zypper" => "zypper --non-interactive refresh",
             "brew" => "brew update",
             "dnf" | "yum" => "true",
             _ => "true",
@@ -68,6 +71,7 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
                 ),
             },
             "apk" => format!("apk info -e {}", q(p)),
+            "pacman" => format!("pacman -Q {} >/dev/null 2>&1", q(p)),
             "brew" => format!(
                 "brew list --formula {p} >/dev/null 2>&1 || brew list --cask {p} >/dev/null 2>&1",
                 p = q(p)
@@ -101,6 +105,8 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
                 joined(&to_install)
             ),
             "apk" => format!("apk add {}", joined(&to_install)),
+            "pacman" => format!("pacman -S --noconfirm --needed {}", joined(&to_install)),
+            "zypper" => format!("zypper --non-interactive install {}", joined(&to_install)),
             "brew" => format!("brew install {}", joined(&to_install)),
             m => format!("{m} install -y {}", joined(&to_install)),
         };
@@ -156,6 +162,8 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
                     joined(&to_remove)
                 ),
                 "apk" => format!("apk del {}", joined(&to_remove)),
+                "pacman" => format!("pacman -R --noconfirm {}", joined(&to_remove)),
+                "zypper" => format!("zypper --non-interactive remove {}", joined(&to_remove)),
                 "brew" => format!("brew uninstall {}", joined(&to_remove)),
                 m => format!("{m} remove -y {}", joined(&to_remove)),
             };

@@ -1,6 +1,7 @@
 //! Built-in modules.
 mod command;
 mod control;
+mod extra2;
 mod files;
 mod net;
 mod pkg;
@@ -9,6 +10,8 @@ mod system;
 pub(crate) use command::*;
 #[allow(unused_imports)]
 pub(crate) use control::*;
+#[allow(unused_imports)]
+pub(crate) use extra2::*;
 #[allow(unused_imports)]
 pub(crate) use files::*;
 #[allow(unused_imports)]
@@ -193,7 +196,8 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         "meta" | "gather_facts" | "noop" => Ok(res(false)),
         "setup" => setup(ctx),
-        "apt" | "yum" | "dnf" | "package" | "apk" | "homebrew" | "brew" => package(module, a, ctx),
+        "apt" | "yum" | "dnf" | "dnf5" | "package" | "apk" | "pacman" | "zypper" | "homebrew"
+        | "brew" => package(module, a, ctx),
         "service" => service(a, ctx),
         "systemd" | "systemd_service" => systemd(a, ctx),
         "user" => user(a, ctx),
@@ -254,6 +258,39 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "uri" => uri(a, ctx),
         "fetch" => fetch(a, ctx),
         "synchronize" => synchronize(a, ctx),
+        "cronvar" => cronvar(a, ctx),
+        "at" => at(a, ctx),
+        "capabilities" => capabilities(a, ctx),
+        "acl" => acl(a, ctx),
+        "seboolean" => seboolean(a, ctx),
+        "sefcontext" => sefcontext(a, ctx),
+        "iptables" | "ip6tables" => iptables(a, ctx),
+        "lvg" => lvg(a, ctx),
+        "lvol" => lvol(a, ctx),
+        "filesystem" => filesystem(a, ctx),
+        "parted" => parted(a, ctx),
+        "flatpak" => flatpak(a, ctx),
+        "dnf_config_manager" => dnf_config_manager(a, ctx),
+        "docker_image" => docker_image(a, ctx),
+        "docker_network" => docker_network(a, ctx),
+        "docker_volume" => docker_volume(a, ctx),
+        "docker_container" => docker_container(a, ctx),
+        "docker_compose_v2" | "docker_compose" => docker_compose_v2(a, ctx),
+        "postgresql_query" => postgresql_query(a, ctx),
+        "postgresql_db" => postgresql_db(a, ctx),
+        "postgresql_user" => postgresql_user(a, ctx),
+        "postgresql_ext" => postgresql_ext(a, ctx),
+        "postgresql_privs" => postgresql_privs(a, ctx),
+        "htpasswd" => htpasswd(a, ctx),
+        "kernel_blacklist" => kernel_blacklist(a, ctx),
+        "ssh_config" => ssh_config(a, ctx),
+        "nmcli" => nmcli(a, ctx),
+        "firewalld_info" => firewalld_info(a, ctx),
+        "mount_facts" => mount_facts(a, ctx),
+        "patch" => patch(a, ctx),
+        "expect" => expect(a, ctx),
+        "validate_argument_spec" => validate_argument_spec(a, ctx),
+        m if m.starts_with("win_") => Ok(windows_unsupported(m)),
         other => bail!("unsupported module '{other}'"),
     }
 }
