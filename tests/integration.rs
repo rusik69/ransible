@@ -780,3 +780,106 @@ fn compat_inventory_formats_and_patterns_match_ansible() {
         assert_eq!(got, want, "pattern {pat}");
     }
 }
+
+#[test]
+fn galaxy_scaffold_list_remove_and_collection_build() {
+    let dir = std::env::temp_dir().join(format!("ransible-galaxy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let bin = env!("CARGO_BIN_EXE_ransible");
+    let go = |args: &[&str]| {
+        let o = Command::new(bin)
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        (
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            o.status.code().unwrap_or(-1),
+        )
+    };
+    let (out, rc) = go(&["galaxy", "role", "init", "myrole"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(dir.join("myrole/tasks/main.yml").is_file());
+    assert!(dir.join("myrole/meta/main.yml").is_file());
+    let (out, _) = go(&["galaxy", "role", "list", "-p", "."]);
+    assert!(out.contains("- myrole, (unknown version)"), "{out}");
+    let (out, rc) = go(&["galaxy", "role", "remove", "myrole", "-p", "."]);
+    assert_eq!(rc, 0);
+    assert!(out.contains("successfully removed myrole"), "{out}");
+    assert!(!dir.join("myrole").exists());
+    let (out, rc) = go(&["galaxy", "collection", "init", "acme.tools"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(dir.join("acme/tools/galaxy.yml").is_file());
+    let (out, rc) = go(&["galaxy", "collection", "build", "acme/tools"]);
+    assert_eq!(rc, 0, "{out}");
+    assert!(dir.join("acme-tools-1.0.0.tar.gz").is_file(), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn doc_config_syntax_check_and_pull() {
+    let (out, rc) = run(&["doc", "-l"], "/tmp/ransible-it-doc");
+    assert_eq!(rc, 0);
+    assert!(
+        out.contains("copy") && out.contains("Copy files to remote locations"),
+        "{out}"
+    );
+    let (out, _) = run(&["doc", "ansible.builtin.copy"], "/tmp/ransible-it-doc");
+    assert!(out.contains("ANSIBLE.BUILTIN.COPY"), "{out}");
+    let (out, _) = run(&["config", "dump"], "/tmp/ransible-it-doc");
+    assert!(out.contains("DEFAULT_FORKS(default) = 5"), "{out}");
+
+    // deep --syntax-check: unknown module -> rc 4
+    let dir = std::env::temp_dir().join(format!("ransible-syn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pb = dir.join("bad.yml");
+    std::fs::write(&pb, "- hosts: localhost\n  tasks:\n    - frobnicate: a=b\n").unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_ransible"))
+        .args(["playbook", pb.to_str().unwrap(), "--syntax-check"])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(4));
+    assert!(
+        String::from_utf8_lossy(&o.stderr).contains("couldn't resolve module/action 'frobnicate'")
+    );
+
+    // ansible-pull equivalent against a local git repo
+    let git = |args: &[&str], cwd: &std::path::Path| {
+        let st = Command::new("git")
+            .args(["-c", "user.email=a@b", "-c", "user.name=n"])
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .unwrap();
+        assert!(
+            st.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&st.stderr)
+        );
+    };
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&["init", "-q"], &repo);
+    std::fs::write(
+        repo.join("local.yml"),
+        "- hosts: localhost\n  gather_facts: no\n  tasks:\n    - debug: msg=pulled-ok\n",
+    )
+    .unwrap();
+    git(&["add", "."], &repo);
+    git(&["commit", "-qm", "x"], &repo);
+    let work = dir.join("work");
+    let (out, rc) = run(
+        &[
+            "pull",
+            "-U",
+            repo.to_str().unwrap(),
+            "-d",
+            work.to_str().unwrap(),
+        ],
+        "/tmp/ransible-it-pull",
+    );
+    assert_eq!(rc, 0, "{out}");
+    assert!(out.contains("pulled-ok"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

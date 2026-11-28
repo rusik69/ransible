@@ -5,6 +5,7 @@ mod extra2;
 mod files;
 mod net;
 mod pkg;
+pub mod supported;
 mod system;
 #[allow(unused_imports)]
 pub(crate) use command::*;

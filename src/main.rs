@@ -178,6 +178,42 @@ enum Cmd {
         #[arg(short = 'f', long = "force")]
         force: bool,
     },
+    /// Show documentation for native modules (`ansible-doc`)
+    Doc {
+        /// Module names (short or FQCN)
+        names: Vec<String>,
+        /// List the native modules
+        #[arg(short = 'l', long = "list")]
+        list: bool,
+    },
+    /// Inspect configuration (`ansible-config list|dump|view`)
+    Config {
+        /// list | dump | view
+        #[arg(default_value = "view")]
+        action: String,
+    },
+    /// Fetch a playbook repository with git and run it against localhost (`ansible-pull`)
+    Pull {
+        /// Repository URL
+        #[arg(short = 'U', long = "url")]
+        url: String,
+        /// Directory to check the repository out into
+        #[arg(short = 'd', long = "directory")]
+        directory: Option<PathBuf>,
+        /// Branch, tag or commit
+        #[arg(short = 'C', long = "checkout")]
+        checkout: Option<String>,
+        /// Playbook(s) inside the repository (default: <hostname>.yml, local.yml)
+        playbooks: Vec<String>,
+        #[arg(short = 'e', long = "extra-vars")]
+        extra_vars: Vec<String>,
+        /// Run the playbook even if the repository did not change
+        #[arg(short = 'f', long = "force")]
+        force: bool,
+        /// Only run the playbook when the repository changed
+        #[arg(long = "only-if-changed")]
+        only_if_changed: bool,
+    },
     /// Run the web UI and REST API (AWX-style) in this process
     #[cfg(feature = "server")]
     Serve {
@@ -585,6 +621,238 @@ fn run() -> Result<i32> {
         _ => {}
     }
     match cli.cmd {
+        Cmd::Doc { names, list } => {
+            use modules::supported::DOCS;
+            if list || names.is_empty() {
+                for (n, d) in DOCS {
+                    println!("{n:<28} {d}");
+                }
+                return Ok(0);
+            }
+            let mut rc = 0;
+            for n in names {
+                let short = n.rsplit('.').next().unwrap_or(&n).to_string();
+                match DOCS.iter().find(|(m, _)| *m == short) {
+                    Some((m, d)) => {
+                        println!("> ANSIBLE.BUILTIN.{} (ransible native)\n", m.to_uppercase());
+                        println!("  {d}.\n");
+                        println!(
+                            "  Implemented natively; see COMPATIBILITY.md for the supported options and the ansible-core documentation for their meaning."
+                        );
+                    }
+                    None if modules::supported::is_supported(&short) => {
+                        println!(
+                            "> {} (ransible native)\n  No description available.",
+                            short.to_uppercase()
+                        );
+                    }
+                    None => {
+                        eprintln!("[WARNING]: module {n} not found in the native module list");
+                        rc = 1;
+                    }
+                }
+            }
+            Ok(rc)
+        }
+        Cmd::Config { action } => {
+            let cfg = config::get();
+            let entries: Vec<(&str, String, &str)> = vec![
+                ("DEFAULT_FORKS", cfg.forks.unwrap_or(5).to_string(), "forks"),
+                (
+                    "DEFAULT_HOST_LIST",
+                    cfg.inventory
+                        .clone()
+                        .unwrap_or_else(|| "/etc/ansible/hosts".into()),
+                    "inventory",
+                ),
+                (
+                    "DEFAULT_ROLES_PATH",
+                    cfg.roles_path.clone().unwrap_or_else(|| {
+                        "~/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles".into()
+                    }),
+                    "roles_path",
+                ),
+                (
+                    "DEFAULT_REMOTE_USER",
+                    cfg.remote_user.clone().unwrap_or_default(),
+                    "remote_user",
+                ),
+                (
+                    "DEFAULT_TIMEOUT",
+                    cfg.timeout.unwrap_or(10).to_string(),
+                    "timeout",
+                ),
+                (
+                    "HOST_KEY_CHECKING",
+                    cfg.host_key_checking.unwrap_or(true).to_string(),
+                    "host_key_checking",
+                ),
+                (
+                    "DEFAULT_PRIVATE_KEY_FILE",
+                    cfg.private_key_file.clone().unwrap_or_default(),
+                    "private_key_file",
+                ),
+                (
+                    "DEFAULT_VAULT_PASSWORD_FILE",
+                    cfg.vault_password_file.clone().unwrap_or_default(),
+                    "vault_password_file",
+                ),
+                (
+                    "DEFAULT_BECOME",
+                    cfg.become_.unwrap_or(false).to_string(),
+                    "become",
+                ),
+                (
+                    "DEFAULT_BECOME_USER",
+                    cfg.become_user.clone().unwrap_or_else(|| "root".into()),
+                    "become_user",
+                ),
+                (
+                    "DEFAULT_BECOME_METHOD",
+                    cfg.become_method.clone().unwrap_or_else(|| "sudo".into()),
+                    "become_method",
+                ),
+                (
+                    "DEFAULT_STDOUT_CALLBACK",
+                    cfg.stdout_callback
+                        .clone()
+                        .unwrap_or_else(|| "default".into()),
+                    "stdout_callback",
+                ),
+            ];
+            match action.as_str() {
+                "view" => match &cfg.path {
+                    Some(p) => print!("{}", std::fs::read_to_string(p)?),
+                    None => println!("# no ansible.cfg found"),
+                },
+                "list" => {
+                    for (n, _, k) in &entries {
+                        println!("{n}:\n  description: ansible.cfg [defaults]/[..] key '{k}'");
+                    }
+                }
+                "dump" => {
+                    println!(
+                        "CONFIG_FILE() = {}",
+                        cfg.path
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default()
+                    );
+                    for (n, v, _) in &entries {
+                        println!("{n}(default) = {v}");
+                    }
+                }
+                other => {
+                    return Err(anyhow!(
+                        "unsupported config action '{other}' (list, dump, view)"
+                    ));
+                }
+            }
+            Ok(0)
+        }
+        Cmd::Pull {
+            url,
+            directory,
+            checkout,
+            playbooks,
+            extra_vars,
+            force,
+            only_if_changed,
+        } => {
+            let host = std::env::var("HOSTNAME").unwrap_or_else(|_| {
+                std::process::Command::new("hostname")
+                    .output()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .unwrap_or_else(|_| "localhost".into())
+            });
+            let dir = directory.unwrap_or_else(|| {
+                PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
+                    .join(".ansible/pull")
+                    .join(&host)
+            });
+            let git = |args: &[&str], cwd: Option<&Path>| -> Result<String> {
+                let mut c = std::process::Command::new("git");
+                c.args(args);
+                if let Some(d) = cwd {
+                    c.current_dir(d);
+                }
+                let o = c.output()?;
+                if !o.status.success() {
+                    return Err(anyhow!(
+                        "git {}: {}",
+                        args.join(" "),
+                        String::from_utf8_lossy(&o.stderr).trim()
+                    ));
+                }
+                Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
+            };
+            let before = if dir.join(".git").is_dir() {
+                git(&["rev-parse", "HEAD"], Some(&dir)).ok()
+            } else {
+                None
+            };
+            if before.is_none() {
+                if let Some(parent) = dir.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let mut a = vec!["clone"];
+                if let Some(c) = checkout.as_deref() {
+                    a.extend(["-b", c]);
+                }
+                let d = dir.display().to_string();
+                a.extend([url.as_str(), d.as_str()]);
+                git(&a, None)?;
+            } else {
+                git(&["fetch", "--tags", "origin"], Some(&dir))?;
+                let target = checkout.clone().unwrap_or_else(|| "FETCH_HEAD".into());
+                if checkout.is_some() {
+                    git(&["checkout", "-f", &target], Some(&dir))?;
+                    let _ = git(&["pull", "--ff-only"], Some(&dir));
+                } else {
+                    git(&["merge", "--ff-only", "FETCH_HEAD"], Some(&dir))
+                        .or_else(|_| git(&["reset", "--hard", "FETCH_HEAD"], Some(&dir)))?;
+                }
+            }
+            let after = git(&["rev-parse", "HEAD"], Some(&dir))?;
+            if only_if_changed && !force && before.as_deref() == Some(after.as_str()) {
+                println!("Repository has not changed, quitting.");
+                return Ok(0);
+            }
+            let pbs: Vec<String> = if playbooks.is_empty() {
+                [
+                    format!("{host}.yml"),
+                    format!("{}.yml", host.split('.').next().unwrap_or("")),
+                    "local.yml".to_string(),
+                ]
+                .into_iter()
+                .filter(|p| dir.join(p).is_file())
+                .take(1)
+                .collect()
+            } else {
+                playbooks
+            };
+            if pbs.is_empty() {
+                return Err(anyhow!(
+                    "no playbook found in {} (tried <hostname>.yml, local.yml)",
+                    dir.display()
+                ));
+            }
+            let exe = std::env::current_exe()?;
+            let mut rc = 0;
+            for pb in pbs {
+                let mut c = std::process::Command::new(&exe);
+                c.arg("playbook")
+                    .arg(dir.join(&pb))
+                    .args(["-i", "localhost,", "-c", "local"]);
+                for e in &extra_vars {
+                    c.args(["-e", e]);
+                }
+                c.current_dir(&dir);
+                let st = c.status()?;
+                rc = rc.max(st.code().unwrap_or(1));
+            }
+            Ok(rc)
+        }
         Cmd::Galaxy {
             action,
             names,
@@ -592,6 +860,78 @@ fn run() -> Result<i32> {
             roles_path,
             force,
         } => {
+            // `galaxy role|collection init|list|remove|build ...`
+            if matches!(action.as_str(), "role" | "collection")
+                && matches!(
+                    names.first().map(|s| s.as_str()),
+                    Some("init" | "list" | "remove" | "build")
+                )
+            {
+                let sub = names[0].clone();
+                let rest = &names[1..];
+                let roles_dir = roles_path
+                    .clone()
+                    .unwrap_or_else(galaxy::default_roles_path);
+                let colls_dir = roles_path
+                    .clone()
+                    .unwrap_or_else(galaxy::default_collections_path);
+                match (action.as_str(), sub.as_str()) {
+                    ("role", "init") => {
+                        let n = rest
+                            .first()
+                            .ok_or_else(|| anyhow!("usage: galaxy role init <name>"))?;
+                        let d = galaxy::role_init(n, Path::new("."), force)?;
+                        println!("- Role {n} was created successfully ({})", d.display());
+                    }
+                    ("role", "list") => {
+                        println!("# {}", roles_dir.display());
+                        for (n, v) in galaxy::role_list(&roles_dir) {
+                            println!("- {n}, {v}");
+                        }
+                    }
+                    ("role", "remove") => {
+                        for n in rest {
+                            if galaxy::role_remove(n, &roles_dir)? {
+                                println!("- successfully removed {n}");
+                            } else {
+                                println!("- the role {n} was not found");
+                            }
+                        }
+                    }
+                    ("collection", "init") => {
+                        let n = rest
+                            .first()
+                            .ok_or_else(|| anyhow!("usage: galaxy collection init <ns.name>"))?;
+                        let d = galaxy::collection_init(n, Path::new("."), force)?;
+                        println!(
+                            "- Collection {n} was created successfully ({})",
+                            d.display()
+                        );
+                    }
+                    ("collection", "list") => {
+                        println!("# {}", colls_dir.join("ansible_collections").display());
+                        println!("Collection        Version");
+                        println!("----------------- -------");
+                        for (n, v) in galaxy::collection_list(&colls_dir) {
+                            println!("{n:<17} {v}");
+                        }
+                    }
+                    ("collection", "build") => {
+                        let dir = rest
+                            .first()
+                            .map(PathBuf::from)
+                            .unwrap_or_else(|| PathBuf::from("."));
+                        let a = galaxy::collection_build(&dir, Path::new("."), force)?;
+                        println!(
+                            "Created collection for {} at {}",
+                            dir.display(),
+                            a.display()
+                        );
+                    }
+                    (a, s) => return Err(anyhow!("unsupported galaxy command '{a} {s}'")),
+                }
+                return Ok(0);
+            }
             // `galaxy install ...` | `galaxy role install ...` | `galaxy collection install ...`
             let (kind, mut names) = match action.as_str() {
                 "install" => ("both", names),
@@ -743,6 +1083,11 @@ fn run() -> Result<i32> {
                 plays.extend(playbook::load_playbook(pb)?);
             }
             if syntax_check {
+                let errs = playbook::syntax_errors(&plays);
+                if let Some(e) = errs.first() {
+                    eprintln!("ERROR! {e}");
+                    return Ok(4);
+                }
                 println!("\nplaybook: {}", pbs[0].display());
                 return Ok(0);
             }
@@ -924,6 +1269,9 @@ fn dispatch_args() -> Vec<String> {
         "ansible" => Some("adhoc"),
         "ansible-vault" => Some("vault"),
         "ansible-inventory" => Some("inventory"),
+        "ansible-doc" => Some("doc"),
+        "ansible-config" => Some("config"),
+        "ansible-pull" => Some("pull"),
         "ansible-galaxy" => Some("galaxy"),
         _ => None,
     };

@@ -420,8 +420,9 @@ pub fn parse_task(v: &Value, dir: &Path) -> Result<Task> {
             module = Some((k.clone(), val.clone()));
         } else {
             bail!(
-                "unknown task keyword or second module '{k}' in task {:?}",
-                m.get("name")
+                "conflicting action statements: {}, {}",
+                module.as_ref().map(|m| m.0.as_str()).unwrap_or(""),
+                k
             );
         }
     }
@@ -441,6 +442,9 @@ pub fn parse_task(v: &Value, dir: &Path) -> Result<Task> {
     let (mname, margs) =
         module.ok_or_else(|| anyhow!("task has no module: {}", Value::Object(m.clone())))?;
     t.module = norm_module(&mname);
+    if mname.contains('.') {
+        kw.insert("_fqcn".into(), mname.clone().into());
+    }
     t.args = match margs {
         Value::String(s) => {
             if FREEFORM.contains(&t.module.as_str()) {
@@ -847,6 +851,46 @@ pub fn load_role(name: &str, play_dir: &Path, tasks_from: Option<&str>) -> Resul
         }
     }
     Ok(role)
+}
+
+/// Deeper `--syntax-check`: modules that neither ransible nor an installed collection/library
+/// provides (Ansible: "couldn't resolve module/action").
+pub fn syntax_errors(plays: &[Play]) -> Vec<String> {
+    fn walk(ts: &[Task], dir: &Path, errs: &mut Vec<String>) {
+        for t in ts {
+            if t.is_block {
+                walk(&t.block, dir, errs);
+                walk(&t.rescue, dir, errs);
+                walk(&t.always, dir, errs);
+                continue;
+            }
+            let fq =
+                t.kw.get("_fqcn")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(&t.module)
+                    .to_string();
+            let custom_ns = fq.contains('.')
+                && !fq.starts_with("ansible.")
+                && !fq.starts_with("community.")
+                && !fq.starts_with("containers.");
+            if !crate::modules::supported::is_supported(&t.module)
+                && !custom_ns
+                && !dir.join("library").is_dir()
+                && std::env::var_os("ANSIBLE_LIBRARY").is_none()
+            {
+                errs.push(format!(
+                    "couldn't resolve module/action '{fq}'. This often indicates a misspelling, missing collection, or incorrect module path."
+                ));
+            }
+        }
+    }
+    let mut errs = vec![];
+    for p in plays {
+        for list in [&p.pre_tasks, &p.tasks, &p.post_tasks, &p.handlers] {
+            walk(list, &p.dir, &mut errs);
+        }
+    }
+    errs
 }
 
 #[cfg(test)]
