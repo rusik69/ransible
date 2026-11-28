@@ -1,0 +1,10 @@
+FROM rockylinux:9
+ENV container=podman
+RUN dnf -y -q install --allowerasing systemd openssh-server sudo python3 curl git rsync >/dev/null && dnf clean all >/dev/null
+RUN mkdir -p /run/sshd && useradd -m -s /bin/bash deploy \
+ && echo 'deploy ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/deploy && mkdir -p /home/deploy/.ssh \
+ && ssh-keygen -A >/dev/null && (systemctl enable sshd >/dev/null 2>&1 || true)
+COPY key.pub /home/deploy/.ssh/authorized_keys
+RUN chown -R deploy:deploy /home/deploy/.ssh && chmod 700 /home/deploy/.ssh && chmod 600 /home/deploy/.ssh/authorized_keys
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

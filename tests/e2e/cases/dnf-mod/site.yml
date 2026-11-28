@@ -1,0 +1,27 @@
+- name: dnf and yum module options
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - dnf: {update_cache: true}
+    - dnf: {name: [tree, jq], state: present}
+    - dnf: {name: [tree, jq], state: present}
+    - dnf: {name: tree, state: latest}
+    - yum: {name: nano, state: present}
+    - yum: {name: nano, state: absent}
+    - yum: {name: nano, state: absent}
+    - dnf: {name: not-a-real-package-xyz, state: present}
+      ignore_errors: true
+    - dnf: {name: not-a-real-package-xyz, state: absent}
+    - dnf: {name: "tree-*", state: present}
+    - dnf: {name: wget, state: present, download_only: true}
+    - dnf: {name: bc, state: present, install_weak_deps: false}
+    - dnf: {name: bc, state: absent, autoremove: true}
+    - dnf: {name: ["@Minimal Install"], state: present}
+      ignore_errors: true
+    - package: {name: zip, state: present}
+    - package: {name: zip, state: present}
+    - dnf: {name: zip, state: absent}
+    - dnf: {name: /bin/nonexistent-file, state: present}
+      ignore_errors: true
+    - dnf: {name: tree, state: present, disable_gpg_check: true, disablerepo: "*", enablerepo: baseos}

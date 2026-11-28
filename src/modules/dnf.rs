@@ -1,0 +1,213 @@
+//! Built-in modules: dnf / yum with Ansible's options, results and idempotence.
+#![allow(unused_imports)]
+use super::*;
+
+fn rpm_bin(ctx: &Ctx) -> String {
+    for b in ["dnf", "yum"] {
+        if ctx
+            .conn
+            .exec(&format!("command -v {b} >/dev/null"))
+            .map(|o| o.rc == 0)
+            .unwrap_or(false)
+        {
+            return b.to_string();
+        }
+    }
+    "dnf".into()
+}
+
+/// dnf's error text the way Ansible's dnf module reports a depsolve problem.
+fn depsolve_msg(text: &str) -> String {
+    let body: Vec<&str> = text
+        .lines()
+        .filter(|l| !l.starts_with("Last metadata expiration check"))
+        .collect();
+    let joined = body.join("\n");
+    match joined.trim().strip_prefix("Error:") {
+        Some(rest) => format!("Depsolve Error occurred: {rest}"),
+        None => joined.trim().to_string(),
+    }
+}
+
+/// `Installed:` / `Removed:` / `Upgraded:` ... sections of a dnf transaction as Ansible's `results`.
+fn parse_results(out: &str) -> Vec<Value> {
+    let mut res = vec![];
+    let mut section: Option<&str> = None;
+    for line in out.lines() {
+        let t = line.trim_end();
+        if let Some(h) = [
+            "Installed:",
+            "Removed:",
+            "Upgraded:",
+            "Downgraded:",
+            "Reinstalled:",
+        ]
+        .iter()
+        .find(|h| t == **h)
+        {
+            section = Some(h.trim_end_matches(':'));
+            continue;
+        }
+        if t.is_empty() || !t.starts_with(' ') {
+            if !t.starts_with(' ') {
+                section = None;
+            }
+            continue;
+        }
+        if let Some(s) = section {
+            for pkg in t.split_whitespace() {
+                res.push(Value::String(format!("{s}: {pkg}")));
+            }
+        }
+    }
+    res
+}
+
+pub(super) fn dnf(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let bin = rpm_bin(ctx);
+    let state = st(a, "state").unwrap_or_else(|| "present".into());
+    let names = if a.contains_key("name") {
+        list(a, "name")
+    } else {
+        list(a, "pkg")
+    };
+    let mut out = res(false);
+    let mut base = format!("{bin} -y");
+    if bo(a, "disable_gpg_check", false) {
+        base += " --nogpgcheck";
+    }
+    for r in list(a, "disablerepo") {
+        base += &format!(" --disablerepo={}", q(&r));
+    }
+    for r in list(a, "enablerepo") {
+        base += &format!(" --enablerepo={}", q(&r));
+    }
+    for e in list(a, "exclude") {
+        base += &format!(" --exclude={}", q(&e));
+    }
+    if !bo(a, "install_weak_deps", true) {
+        base += " --setopt=install_weak_deps=False";
+    }
+    if let Some(r) = st(a, "releasever") {
+        base += &format!(" --releasever={}", q(&r));
+    }
+    if bo(a, "nobest", false) {
+        base += " --nobest";
+    }
+    if bo(a, "skip_broken", false) {
+        base += " --skip-broken";
+    }
+    if bo(a, "allow_downgrade", false) {
+        base += " --allowerasing";
+    }
+    if let Some(root) = st(a, "installroot") {
+        base += &format!(" --installroot={}", q(&root));
+    }
+    if bo(a, "security", false) {
+        base += " --security";
+    }
+    if bo(a, "bugfix", false) {
+        base += " --bugfix";
+    }
+    // cache refresh
+    if bo(a, "update_cache", false) {
+        if !ctx.check {
+            let o = ctx.conn.exec(&format!("{base} makecache"))?;
+            if o.rc != 0 {
+                return Ok(fail(format!("Failed to update cache: {}", o.stderr.trim())));
+            }
+        }
+        if names.is_empty() {
+            out.insert("ansible_facts".into(), json!({"pkg_mgr": "dnf"}));
+            out.insert("msg".into(), "Cache updated".into());
+            out.insert("rc".into(), 0.into());
+            out.insert("results".into(), Value::Array(vec![]));
+            return Ok(out);
+        }
+    }
+    if names.is_empty() && !bo(a, "autoremove", false) {
+        return Ok(fail("Unknown Error occurred: no package names given"));
+    }
+    let specs: String = names.iter().map(|n| q(n)).collect::<Vec<_>>().join(" ");
+    let (verb, extra) = match state.as_str() {
+        "absent" | "removed" => ("remove", String::new()),
+        "latest" => ("upgrade", String::new()),
+        _ => ("install", String::new()),
+    };
+    let verb_cmd = if names.is_empty() {
+        "autoremove".to_string()
+    } else if bo(a, "update_only", false) && verb == "install" {
+        "upgrade".to_string()
+    } else {
+        verb.to_string()
+    };
+    let dl = if bo(a, "download_only", false) {
+        " --downloadonly"
+    } else {
+        ""
+    };
+    let _ = extra;
+    // dry run: nothing to do?
+    let dry = ctx
+        .conn
+        .exec(&format!("{base} --assumeno {verb_cmd} {specs} 2>&1"))?;
+    let dry_text = format!("{}{}", dry.stdout, dry.stderr);
+    let failures: Vec<Value> = dry_text
+        .lines()
+        .filter_map(|l| {
+            l.strip_prefix("No match for argument: ")
+                .map(|p| Value::String(format!("No package {p} available.")))
+        })
+        .collect();
+    if !failures.is_empty() && (verb == "install" || verb == "upgrade") && state != "absent" {
+        let mut f = fail("Failed to install some of the specified packages");
+        f.insert("failures".into(), Value::Array(failures));
+        f.insert("rc".into(), 1.into());
+        f.insert("results".into(), Value::Array(vec![]));
+        return Ok(f);
+    }
+    let nothing = dry_text.contains("Nothing to do")
+        || dry_text.contains("No match for argument")
+        || (dry.rc == 0 && !dry_text.contains("Transaction Summary"))
+        || (verb == "upgrade" && dry_text.contains("Nothing to do"));
+    let broken = dry.rc != 0 && !dry_text.contains("Operation aborted") && !nothing;
+    if broken {
+        let mut f = fail(depsolve_msg(&dry_text));
+        f.insert("rc".into(), dry.rc.into());
+        f.insert("results".into(), Value::Array(vec![]));
+        return Ok(f);
+    }
+    if nothing {
+        out.insert("msg".into(), "Nothing to do".into());
+        out.insert("rc".into(), 0.into());
+        out.insert("results".into(), Value::Array(vec![]));
+        return Ok(out);
+    }
+    if ctx.check {
+        out.insert("changed".into(), true.into());
+        out.insert("msg".into(), "".into());
+        out.insert("rc".into(), 0.into());
+        out.insert("results".into(), Value::Array(vec![]));
+        return Ok(out);
+    }
+    let o = ctx
+        .conn
+        .exec(&format!("{base}{dl} {verb_cmd} {specs} 2>&1"))?;
+    let text = format!("{}{}", o.stdout, o.stderr);
+    if o.rc != 0 {
+        let mut f = fail(depsolve_msg(&text));
+        f.insert("rc".into(), o.rc.into());
+        f.insert("results".into(), Value::Array(vec![]));
+        return Ok(f);
+    }
+    let mut results = parse_results(&text);
+    if bo(a, "autoremove", false) && verb == "remove" && !names.is_empty() {
+        let ar = ctx.conn.exec(&format!("{base} autoremove 2>&1"))?;
+        results.extend(parse_results(&format!("{}{}", ar.stdout, ar.stderr)));
+    }
+    out.insert("changed".into(), true.into());
+    out.insert("msg".into(), "".into());
+    out.insert("rc".into(), 0.into());
+    out.insert("results".into(), Value::Array(results));
+    Ok(out)
+}

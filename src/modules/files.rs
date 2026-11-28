@@ -10,9 +10,19 @@ pub(super) fn mode_s(v: &Value) -> String {
 }
 
 pub(crate) fn attrs(conn: &Conn, path: &str) -> Option<(String, String, String)> {
+    attrs_follow(conn, path, true)
+}
+
+/// `(mode, owner, group)` of a path, of the link itself when `follow` is false.
+pub(crate) fn attrs_follow(
+    conn: &Conn,
+    path: &str,
+    follow: bool,
+) -> Option<(String, String, String)> {
+    let l = if follow { "-L " } else { "" };
     let o = conn
         .exec(&format!(
-            "stat -L -c '%a %U %G' {p} 2>/dev/null || stat -L -f '%Lp %Su %Sg' {p}",
+            "stat {l}-c '%a %U %G' {p} 2>/dev/null || stat {l}-f '%Lp %Su %Sg' {p}",
             p = q(path)
         ))
         .ok()?;
@@ -64,9 +74,17 @@ pub(crate) fn apply_attrs(a: &Args, ctx: &Ctx, path: &str) -> Result<bool> {
         }
         return Ok(snap() != before);
     }
-    let cur = attrs(ctx.conn, path);
+    // `follow: false` on a symlink changes the link itself (owner/group only: Linux cannot chmod a link)
+    let is_link = ctx
+        .conn
+        .exec(&format!("test -L {}", q(path)))
+        .map(|o| o.rc == 0)
+        .unwrap_or(false);
+    let nofollow = is_link && !bo(a, "follow", true);
+    let cur = attrs_follow(ctx.conn, path, !nofollow);
     let mut changed = false;
-    let rec = "";
+    let rec = if nofollow { "-h " } else { "" };
+    let mode = if nofollow { None } else { mode };
     if let Some(m) = mode {
         let numeric = m.chars().all(|c| c.is_ascii_digit());
         let differs = match (&cur, numeric) {
@@ -905,6 +923,8 @@ pub(super) fn replace(a: &Args, ctx: &Ctx) -> Result<Res> {
 pub(super) fn stat(a: &Args, ctx: &Ctx) -> Result<Res> {
     let path = st_any(a, &["path", "dest"]).ok_or_else(|| anyhow!("missing path"))?;
     let p = q(&path);
+    let follow = bo(a, "follow", false);
+    let l = if follow { "-L " } else { "" };
     let algo = st(a, "checksum_algorithm").unwrap_or_else(|| "sha1".into());
     let sum_cmd = match algo.as_str() {
         "md5" => "md5sum \"$p\" 2>/dev/null || md5 -r \"$p\"",
@@ -917,69 +937,168 @@ pub(super) fn stat(a: &Args, ctx: &Ctx) -> Result<Res> {
     let want_sum = bo(a, "get_checksum", true);
     let script = format!(
         r#"p={p}
-if [ -L "$p" ]; then echo islnk=1; echo lnk_source=$(readlink "$p"); else echo islnk=0; fi
-if [ -e "$p" ]; then echo exists=1
-[ -d "$p" ] && echo isdir=1 || echo isdir=0
-[ -f "$p" ] && echo isreg=1 || echo isreg=0
-echo size=$(wc -c < "$p" 2>/dev/null | tr -d ' ')
-echo mode=$(stat -L -c %a "$p" 2>/dev/null || stat -L -f %Lp "$p")
-echo pw_name=$(stat -L -c %U "$p" 2>/dev/null || stat -L -f %Su "$p")
-echo gr_name=$(stat -L -c %G "$p" 2>/dev/null || stat -L -f %Sg "$p")
-echo uid=$(stat -L -c %u "$p" 2>/dev/null || stat -L -f %u "$p")
-echo gid=$(stat -L -c %g "$p" 2>/dev/null || stat -L -f %g "$p")
-echo mtime=$(stat -L -c %Y "$p" 2>/dev/null || stat -L -f %m "$p")
-echo atime=$(stat -L -c %X "$p" 2>/dev/null || stat -L -f %a "$p")
-echo ctime=$(stat -L -c %Z "$p" 2>/dev/null || stat -L -f %c "$p")
-echo inode=$(stat -L -c %i "$p" 2>/dev/null || stat -L -f %i "$p")
-echo nlink=$(stat -L -c %h "$p" 2>/dev/null || stat -L -f %l "$p")
-[ -r "$p" ] && echo readable=1 || echo readable=0
-[ -w "$p" ] && echo writeable=1 || echo writeable=0
-[ -x "$p" ] && echo executable=1 || echo executable=0
-{checksum_line}
+if [ -e "$p" ] || [ -L "$p" ]; then
+  if [ -L "$p" ] && {{ [ "{follow}" = 0 ] || [ ! -e "$p" ]; }}; then echo islnk=1; echo lnk_source=$(readlink -f "$p" 2>/dev/null || readlink "$p"); echo lnk_target=$(readlink "$p"); else echo islnk=0; fi
+  echo exists=1
+  echo ftype=$(stat {l}-c %F "$p" 2>/dev/null || stat {l}-f %HT "$p" 2>/dev/null | tr 'A-Z' 'a-z')
+  echo size=$(stat {l}-c %s "$p" 2>/dev/null || wc -c < "$p" | tr -d ' ')
+  echo mode=$(stat {l}-c %a "$p" 2>/dev/null || stat {l}-f %Lp "$p")
+  echo perms=$(stat {l}-c %A "$p" 2>/dev/null || stat {l}-f %Sp "$p" 2>/dev/null)
+  echo pw_name=$(stat {l}-c %U "$p" 2>/dev/null || stat {l}-f %Su "$p")
+  echo gr_name=$(stat {l}-c %G "$p" 2>/dev/null || stat {l}-f %Sg "$p")
+  echo uid=$(stat {l}-c %u "$p" 2>/dev/null || stat {l}-f %u "$p")
+  echo gid=$(stat {l}-c %g "$p" 2>/dev/null || stat {l}-f %g "$p")
+  echo mtime=$(stat {l}-c %.9Y "$p" 2>/dev/null || stat {l}-f %m "$p")
+  echo atime=$(stat {l}-c %.9X "$p" 2>/dev/null || stat {l}-f %a "$p")
+  echo ctime=$(stat {l}-c %.9Z "$p" 2>/dev/null || stat {l}-f %c "$p")
+  echo inode=$(stat {l}-c %i "$p" 2>/dev/null || stat {l}-f %i "$p")
+  echo nlink=$(stat {l}-c %h "$p" 2>/dev/null || stat {l}-f %l "$p")
+  echo dev=$(stat {l}-c %d "$p" 2>/dev/null)
+  echo blocks=$(stat {l}-c %b "$p" 2>/dev/null)
+  echo block_size=$(stat {l}-c %o "$p" 2>/dev/null)
+  echo device_type=$(stat {l}-c %r "$p" 2>/dev/null || echo 0)
+  [ -r "$p" ] && echo readable=1 || echo readable=0
+  [ -w "$p" ] && echo writeable=1 || echo writeable=0
+  [ -x "$p" ] && echo executable=1 || echo executable=0
+  {checksum_line}
 else echo exists=0; fi"#,
+        follow = if follow { 1 } else { 0 },
         checksum_line = if want_sum {
-            format!("[ -f \"$p\" ] && echo checksum=$( ({sum_cmd}) | cut -d' ' -f1)")
+            format!(
+                "[ -f \"$p\" ] && {{ [ \"{fl}\" = 1 ] || [ ! -L \"$p\" ]; }} && echo checksum=$( ({sum_cmd}) | cut -d' ' -f1)",
+                fl = if follow { 1 } else { 0 }
+            )
         } else {
             String::new()
         }
     );
     let o = ctx.conn.exec(&script)?;
-    let mut s = Map::new();
-    for l in o.stdout.lines() {
-        if let Some((k, v)) = l.split_once('=') {
-            let val = match k {
-                "exists" | "isdir" | "isreg" | "islnk" | "readable" | "writeable"
-                | "executable" => Value::Bool(v == "1"),
-                "size" | "mtime" | "atime" | "ctime" | "uid" | "gid" | "inode" | "nlink" => {
-                    v.parse::<i64>().map(Value::from).unwrap_or(Value::Null)
-                }
-                "mode" => Value::String(format!("{:0>4}", v)),
-                _ => Value::String(v.to_string()),
-            };
-            s.insert(k.to_string(), val);
+    let mut raw = std::collections::HashMap::new();
+    for line in o.stdout.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            raw.insert(k.to_string(), v.to_string());
         }
     }
-    if s.get("exists") != Some(&Value::Bool(true)) {
-        s.clear();
+    let mut s = Map::new();
+    if raw.get("exists").map(String::as_str) != Some("1") {
         s.insert("exists".into(), false.into());
-    } else {
-        if bo(a, "get_mime", true) {
-            let m = ctx
-                .conn
-                .exec(&format!("file -L --mime-type -b {p} 2>/dev/null"))?;
-            let enc = ctx
-                .conn
-                .exec(&format!("file -L --mime-encoding -b {p} 2>/dev/null"))?;
-            if m.rc == 0 && !m.stdout.trim().is_empty() {
-                s.insert("mimetype".into(), m.stdout.trim().into());
-                s.insert("charset".into(), enc.stdout.trim().into());
-            }
+        let mut r = res(false);
+        r.insert("stat".into(), Value::Object(s));
+        return Ok(r);
+    }
+    let int = |k: &str| {
+        raw.get(k)
+            .and_then(|v| v.split('.').next().and_then(|x| x.parse::<i64>().ok()))
+            .map(Value::from)
+            .unwrap_or(Value::Null)
+    };
+    let flt = |k: &str| {
+        raw.get(k)
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(Value::from)
+            .unwrap_or(Value::Null)
+    };
+    let text = |k: &str| Value::String(raw.get(k).cloned().unwrap_or_default());
+    let boolv = |k: &str| Value::Bool(raw.get(k).map(String::as_str) == Some("1"));
+    let ftype = raw.get("ftype").cloned().unwrap_or_default();
+    let perms: Vec<char> = raw
+        .get("perms")
+        .cloned()
+        .unwrap_or_default()
+        .chars()
+        .collect();
+    let pbit = |i: usize, set: &[char]| Value::Bool(perms.get(i).is_some_and(|c| set.contains(c)));
+    s.insert("exists".into(), true.into());
+    s.insert("path".into(), path.clone().into());
+    s.insert(
+        "mode".into(),
+        Value::String(format!(
+            "{:0>4}",
+            raw.get("mode").cloned().unwrap_or_default()
+        )),
+    );
+    s.insert("isdir".into(), (ftype == "directory").into());
+    s.insert(
+        "ischr".into(),
+        ftype.starts_with("character special").into(),
+    );
+    s.insert("isblk".into(), ftype.starts_with("block special").into());
+    s.insert("isreg".into(), ftype.contains("regular").into());
+    s.insert("isfifo".into(), (ftype == "fifo").into());
+    s.insert("islnk".into(), boolv("islnk"));
+    s.insert("issock".into(), (ftype == "socket").into());
+    s.insert("uid".into(), int("uid"));
+    s.insert("gid".into(), int("gid"));
+    s.insert("size".into(), int("size"));
+    s.insert("inode".into(), int("inode"));
+    s.insert("dev".into(), int("dev"));
+    s.insert("nlink".into(), int("nlink"));
+    s.insert("atime".into(), flt("atime"));
+    s.insert("mtime".into(), flt("mtime"));
+    s.insert("ctime".into(), flt("ctime"));
+    s.insert("wusr".into(), pbit(2, &['w']));
+    s.insert("rusr".into(), pbit(1, &['r']));
+    s.insert("xusr".into(), pbit(3, &['x', 's']));
+    s.insert("wgrp".into(), pbit(5, &['w']));
+    s.insert("rgrp".into(), pbit(4, &['r']));
+    s.insert("xgrp".into(), pbit(6, &['x', 's']));
+    s.insert("woth".into(), pbit(8, &['w']));
+    s.insert("roth".into(), pbit(7, &['r']));
+    s.insert("xoth".into(), pbit(9, &['x', 't']));
+    s.insert("isuid".into(), pbit(3, &['s', 'S']));
+    s.insert("isgid".into(), pbit(6, &['s', 'S']));
+    s.insert("blocks".into(), int("blocks"));
+    s.insert("block_size".into(), int("block_size"));
+    s.insert("device_type".into(), int("device_type"));
+    s.insert(
+        "disk_usage_bytes".into(),
+        int("blocks")
+            .as_i64()
+            .map(|b| Value::from(b * 512))
+            .unwrap_or(Value::Null),
+    );
+    s.insert("readable".into(), boolv("readable"));
+    s.insert("writeable".into(), boolv("writeable"));
+    s.insert("executable".into(), boolv("executable"));
+    s.insert("pw_name".into(), text("pw_name"));
+    s.insert("gr_name".into(), text("gr_name"));
+    if raw.get("islnk").map(String::as_str) == Some("1") {
+        s.insert("lnk_source".into(), text("lnk_source"));
+        s.insert("lnk_target".into(), text("lnk_target"));
+    }
+    if let Some(c) = raw.get("checksum") {
+        s.insert("checksum".into(), c.clone().into());
+    }
+    if bo(a, "get_mime", true) {
+        let flag = if follow { "-L " } else { "" };
+        let m = ctx
+            .conn
+            .exec(&format!("file {flag}--mime-type -b {p} 2>/dev/null"))?;
+        let enc = ctx
+            .conn
+            .exec(&format!("file {flag}--mime-encoding -b {p} 2>/dev/null"))?;
+        if m.rc == 0 && !m.stdout.trim().is_empty() {
+            s.insert("mimetype".into(), m.stdout.trim().into());
+            s.insert("charset".into(), enc.stdout.trim().into());
         }
-        s.insert("path".into(), path.clone().into());
-        s.insert("isblk".into(), false.into());
-        s.insert("ischr".into(), false.into());
-        s.insert("isfifo".into(), false.into());
-        s.insert("issock".into(), false.into());
+    }
+    if bo(a, "get_attributes", true) {
+        // lsattr-derived flags; `[]`/"" when the filesystem or tool does not provide them
+        let la = ctx
+            .conn
+            .exec(&format!("lsattr -d {p} 2>/dev/null | cut -d' ' -f1"))?;
+        let flags = la.stdout.trim().replace('-', "");
+        s.insert("attr_flags".into(), flags.clone().into());
+        s.insert(
+            "attributes".into(),
+            Value::Array(
+                flags
+                    .chars()
+                    .map(|c| Value::String(c.to_string()))
+                    .collect(),
+            ),
+        );
+        s.insert("version".into(), Value::Null);
     }
     let mut r = res(false);
     r.insert("stat".into(), Value::Object(s));

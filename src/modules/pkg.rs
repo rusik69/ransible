@@ -19,6 +19,9 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     if module == "apt" || (module == "package" && detect_pkg(ctx).is_ok_and(|m| m == "apt")) {
         return apt(a, ctx);
     }
+    if module == "package" && detect_pkg(ctx).is_ok_and(|m| m == "dnf" || m == "yum") {
+        return super::dnf::dnf(a, ctx);
+    }
     let mgr = match module {
         "apt" => "apt".to_string(),
         "yum" | "dnf" | "apk" | "pacman" | "zypper" => module.to_string(),

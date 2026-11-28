@@ -2,6 +2,7 @@
 mod command;
 mod containers;
 mod control;
+mod dnf;
 mod extra2;
 mod files;
 mod net;
@@ -16,6 +17,8 @@ pub(crate) use command::*;
 pub(crate) use containers::*;
 #[allow(unused_imports)]
 pub(crate) use control::*;
+#[allow(unused_imports)]
+pub(crate) use dnf::*;
 #[allow(unused_imports)]
 pub(crate) use extra2::*;
 #[allow(unused_imports)]
@@ -206,8 +209,10 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         "meta" | "gather_facts" | "noop" => Ok(res(false)),
         "setup" => setup(ctx),
-        "apt" | "yum" | "dnf" | "dnf5" | "package" | "apk" | "pacman" | "zypper" | "homebrew"
-        | "brew" => package(module, a, ctx),
+        "yum" | "dnf" | "dnf5" => dnf(a, ctx),
+        "apt" | "package" | "apk" | "pacman" | "zypper" | "homebrew" | "brew" => {
+            package(module, a, ctx)
+        }
         "service" => service(a, ctx),
         "systemd" | "systemd_service" => systemd(a, ctx),
         "user" => user(a, ctx),

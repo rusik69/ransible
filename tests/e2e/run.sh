@@ -8,15 +8,17 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 WORK="$HERE/.work"; mkdir -p "$WORK"
 RANSIBLE="${RANSIBLE:-$ROOT/target/debug/ransible}"
-IMAGE=ransible-target; N=2; BASEPORT=2220
+# E2E_DOCKERFILE=Dockerfile.rocky (with E2E_VARIANT=rocky) runs the cases on another distribution
+IMAGE="ransible-target${E2E_VARIANT:+-$E2E_VARIANT}"; N=2; BASEPORT=2220
+DOCKERFILE="${E2E_DOCKERFILE:-Dockerfile}"
 command -v podman >/dev/null || { echo "podman required"; exit 2; }
 podman info >/dev/null 2>&1 || podman machine start >/dev/null 2>&1
 [ -x "$RANSIBLE" ] || (cd "$ROOT" && cargo build -q) || exit 2
 
 [ -f "$WORK/key" ] || ssh-keygen -q -t ed25519 -N "" -f "$WORK/key"
 if ! podman image exists $IMAGE; then
-  cp "$HERE/Dockerfile" "$WORK/Dockerfile"; cp "$WORK/key.pub" "$WORK/key.pub.ctx" 2>/dev/null
-  (cd "$WORK" && podman build -q -t $IMAGE -f Dockerfile . >/dev/null) || exit 2
+  cp "$HERE/$DOCKERFILE" "$WORK/$DOCKERFILE"; cp "$WORK/key.pub" "$WORK/key.pub.ctx" 2>/dev/null
+  (cd "$WORK" && podman build -q -t $IMAGE -f "$DOCKERFILE" . >/dev/null) || exit 2
 fi
 
 reset() {
