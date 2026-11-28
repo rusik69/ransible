@@ -21,6 +21,8 @@ const WORKER_LOST_SECS: u64 = 120;
 
 pub struct WorkerAuth {
     pub name: String,
+    /// instance group the worker belongs to (jobs targeted at `group:<name>` may run here)
+    pub group: String,
 }
 
 impl FromRequestParts<AppState> for WorkerAuth {
@@ -40,7 +42,7 @@ impl FromRequestParts<AppState> for WorkerAuth {
         let c = state.db.lock().unwrap();
         let rows = db::query(
             &c,
-            "SELECT id, name FROM workers WHERE token_hash = ?1",
+            "SELECT id, name, instance_group FROM workers WHERE token_hash = ?1",
             &[SqlValue::Text(db::token_hash(&token))],
         )?;
         let w = rows.into_iter().next().ok_or_else(unauth)?;
@@ -50,6 +52,7 @@ impl FromRequestParts<AppState> for WorkerAuth {
         );
         Ok(WorkerAuth {
             name: w["name"].as_str().unwrap_or("").to_string(),
+            group: w["instance_group"].as_str().unwrap_or("").to_string(),
         })
     }
 }
@@ -192,24 +195,62 @@ pub async fn run_remote_job(st: AppState, job_id: i64) {
 
 // ---------- worker API ----------
 
-fn take_pending(st: &AppState, worker: &str) -> Option<i64> {
+fn take_pending(st: &AppState, worker: &str, group: &str) -> Option<i64> {
     let c = st.db.lock().unwrap();
     let id = db::query(
         &c,
-        "SELECT id FROM jobs WHERE worker = ?1 AND status = 'pending' ORDER BY id LIMIT 1",
-        &[SqlValue::Text(worker.to_string())],
+        "SELECT id FROM jobs WHERE status = 'pending' AND (worker = ?1 OR (?2 <> '' AND worker = 'group:' || ?2)) ORDER BY id LIMIT 1",
+        &[
+            SqlValue::Text(worker.to_string()),
+            SqlValue::Text(group.to_string()),
+        ],
     )
     .ok()?
     .into_iter()
     .next()?["id"]
         .as_i64()?;
-    let n = c.execute("UPDATE jobs SET status = 'running', started = datetime('now') WHERE id = ?1 AND status = 'pending'", [id]).ok()?;
+    // a group job is pinned to the worker that took it
+    let n = c.execute("UPDATE jobs SET status = 'running', started = datetime('now'), worker = ?2 WHERE id = ?1 AND status = 'pending'", rusqlite::params![id, worker]).ok()?;
     (n > 0).then_some(id)
+}
+
+/// `GET /api/v2/instance_groups/`: groups of workers that jobs can be targeted at (`group:<name>`).
+pub async fn instance_groups(State(st): State<AppState>, _u: super::AuthUser) -> R {
+    let rows = {
+        let c = st.db.lock().unwrap();
+        db::query(
+            &c,
+            "SELECT name, instance_group, last_seen FROM workers WHERE instance_group <> '' ORDER BY instance_group, name",
+            &[],
+        )?
+    };
+    let mut groups: Vec<Value> = vec![];
+    for r in rows {
+        let g = r["instance_group"].as_str().unwrap_or("").to_string();
+        let online = worker_online(r["last_seen"].as_str());
+        let pos = groups.iter().position(|x| x["name"] == g);
+        let entry = match pos {
+            Some(i) => &mut groups[i],
+            None => {
+                groups.push(json!({"name": g, "workers": [], "capacity": 0, "online": 0}));
+                groups.last_mut().unwrap()
+            }
+        };
+        entry["workers"]
+            .as_array_mut()
+            .unwrap()
+            .push(r["name"].clone());
+        entry["capacity"] = (entry["capacity"].as_i64().unwrap_or(0) + 1).into();
+        if online {
+            entry["online"] = (entry["online"].as_i64().unwrap_or(0) + 1).into();
+        }
+    }
+    Ok(Json(json!({"count": groups.len(), "results": groups})))
 }
 
 pub async fn claim(State(st): State<AppState>, w: WorkerAuth) -> R {
     for _ in 0..40 {
-        if let Some(id) = take_pending(&st, &w.name) {
+        if let Some(id) = take_pending(&st, &w.name, &w.group) {
             if let Some(l) = st.live.lock().unwrap().get(&id) {
                 *l.last_activity.lock().unwrap() = Instant::now();
             }

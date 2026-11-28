@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS credentials (
   id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, description TEXT NOT NULL DEFAULT '',
   kind TEXT NOT NULL DEFAULT 'machine', username TEXT NOT NULL DEFAULT '', secrets TEXT NOT NULL DEFAULT '',
   created TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS credential_types (
+  id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, description TEXT NOT NULL DEFAULT '',
+  inputs TEXT NOT NULL DEFAULT '[]', injectors TEXT NOT NULL DEFAULT '{}',
+  created TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS job_templates (
   id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, description TEXT NOT NULL DEFAULT '',
   project_id INTEGER, playbook TEXT NOT NULL DEFAULT '', inventory_id INTEGER,
@@ -104,6 +108,18 @@ pub fn open(path: &Path) -> Result<Connection> {
     );
     let _ = c.execute(
         "ALTER TABLE job_templates ADD COLUMN survey_spec TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    let _ = c.execute(
+        "ALTER TABLE credentials ADD COLUMN credential_type_id INTEGER",
+        [],
+    );
+    let _ = c.execute(
+        "ALTER TABLE workers ADD COLUMN instance_group TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    let _ = c.execute(
+        "ALTER TABLE inventories ADD COLUMN host_filter TEXT NOT NULL DEFAULT ''",
         [],
     );
     let _ = c.execute(

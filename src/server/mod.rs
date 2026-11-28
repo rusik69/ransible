@@ -2,9 +2,12 @@
 mod cron;
 mod db;
 mod jobs;
+mod ldap;
 mod oidc;
+pub use ldap::LdapCfg;
 pub use oidc::OidcCfg;
 mod remote;
+mod smart;
 mod survey;
 mod tls;
 mod workflows;
@@ -118,6 +121,7 @@ impl ProxyAuth {
 pub struct AppState {
     pub proxy: Arc<Option<ProxyAuth>>,
     pub oidc: Arc<Option<oidc::OidcCfg>>,
+    pub ldap: Arc<Option<ldap::LdapCfg>>,
     pub oidc_pending: oidc::PendingMap,
     pub db: Arc<Mutex<Connection>>,
     pub master: Arc<String>,
@@ -220,6 +224,7 @@ pub struct Options {
     pub tls: Option<(PathBuf, PathBuf)>,
     pub proxy_auth: Option<ProxyAuth>,
     pub oidc: Option<oidc::OidcCfg>,
+    pub ldap: Option<ldap::LdapCfg>,
 }
 
 // ---------- errors ----------
@@ -436,12 +441,23 @@ fn resource(name: &str) -> Option<Res> {
         },
         "inventories" => Res {
             table: "inventories",
-            cols: &["name", "description", "kind", "content"],
+            cols: &["name", "description", "kind", "content", "host_filter"],
+            write: "write",
+        },
+        "credential_types" => Res {
+            table: "credential_types",
+            cols: &["name", "description", "inputs", "injectors"],
             write: "write",
         },
         "credentials" => Res {
             table: "credentials",
-            cols: &["name", "description", "kind", "username"],
+            cols: &[
+                "name",
+                "description",
+                "kind",
+                "username",
+                "credential_type_id",
+            ],
             write: "write",
         },
         "job_templates" => Res {
@@ -483,7 +499,7 @@ fn resource(name: &str) -> Option<Res> {
         },
         "workers" => Res {
             table: "workers",
-            cols: &["name"],
+            cols: &["name", "instance_group"],
             write: "write",
         },
         "teams" => Res {
@@ -701,6 +717,33 @@ fn prepare_body(
     existing: Option<&Map<String, Value>>,
 ) -> Result<(), ApiError> {
     match name {
+        "inventories" => {
+            let kind = body
+                .get("kind")
+                .and_then(|k| k.as_str())
+                .or_else(|| {
+                    existing
+                        .and_then(|e| e.get("kind"))
+                        .and_then(|k| k.as_str())
+                })
+                .unwrap_or("static")
+                .to_string();
+            if !["static", "script", "smart"].contains(&kind.as_str()) {
+                return Err(bad("kind must be static, script or smart"));
+            }
+            if kind == "smart" {
+                let f = body
+                    .get("host_filter")
+                    .and_then(|f| f.as_str())
+                    .or_else(|| {
+                        existing
+                            .and_then(|e| e.get("host_filter"))
+                            .and_then(|f| f.as_str())
+                    })
+                    .unwrap_or("");
+                smart::parse_filter(f).map_err(|e| bad(format!("host_filter: {e}")))?;
+            }
+        }
         "users" => {
             if let Some(role) = body.get("role").and_then(|r| r.as_str())
                 && !["admin", "operator", "viewer"].contains(&role)
@@ -738,9 +781,42 @@ fn prepare_body(
                 );
             }
             if let Some(k) = body.get("kind").and_then(|k| k.as_str())
-                && !["machine", "vault"].contains(&k)
+                && !["machine", "vault", "custom"].contains(&k)
             {
-                return Err(bad("kind must be machine or vault"));
+                return Err(bad("kind must be machine, vault or custom"));
+            }
+            // a credential of a custom type must reference an existing type
+            if let Some(t) = body.get("credential_type_id").and_then(|t| t.as_i64()) {
+                let c = st.db.lock().unwrap();
+                if db::get(&c, "credential_types", t)?.is_none() {
+                    return Err(bad(format!("credential_type {t} does not exist")));
+                }
+                drop(c);
+                body.insert("kind".into(), "custom".into());
+            }
+        }
+        "credential_types" => {
+            for k in ["inputs", "injectors"] {
+                if let Some(v) = body.get(k).cloned() {
+                    let text = match v {
+                        Value::String(s) => s,
+                        o => o.to_string(),
+                    };
+                    let parsed: Value = serde_json::from_str(&text)
+                        .map_err(|e| bad(format!("{k} is not valid JSON: {e}")))?;
+                    let want_array = k == "inputs";
+                    if parsed.is_array() != want_array || (!want_array && !parsed.is_object()) {
+                        return Err(bad(format!(
+                            "{k} must be a JSON {}",
+                            if want_array {
+                                "array of {id,label,secret} fields"
+                            } else {
+                                "object with env/extra_vars"
+                            }
+                        )));
+                    }
+                    body.insert(k.into(), text.into());
+                }
             }
         }
         "grants" => {
@@ -831,13 +907,6 @@ fn prepare_body(
                 }
             }
         }
-        "inventories" => {
-            if let Some(k) = body.get("kind").and_then(|k| k.as_str())
-                && !["static", "script"].contains(&k)
-            {
-                return Err(bad("kind must be static or script"));
-            }
-        }
         "job_templates" => {
             if let Some(ev) = body.get("extra_vars") {
                 let text = match ev {
@@ -867,14 +936,18 @@ fn prepare_body(
                 .filter(|w| !w.is_empty())
             {
                 let c = st.db.lock().unwrap();
-                let exists = !db::query(
-                    &c,
-                    "SELECT id FROM workers WHERE name = ?1",
-                    &[SqlValue::Text(w.to_string())],
-                )?
-                .is_empty();
+                // `group:<name>` targets an instance group, anything else a single worker
+                let (sql, what) = match w.strip_prefix("group:") {
+                    Some(g) => (
+                        ("SELECT id FROM workers WHERE instance_group = ?1", g),
+                        "instance group",
+                    ),
+                    None => (("SELECT id FROM workers WHERE name = ?1", w), "worker"),
+                };
+                let exists =
+                    !db::query(&c, sql.0, &[SqlValue::Text(sql.1.to_string())])?.is_empty();
                 if !exists {
-                    return Err(bad(format!("worker '{w}' does not exist")));
+                    return Err(bad(format!("{what} '{}' does not exist", sql.1)));
                 }
             }
             for k in ["become_enabled", "diff_mode", "survey_enabled"] {
@@ -1099,13 +1172,55 @@ async fn login(State(st): State<AppState>, Json(body): Json<Map<String, Value>>)
         .into_iter()
         .next()
     };
-    let ok = row
+    let mut row = row;
+    let mut ok = row
         .as_ref()
         .map(|r| db::verify_password(&pass, r["pw_hash"].as_str().unwrap_or("")))
         .unwrap_or_else(|| {
             let _ = db::verify_password(&pass, "pbkdf2-sha256$120000$00$00"); // timing parity
             false
         });
+    // LDAP: unknown users and accounts created by an earlier LDAP login bind against the directory
+    if !ok
+        && let Some(cfg) = st.ldap.as_ref().clone()
+        && row
+            .as_ref()
+            .is_none_or(|r| r["pw_hash"].as_str() == Some("ldap-managed"))
+    {
+        let (u2, p2, c2) = (user.clone(), pass.clone(), cfg.clone());
+        let found = tokio::task::spawn_blocking(move || ldap::authenticate(&c2, &u2, &p2))
+            .await
+            .map_err(|e| anyhow!("{e}"))?
+            .map_err(|e| {
+                eprintln!("ransible: ldap login failed: {e:#}");
+                ApiError(
+                    StatusCode::UNAUTHORIZED,
+                    "Invalid username or password.".into(),
+                )
+            })?;
+        if let Some(groups) = found {
+            let role = ldap::role_for(&cfg, &groups);
+            let c = st.db.lock().unwrap();
+            c.execute(
+                "INSERT OR IGNORE INTO users (username, pw_hash, role) VALUES (?1, 'ldap-managed', ?2)",
+                rusqlite::params![user, role.unwrap_or("viewer")],
+            )?;
+            if let Some(r) = role {
+                c.execute(
+                    "UPDATE users SET role = ?1 WHERE username = ?2 AND pw_hash = 'ldap-managed'",
+                    rusqlite::params![r, user],
+                )?;
+            }
+            row = db::query(
+                &c,
+                "SELECT id, username, role, pw_hash FROM users WHERE username = ?1",
+                &[SqlValue::Text(user.clone())],
+            )?
+            .into_iter()
+            .next();
+            ok = row.is_some();
+        }
+    }
     if !ok {
         st.login_failures
             .lock()
@@ -1300,6 +1415,15 @@ async fn inventory_hosts(State(st): State<AppState>, _u: AuthUser, Path(id): Pat
         return Ok(Json(
             json!({"hosts": [], "groups": {}, "note": "dynamic inventory is evaluated at launch time"}),
         ));
+    }
+    if inv["kind"].as_str() == Some("smart") {
+        let filter = inv["host_filter"].as_str().unwrap_or("").to_string();
+        let st2 = st.clone();
+        let (hosts, _) = tokio::task::spawn_blocking(move || smart::build(&st2, &filter))
+            .await
+            .map_err(|e| anyhow!("{e}"))?
+            .map_err(|e| bad(format!("{e:#}")))?;
+        return Ok(Json(json!({"hosts": hosts, "groups": {}})));
     }
     let content = inv["content"].as_str().unwrap_or("");
     let ext = if content.trim_start().starts_with("---")
@@ -2237,6 +2361,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/v2/ping/", get(ping))
         .route("/api/v2/config/", get(config_info))
+        .route("/api/v2/instance_groups/", get(remote::instance_groups))
         .route("/api/v2/metrics/", get(metrics))
         .route("/metrics", get(metrics))
         .route("/api/v2/job_templates/{id}/github/", post(webhook_github))
@@ -2325,11 +2450,13 @@ pub fn build_state(
     conn: Connection,
     proxy: Option<ProxyAuth>,
     oidc: Option<oidc::OidcCfg>,
+    ldap: Option<ldap::LdapCfg>,
 ) -> Result<AppState> {
     std::fs::create_dir_all(data_dir)?;
     Ok(AppState {
         proxy: Arc::new(proxy),
         oidc: Arc::new(oidc),
+        ldap: Arc::new(ldap),
         oidc_pending: Default::default(),
         db: Arc::new(Mutex::new(conn)),
         master: Arc::new(load_master(data_dir)?),
@@ -2433,6 +2560,7 @@ pub async fn serve(opts: Options) -> Result<()> {
         conn,
         opts.proxy_auth.clone(),
         opts.oidc.clone(),
+        opts.ldap.clone(),
     )?;
     bootstrap_admin(&st, opts.admin_password)?;
     // jobs left running by a previous process cannot be resumed

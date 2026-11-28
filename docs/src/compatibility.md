@@ -32,24 +32,24 @@ inventory formats and ~90 filter/lookup results to real Ansible output (`tests/f
 | `when`, `register`, `until`, `changed_when`, `failed_when`, `delegate_to`, `run_once`, `serial`, `environment`, `omit` | done |
 | Jinja2 + Ansible filters/tests/lookups (core set) | done (see `src/template.rs`) |
 | Ansible Vault 1.1/1.2: encrypted files, inline `!vault`, `vault` subcommand; interoperable with `ansible-vault` | done |
-| SSH + local connections, sudo become | done |
+| SSH + local connections, sudo become (`ansible_ssh_pipelining` and the sftp/scp transfer mode are accepted but have no effect: commands and file contents already stream over a single ssh session) | done |
 | `async`/`poll: 0` + `async_status`, `max_fail_percentage`, `any_errors_fatal`, rescue vars (`ansible_failed_task/result`) | done |
 | `ansible.cfg` + `ANSIBLE_*` env, SSH password (needs `sshpass`) and become password, `docker`/`podman` connections, `-k/-K/-T/--start-at-task/--list-tags`, `ansible-playbook`/`ansible`/`ansible-vault` argv0 names, shell completions | done |
 | `strategy: free` (each host runs the play at its own pace; `hostvars` of other hosts are not visible during the play), `add_host`, `group_by` | done |
 | Collections: `ransible galaxy collection install ns.name[==ver]` (galaxy.ansible.com), roles inside collections by FQCN (`ns.coll.role`), `ansible-galaxy` argv0; Python plugins/modules inside collections are not executed (the common collection modules are native) | done |
 | Vault ids (`--vault-id label@file|prompt`, labelled 1.2 headers; failures to decrypt a vars file are hard errors) | done |
-| AWX-style web UI + REST API in the same binary (`ransible serve`): projects, inventories, credentials, templates, jobs with live output, users/roles, dashboard | done incl. schedules, notifications, activity stream, workflows with approvals, surveys, teams and object-level grants, built-in HTTPS, remote workers, SSO through a trusted reverse proxy (built-in OIDC/LDAP clients: not planned) |
+| AWX-style web UI + REST API in the same binary (`ransible serve`): projects, inventories, credentials, templates, jobs with live output, users/roles, dashboard | done incl. schedules, notifications, activity stream, workflows with approvals, surveys, teams and object-level grants, built-in HTTPS, remote workers, SSO through a trusted reverse proxy, built-in OIDC login (authorization code + PKCE, `--oidc-*` flags) and LDAP bind login (`--ldap-*` flags, needs the OpenLDAP client tools) |
 
 ## Keywords, CLI and output
 | Area | Status |
 |---|---|
 | `import_playbook` with `vars`/`when`/`tags`, `order:`, templated `serial` (floor like Ansible), `module_defaults`, `check_mode:`/`diff:` keywords, `loop_control` (`label`, `index_var`, `extended`, `loop_var`), `no_log` censoring, `--limit @file`, `group[a:b]` subscripts, leading `!`/`&` patterns | done |
 | Inventory: INI literal_eval values, `host:port`, `ansible_group_priority`, multiple `-i`, `constructed` plugin (compose/groups/keyed_groups), TOML, `ansible-inventory --list --yaml/--export` | done |
-| stdout callbacks: `default`, `minimal`, `oneline`, `null`, `json`, `result_format=yaml`; `ANSIBLE_CALLBACKS_ENABLED=profile_tasks,timer`; `dense` (terminal control codes) is not implemented | done / partial |
+| stdout callbacks: `default`, `minimal`, `oneline`, `null`, `json`, `result_format=yaml`; `ANSIBLE_CALLBACKS_ENABLED=profile_tasks,timer`; `dense` (live terminal redraw) is not implemented | done / partial |
 | Connections: local, ssh (retries, ProxyJump via `ansible_ssh_common_args`), docker/podman/nerdctl, kubectl, lxc/lxd, chroot, buildah; become: sudo, su, doas, pbrun, dzdo, pfexec, ksu, machinectl (`become_flags`, `become_exe`) | done |
 | Not supported (fail with an explicit message): `winrm`/`psrp` connections, `win_*` modules, `runas` become, Python-based collection modules | by design |
 | Extra CLIs: `ransible doc`, `config`, `pull` (ansible-pull), `galaxy role init|list|remove`, `galaxy collection init|list|build`, `man` | done |
-| AWX API extras: webhooks (GitHub/GitLab), `/api/v2/config/`, Prometheus `/metrics`, stdout `format=txt|ansi|json|html`, project update-on-launch; smart inventories, instance groups, OIDC/LDAP: not planned | done / not planned |
+| AWX API extras: webhooks (GitHub/GitLab), `/api/v2/config/`, Prometheus `/metrics`, stdout `format=txt|ansi|json|html`, project update-on-launch, smart inventories (`kind: smart`, `host_filter` with name/group lookups), instance groups (`workers.instance_group`, templates run on `group:<name>`), custom credential types (env / extra_vars / file injectors; env is applied to local runs only), OIDC and LDAP login | done |
 
 ## Performance
 `tests/bench/bench.sh` times 50 `command` tasks on local hosts (debug build, loaded laptop, so

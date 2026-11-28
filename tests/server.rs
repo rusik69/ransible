@@ -31,6 +31,10 @@ fn start(tag: &str) -> Server {
 }
 
 fn start_with(tag: &str, extra: &[&str]) -> Server {
+    start_with_env(tag, extra, &[])
+}
+
+fn start_with_env(tag: &str, extra: &[&str], envs: &[(&str, String)]) -> Server {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -51,6 +55,7 @@ fn start_with(tag: &str, extra: &[&str]) -> Server {
             dir.join("adminpw").to_str().unwrap(),
         ])
         .args(extra)
+        .envs(envs.iter().map(|(k, v)| (*k, v.as_str())))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -2138,4 +2143,304 @@ fn oidc_login_with_pkce_creates_session_and_maps_groups() {
     assert!(again.starts_with("HTTP/1.1 400"), "{again}");
     let _ = idp.kill();
     let _ = idp.wait();
+}
+
+#[test]
+fn ldap_login_binds_through_client_tools_and_maps_groups() {
+    use std::os::unix::fs::PermissionsExt;
+    if !curl_ok() {
+        return;
+    }
+    // fake OpenLDAP client tools: alice/good binds, her groups are "admins"
+    let bin = std::env::temp_dir().join(format!("ransible-fake-ldap-{}", std::process::id()));
+    std::fs::create_dir_all(&bin).unwrap();
+    let write = |name: &str, body: &str| {
+        let p = bin.join(name);
+        std::fs::write(&p, body).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    write(
+        "ldapwhoami",
+        "#!/bin/sh\nread pw\ncase \"$*\" in *uid=alice,ou=people*) [ \"$pw\" = good ] && exit 0;; esac\nexit 49\n",
+    );
+    write(
+        "ldapsearch",
+        "#!/bin/sh\nread pw\necho 'dn: cn=admins,ou=groups'\necho 'cn: admins'\n",
+    );
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let s = start_with_env(
+        "ldap",
+        &[
+            "--ldap-url",
+            "ldap://fake",
+            "--ldap-bind-dn",
+            "uid={user},ou=people,dc=example,dc=com",
+            "--ldap-group-base",
+            "ou=groups,dc=example,dc=com",
+            "--ldap-admin-group",
+            "admins",
+        ],
+        &[("PATH", path)],
+    );
+    assert_eq!(login(&s, "alice", "bad").0, 401);
+    assert_eq!(login(&s, "alice", "").0, 401);
+    let r = login(&s, "alice", "good");
+    assert_eq!(r.0, 200, "{}", r.1);
+    let v: Value = serde_json::from_str(&r.1).unwrap();
+    assert_eq!(v["user"]["role"], "admin", "{v}");
+    // the local admin account keeps working and is never delegated to LDAP
+    assert_eq!(login(&s, "admin", "admin-password-1").0, 200);
+    assert_eq!(login(&s, "admin", "good").0, 401);
+    let _ = std::fs::remove_dir_all(&bin);
+}
+
+#[test]
+fn smart_inventory_and_instance_groups() {
+    if !curl_ok() {
+        return;
+    }
+    let s = start("smart");
+    let tok = j(login(&s, "admin", "admin-password-1"))["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mk = |name: &str, content: &str| {
+        j(curl(
+            &s,
+            "POST",
+            "/api/v2/inventories/",
+            Some(&tok),
+            Some(json!({"name": name, "content": content})),
+        ))["id"]
+            .as_i64()
+            .unwrap()
+    };
+    mk(
+        "a",
+        "[web]\nweb1 ansible_connection=local x=1\nweb2 ansible_connection=local\n[db]\ndb1 ansible_connection=local\n",
+    );
+    mk("b", "[web]\nweb3 ansible_connection=local\n");
+    let smart = j(curl(
+        &s,
+        "POST",
+        "/api/v2/inventories/",
+        Some(&tok),
+        Some(
+            json!({"name": "smart", "kind": "smart", "host_filter": "group__name=web and name__endswith=1 or name=web3"}),
+        ),
+    ));
+    let sid = smart["id"].as_i64().unwrap_or_else(|| panic!("{smart}"));
+    assert_eq!(
+        j(curl(
+            &s,
+            "GET",
+            &format!("/api/v2/inventories/{sid}/hosts/"),
+            Some(&tok),
+            None
+        ))["hosts"],
+        json!(["web1", "web3"])
+    );
+    // a bad filter is rejected up front
+    assert_eq!(
+        curl(
+            &s,
+            "POST",
+            "/api/v2/inventories/",
+            Some(&tok),
+            Some(json!({"name": "bad", "kind": "smart", "host_filter": "color=red"}))
+        )
+        .0,
+        400
+    );
+    // a job against the smart inventory runs on exactly the matched hosts
+    let proj = s.dir.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(proj.join("site.yml"), "- hosts: all\n  gather_facts: no\n  tasks:\n    - debug: msg=\"on {{ inventory_hostname }}\"\n").unwrap();
+    let pid = j(curl(
+        &s,
+        "POST",
+        "/api/v2/projects/",
+        Some(&tok),
+        Some(json!({"name": "p", "local_path": proj.to_str().unwrap()})),
+    ))["id"]
+        .as_i64()
+        .unwrap();
+    let tid = j(curl(
+        &s,
+        "POST",
+        "/api/v2/job_templates/",
+        Some(&tok),
+        Some(json!({"name": "t", "project_id": pid, "playbook": "site.yml", "inventory_id": sid})),
+    ))["id"]
+        .as_i64()
+        .unwrap();
+    let r = j(curl(
+        &s,
+        "POST",
+        &format!("/api/v2/job_templates/{tid}/launch/"),
+        Some(&tok),
+        Some(json!({})),
+    ));
+    let job = wait_job(&s, &tok, r["id"].as_i64().unwrap());
+    assert_eq!(job["status"], "successful", "{job}");
+    let out = curl(
+        &s,
+        "GET",
+        &format!("/api/v2/jobs/{}/stdout/", r["id"]),
+        Some(&tok),
+        None,
+    )
+    .1;
+    assert!(
+        out.contains("on web1")
+            && out.contains("on web3")
+            && !out.contains("on web2")
+            && !out.contains("on db1"),
+        "{out}"
+    );
+
+    // instance groups: a worker joins a group, templates can target `group:<name>`
+    let w = j(curl(
+        &s,
+        "POST",
+        "/api/v2/workers/",
+        Some(&tok),
+        Some(json!({"name": "w1"})),
+    ));
+    let wid = w["id"].as_i64().unwrap();
+    assert_eq!(
+        curl(
+            &s,
+            "PATCH",
+            &format!("/api/v2/workers/{wid}/"),
+            Some(&tok),
+            Some(json!({"instance_group": "gpu"}))
+        )
+        .0,
+        200
+    );
+    let ig = j(curl(
+        &s,
+        "GET",
+        "/api/v2/instance_groups/",
+        Some(&tok),
+        None,
+    ));
+    assert_eq!(ig["results"][0]["name"], "gpu", "{ig}");
+    assert_eq!(ig["results"][0]["workers"], json!(["w1"]), "{ig}");
+    let ok = curl(
+        &s,
+        "PATCH",
+        &format!("/api/v2/job_templates/{tid}/"),
+        Some(&tok),
+        Some(json!({"worker": "group:gpu"})),
+    );
+    assert_eq!(ok.0, 200, "{}", ok.1);
+    let bad = curl(
+        &s,
+        "PATCH",
+        &format!("/api/v2/job_templates/{tid}/"),
+        Some(&tok),
+        Some(json!({"worker": "group:nope"})),
+    );
+    assert_eq!(bad.0, 400, "{}", bad.1);
+}
+
+#[test]
+fn custom_credential_type_injects_env_extra_vars_and_files() {
+    if !curl_ok() {
+        return;
+    }
+    let s = start("credtype");
+    let tok = j(login(&s, "admin", "admin-password-1"))["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let ct = j(curl(
+        &s,
+        "POST",
+        "/api/v2/credential_types/",
+        Some(&tok),
+        Some(json!({
+            "name": "api-token",
+            "inputs": [{"id": "token", "label": "Token", "secret": true}],
+            "injectors": {
+                "env": {"MY_TOKEN": "{{ token }}"},
+                "extra_vars": {"token_len": "{{ token | length }}"},
+                "file": {"conf": "token={{ token }}\n"}
+            }
+        })),
+    ));
+    let ctid = ct["id"].as_i64().unwrap_or_else(|| panic!("{ct}"));
+    assert_eq!(
+        curl(
+            &s,
+            "POST",
+            "/api/v2/credential_types/",
+            Some(&tok),
+            Some(json!({"name": "bad", "inputs": {"x": 1}}))
+        )
+        .0,
+        400
+    );
+    let cred = j(curl(
+        &s,
+        "POST",
+        "/api/v2/credentials/",
+        Some(&tok),
+        Some(
+            json!({"name": "c", "credential_type_id": ctid, "secrets": {"token": "s3cr3t-value"}}),
+        ),
+    ));
+    assert_eq!(cred["kind"], "custom", "{cred}");
+    assert_eq!(cred["secrets"]["token"], "$encrypted$");
+    let proj = s.dir.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::write(
+        proj.join("site.yml"),
+        "- hosts: all\n  gather_facts: no\n  tasks:\n    - debug: msg=\"env={{ lookup('env', 'MY_TOKEN') }} len={{ token_len }}\"\n    - debug: msg=\"file={{ lookup('file', credential_file_conf) | trim }}\"\n",
+    )
+    .unwrap();
+    let pid = j(curl(
+        &s,
+        "POST",
+        "/api/v2/projects/",
+        Some(&tok),
+        Some(json!({"name": "p", "local_path": proj.to_str().unwrap()})),
+    ))["id"]
+        .as_i64()
+        .unwrap();
+    let iid = j(curl(
+        &s,
+        "POST",
+        "/api/v2/inventories/",
+        Some(&tok),
+        Some(json!({"name": "i", "content": "localhost ansible_connection=local\n"})),
+    ))["id"]
+        .as_i64()
+        .unwrap();
+    let tid = j(curl(&s, "POST", "/api/v2/job_templates/", Some(&tok), Some(json!({"name": "t", "project_id": pid, "playbook": "site.yml", "inventory_id": iid, "credential_id": cred["id"]}))))["id"].as_i64().unwrap();
+    let r = j(curl(
+        &s,
+        "POST",
+        &format!("/api/v2/job_templates/{tid}/launch/"),
+        Some(&tok),
+        Some(json!({})),
+    ));
+    let job = wait_job(&s, &tok, r["id"].as_i64().unwrap());
+    assert_eq!(job["status"], "successful", "{job}");
+    let out = curl(
+        &s,
+        "GET",
+        &format!("/api/v2/jobs/{}/stdout/", r["id"]),
+        Some(&tok),
+        None,
+    )
+    .1;
+    assert!(out.contains("env=s3cr3t-value len=12"), "{out}");
+    assert!(out.contains("file=token=s3cr3t-value"), "{out}");
 }

@@ -121,6 +121,8 @@ fn set_status(state: &AppState, id: i64, sql_extra: &str, status: &str) {
 }
 
 pub struct Prepared {
+    /// environment variables injected by a custom credential type (local runs only)
+    pub env: Vec<(String, String)>,
     pub args: Vec<String>,
     pub dir: PathBuf,
     pub cwd: PathBuf,
@@ -165,7 +167,11 @@ pub fn prepare(state: &AppState, job_id: i64, params: &Map<String, Value>) -> Re
     ];
     // inventory
     if let Some(inv) = inventory {
-        let content = s(&inv, "content");
+        let mut content = s(&inv, "content");
+        if s(&inv, "kind") == "smart" {
+            let (_, yaml) = super::smart::build(state, &s(&inv, "host_filter"))?;
+            content = yaml;
+        }
         let path = if s(&inv, "kind") == "script" {
             let p = dir.join("inventory.script");
             std::fs::write(&p, &content)?;
@@ -247,6 +253,51 @@ pub fn prepare(state: &AppState, job_id: i64, params: &Map<String, Value>) -> Re
             extra.insert("ansible_become_password".into(), pw.into());
         }
     }
+    // custom credential type: render its injectors with the credential's field values
+    let mut injected_env: Vec<(String, String)> = vec![];
+    if let Some(cr) = &cred
+        && let Some(tid) = cr.get("credential_type_id").and_then(|t| t.as_i64())
+    {
+        let ctype = {
+            let c = state.db.lock().unwrap();
+            db::get(&c, "credential_types", tid).ok().flatten()
+        };
+        if let Some(ct) = ctype {
+            let fields: Map<String, Value> =
+                serde_json::from_str(&db::decrypt_secret(&state.master, &s(cr, "secrets"))?)
+                    .unwrap_or_default();
+            let injectors: Value =
+                serde_json::from_str(&s(&ct, "injectors")).unwrap_or(Value::Null);
+            let templar = crate::template::Templar::new();
+            let render = |t: &str| -> Result<String> { templar.render_string(t, &fields) };
+            if let Some(Value::Object(env)) = injectors.get("env") {
+                for (k, v) in env {
+                    injected_env.push((k.clone(), render(v.as_str().unwrap_or(""))?));
+                }
+            }
+            if let Some(Value::Object(ev)) = injectors.get("extra_vars") {
+                for (k, v) in ev {
+                    extra.insert(k.clone(), Value::String(render(v.as_str().unwrap_or(""))?));
+                }
+            }
+            // `file` injectors: {"name": "template"} written 0600 into the job dir, path exposed as
+            // the `{{ tower.filename.<name> }}`-style extra var `credential_file_<name>`
+            if let Some(Value::Object(files)) = injectors.get("file") {
+                for (name, v) in files {
+                    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                        continue;
+                    }
+                    let p = dir.join(format!("cred_{name}"));
+                    std::fs::write(&p, render(v.as_str().unwrap_or(""))?)?;
+                    private(&p);
+                    extra.insert(
+                        format!("credential_file_{name}"),
+                        Value::String(p.display().to_string()),
+                    );
+                }
+            }
+        }
+    }
     if let Some(vc) = &vault_cred {
         let sec: Map<String, Value> =
             serde_json::from_str(&db::decrypt_secret(&state.master, &s(vc, "secrets"))?)
@@ -296,6 +347,7 @@ pub fn prepare(state: &AppState, job_id: i64, params: &Map<String, Value>) -> Re
         args.push("-v".into());
     }
     Ok(Prepared {
+        env: injected_env,
         args,
         dir,
         cwd: pdir,
@@ -518,6 +570,9 @@ pub async fn run_job(state: AppState, job_id: i64) {
         }
     }
     cmd.env("NO_COLOR", "1");
+    for (k, v) in &prepared.env {
+        cmd.env(k, v);
+    }
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {

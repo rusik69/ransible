@@ -80,7 +80,7 @@ const all = async (res) => (await api(`/${res}/?page_size=200`)).results;
 const nameOf = (list, id) => (list.find((x) => x.id === id) || {}).name || '—';
 
 // ---------- shell ----------
-const NAV = [['dashboard', 'Dashboard'], ['jobs', 'Jobs'], ['templates', 'Templates'], ['workflows', 'Workflows'], ['schedules', 'Schedules'], ['projects', 'Projects'], ['inventories', 'Inventories'], ['credentials', 'Credentials'], ['notifications', 'Notifications'], ['activity', 'Activity'], ['teams', 'Teams'], ['workers', 'Workers'], ['users', 'Users']];
+const NAV = [['dashboard', 'Dashboard'], ['jobs', 'Jobs'], ['templates', 'Templates'], ['workflows', 'Workflows'], ['schedules', 'Schedules'], ['projects', 'Projects'], ['inventories', 'Inventories'], ['credentials', 'Credentials'], ['credtypes', 'Credential types'], ['notifications', 'Notifications'], ['activity', 'Activity'], ['teams', 'Teams'], ['workers', 'Workers'], ['users', 'Users']];
 function shell(route, content) {
   closeLive();
   $app.replaceChildren(h('div', { class: 'layout' },
@@ -215,15 +215,20 @@ const projects = crud({ res: 'projects', title: 'Projects', single: 'project', e
   extra: (p) => can('operate') && h('button', { onclick: guard(async (e) => { e.target.disabled = true; const r = await api(`/projects/${p.id}/sync/`, { method: 'POST' }); toast('Sync ' + r.status, r.status !== 'successful'); route(); }) }, 'Sync') });
 const inventories = crud({ res: 'inventories', title: 'Inventories', single: 'inventory', empty: 'Add an inventory (INI or YAML), or an executable script for dynamic inventory.',
   defaults: { kind: 'static', content: '[web]\nhost1 ansible_host=10.0.0.1\n' },
-  fields: () => [{ name: 'name', label: 'Name' }, { name: 'description', label: 'Description' }, { name: 'kind', label: 'Kind', type: 'select', options: ['static', 'script'] }, { name: 'content', label: 'Content (INI/YAML, or script source)', type: 'textarea' }],
+  fields: () => [{ name: 'name', label: 'Name' }, { name: 'description', label: 'Description' }, { name: 'kind', label: 'Kind', type: 'select', options: ['static', 'script', 'smart'] }, { name: 'host_filter', label: 'Smart inventory host filter (e.g. name__icontains=web and group__name=prod)' }, { name: 'content', label: 'Content (INI/YAML, or script source; ignored for smart)', type: 'textarea' }],
   columns: () => [{ title: 'Name', render: (i) => i.name }, { title: 'Kind', render: (i) => i.kind }, { title: 'Description', render: (i) => i.description }],
   extra: (i) => i.kind === 'static' && h('button', { onclick: guard(async () => { const r = await api(`/inventories/${i.id}/hosts/`); modal('Hosts in ' + i.name, h('div', {}, h('p', { class: 'muted' }, `${r.hosts.length} hosts`), h('pre', { class: 'out' }, JSON.stringify(r.groups, null, 2))), (c) => [h('button', { onclick: c }, 'Close')]); }) }, 'Hosts') });
+const credtypes = crud({ res: 'credential_types', title: 'Credential types', single: 'credential type', empty: 'Define custom credential types: input fields plus injectors (env, extra_vars, file) rendered into jobs.',
+  defaults: { inputs: '[{"id": "token", "label": "API token", "secret": true}]', injectors: '{"env": {"MY_TOKEN": "{{ token }}"}, "extra_vars": {}}' },
+  toForm: (t) => ({ ...t }),
+  fields: () => [{ name: 'name', label: 'Name' }, { name: 'description', label: 'Description' }, { name: 'inputs', label: 'Inputs (JSON array of {id, label, secret})', type: 'textarea' }, { name: 'injectors', label: 'Injectors (JSON: env / extra_vars / file templates using the input ids)', type: 'textarea' }],
+  columns: () => [{ title: 'Name', render: (t) => t.name }, { title: 'Inputs', render: (t) => { try { return JSON.parse(t.inputs).map((i) => i.id).join(', '); } catch (e) { return '?'; } } }, { title: 'Description', render: (t) => t.description }] });
 const credentials = crud({ res: 'credentials', title: 'Credentials', single: 'credential', empty: 'Add SSH/machine credentials or a vault password. Secrets are stored encrypted and never shown again.',
   defaults: { kind: 'machine' },
   toForm: (c) => ({ ...c, ssh_private_key: '', password: '', become_password: '', vault_password: '' }),
-  fields: () => [{ name: 'name', label: 'Name' }, { name: 'description', label: 'Description' }, { name: 'kind', label: 'Type', type: 'select', options: ['machine', 'vault'], half: true }, { name: 'username', label: 'Username', half: true },
+  fields: () => [{ name: 'name', label: 'Name' }, { name: 'description', label: 'Description' }, { name: 'kind', label: 'Type', type: 'select', options: ['machine', 'vault', 'custom'], half: true }, { name: 'username', label: 'Username', half: true }, { name: 'credential_type_id', label: 'Credential type id (custom only)', half: true }, { name: 'custom_fields', label: 'Custom fields (JSON object; blank = keep)', type: 'textarea' },
     { name: 'ssh_private_key', label: 'SSH private key (blank = keep)', type: 'textarea', placeholder: '-----BEGIN OPENSSH PRIVATE KEY-----' }, { name: 'password', label: 'SSH password (blank = keep)', type: 'password', half: true }, { name: 'become_password', label: 'Become password (blank = keep)', type: 'password', half: true }, { name: 'vault_password', label: 'Vault password (blank = keep)', type: 'password' }],
-  beforeSave: (b) => { const s = {}; for (const k of ['ssh_private_key', 'password', 'become_password', 'vault_password']) { if (b[k]) s[k] = b[k]; delete b[k]; } if (Object.keys(s).length) b.secrets = s; },
+  beforeSave: (b) => { const s = {}; for (const k of ['ssh_private_key', 'password', 'become_password', 'vault_password']) { if (b[k]) s[k] = b[k]; delete b[k]; } if (b.custom_fields) { try { Object.assign(s, JSON.parse(b.custom_fields)); } catch (e) { throw new Error('custom fields must be valid JSON'); } } delete b.custom_fields; if (b.credential_type_id === '' || b.credential_type_id == null) delete b.credential_type_id; else b.credential_type_id = Number(b.credential_type_id); if (Object.keys(s).length) b.secrets = s; },
   columns: () => [{ title: 'Name', render: (c) => c.name }, { title: 'Type', render: (c) => c.kind }, { title: 'User', render: (c) => c.username || '—' }, { title: 'Secrets', render: (c) => Object.keys(c.secrets || {}).join(', ') || '—' }] });
 async function workers() {
   const rows = await all('workers');
@@ -234,7 +239,7 @@ async function workers() {
       modal('Worker token (shown once)', h('div', {}, h('p', {}, 'Copy this token now; it cannot be shown again. Run on the execution node:'), h('pre', { class: 'out' }, cmd), h('p', { class: 'muted' }, 'Use https:// to a non-local server: the worker receives project files and credentials.')), (c2) => [h('button', { class: 'primary', onclick: () => { c2(); route(); } }, 'Done')]);
     }) }, 'Create')]); };
   shell('workers', [h('div', { class: 'bar' }, h('h1', {}, 'Workers (remote execution nodes)'), h('button', { class: 'primary', onclick: add }, 'New worker')),
-    table([{ title: 'Name', render: (w) => w.name }, { title: 'Status', render: (w) => badge(w.online ? 'successful' : 'canceled') }, { title: 'Last seen', render: (w) => when(w.last_seen) },
+    table([{ title: 'Name', render: (w) => w.name }, { title: 'Instance group', render: (w) => h('input', { value: w.instance_group || '', placeholder: '(none)', onchange: guard(async (e) => { await api(`/workers/${w.id}/`, { method: 'PATCH', body: { instance_group: e.target.value.trim() } }); toast('Saved'); }) }) }, { title: 'Status', render: (w) => badge(w.online ? 'successful' : 'canceled') }, { title: 'Last seen', render: (w) => when(w.last_seen) },
       { title: '', render: (w) => h('button', { class: 'danger', onclick: guard(async () => { if (!confirm(`Remove worker "${w.name}"?`)) return; await api(`/workers/${w.id}/`, { method: 'DELETE' }); route(); }) }, 'Remove') }], rows, 'Workers run jobs on other machines. Create one, then start `ransible worker` there. Set a template\'s worker to run it remotely.')]);
 }
 const OBJ_TYPES = [['job_templates', 'Job template'], ['workflow_templates', 'Workflow'], ['projects', 'Project'], ['inventories', 'Inventory'], ['credentials', 'Credential'], ['schedules', 'Schedule']];
@@ -362,7 +367,7 @@ const templates = async () => {
       { name: 'vault_credential_id', label: 'Vault credential', type: 'select', options: opt(creds.filter((c) => c.kind === 'vault'), '— none —'), nullEmpty: true },
       { name: 'extra_vars', label: 'Extra variables (YAML/JSON)', type: 'textarea' }, { name: 'limit_hosts', label: 'Limit', half: true }, { name: 'tags', label: 'Tags', half: true },
       { name: 'job_type', label: 'Job type', type: 'select', options: ['run', 'check'], half: true }, { name: 'forks', label: 'Forks', type: 'number', half: true },
-      { name: 'worker', label: 'Run on', type: 'select', options: [{ value: '', label: 'this server' }, ...wks.map((w) => ({ value: w.name, label: 'worker: ' + w.name + (w.online ? '' : ' (offline)') }))] }, { name: 'webhook_service', label: 'Webhook service', type: 'select', options: ['', 'github', 'gitlab'], half: true }, { name: 'webhook_key', label: 'Webhook key (shared secret)', half: true }, { name: 'become_enabled', label: 'Privilege escalation (become)', type: 'checkbox', half: true }, { name: 'diff_mode', label: 'Show diffs', type: 'checkbox', half: true },
+      { name: 'worker', label: 'Run on', type: 'select', options: [{ value: '', label: 'this server' }, ...[...new Set(wks.map((w) => w.instance_group).filter(Boolean))].map((g) => ({ value: 'group:' + g, label: 'instance group: ' + g })), ...wks.map((w) => ({ value: w.name, label: 'worker: ' + w.name + (w.online ? '' : ' (offline)') }))] }, { name: 'webhook_service', label: 'Webhook service', type: 'select', options: ['', 'github', 'gitlab'], half: true }, { name: 'webhook_key', label: 'Webhook key (shared secret)', half: true }, { name: 'become_enabled', label: 'Privilege escalation (become)', type: 'checkbox', half: true }, { name: 'diff_mode', label: 'Show diffs', type: 'checkbox', half: true },
       { name: 'survey_enabled', label: 'Enable survey (prompt at launch)', type: 'checkbox' }, { name: 'survey_spec', label: 'Survey questions (JSON list: variable, question, type, required, default, choices, min, max)', type: 'textarea', placeholder: '[{"variable":"env","question":"Environment","type":"multiplechoice","choices":["dev","prod"],"default":"dev"}]' }],
       row ? { ...row, become_enabled: !!row.become_enabled, diff_mode: !!row.diff_mode, survey_enabled: !!row.survey_enabled } : { job_type: 'run', forks: 5 });
     const hint = h('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' });
@@ -404,7 +409,7 @@ async function route() {
   try {
     if (!me) me = await api('/me/');
     const [r, arg] = (location.hash.replace(/^#\//, '') || 'dashboard').split('/');
-    const views = { dashboard, jobs: arg ? () => jobDetail(arg) : jobs, templates, workflows, wfjob: () => wfJob(arg), schedules, projects, inventories, credentials, notifications, activity, teams, workers, users, account };
+    const views = { dashboard, jobs: arg ? () => jobDetail(arg) : jobs, templates, workflows, wfjob: () => wfJob(arg), schedules, projects, inventories, credentials, credtypes, notifications, activity, teams, workers, users, account };
     await (views[r] || dashboard)();
   } catch (e) { if (token) toast(e.message, true); }
 }

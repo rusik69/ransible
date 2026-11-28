@@ -275,6 +275,24 @@ enum Cmd {
         /// Members of this group become operators (others are viewers)
         #[arg(long)]
         oidc_operator_group: Option<String>,
+        /// LDAP server URL (enables directory login; needs the OpenLDAP client tools)
+        #[arg(long)]
+        ldap_url: Option<String>,
+        /// Bind DN template, `{user}` is the login name (e.g. uid={user},ou=people,dc=example,dc=com)
+        #[arg(long, requires = "ldap_url")]
+        ldap_bind_dn: Option<String>,
+        #[arg(long, requires = "ldap_url")]
+        ldap_start_tls: bool,
+        /// Search base for the user's groups
+        #[arg(long, requires = "ldap_url")]
+        ldap_group_base: Option<String>,
+        /// Group filter; `{dn}` and `{user}` are substituted
+        #[arg(long, default_value = "(member={dn})")]
+        ldap_group_filter: String,
+        #[arg(long)]
+        ldap_admin_group: Option<String>,
+        #[arg(long)]
+        ldap_operator_group: Option<String>,
     },
     /// Run jobs for a ransible server (remote execution node)
     Worker {
@@ -1030,6 +1048,13 @@ fn run() -> Result<i32> {
             oidc_groups_claim,
             oidc_admin_group,
             oidc_operator_group,
+            ldap_url,
+            ldap_bind_dn,
+            ldap_start_tls,
+            ldap_group_base,
+            ldap_group_filter,
+            ldap_admin_group,
+            ldap_operator_group,
         } => {
             let data_dir = data_dir.unwrap_or_else(|| {
                 PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into()))
@@ -1050,6 +1075,19 @@ fn run() -> Result<i32> {
                 admin_password,
                 max_jobs: max_concurrent_jobs,
                 tls: tls_cert.zip(tls_key),
+                ldap: match ldap_url {
+                    Some(url) => Some(server::LdapCfg {
+                        url,
+                        bind_dn: ldap_bind_dn
+                            .ok_or_else(|| anyhow!("--ldap-bind-dn is required with --ldap-url"))?,
+                        start_tls: ldap_start_tls,
+                        group_base: ldap_group_base,
+                        group_filter: ldap_group_filter,
+                        admin_group: ldap_admin_group,
+                        operator_group: ldap_operator_group,
+                    }),
+                    None => None,
+                },
                 oidc: match oidc_issuer {
                     Some(issuer) => Some(server::OidcCfg {
                         issuer,
