@@ -1,0 +1,106 @@
+//! Additional built-in modules (system, packaging, config-file helpers).
+use crate::modules::{
+    Args, Ctx, Res, apply_attrs, attrs as _attrs, bo, dir_of, fail, list, put_content, read_text,
+    res, st, write_text,
+};
+use crate::template::shell_quote as q;
+use anyhow::{Result, anyhow};
+use serde_json::Value;
+
+pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
+    let _ = _attrs;
+    match module {
+        "ini_file" => ini_file(a, ctx),
+        "sysctl" => sysctl(a, ctx),
+        "known_hosts" => known_hosts(a, ctx),
+        "reboot" => reboot(a, ctx),
+        "set_stats" => Ok(res(false)),
+        "assemble" => assemble(a, ctx),
+        "archive" => archive(a, ctx),
+        "npm" => npm(a, ctx),
+        "gem" => gem(a, ctx),
+        "debconf" => debconf(a, ctx),
+        "ufw" => ufw(a, ctx),
+        "yum_repository" => yum_repository(a, ctx),
+        "alternatives" => alternatives(a, ctx),
+        "mount" => mount(a, ctx),
+        "snap" => snap(a, ctx),
+        "firewalld" => firewalld(a, ctx),
+        "rpm_key" => rpm_key(a, ctx),
+        "modprobe" => modprobe(a, ctx),
+        "selinux" => selinux(a, ctx),
+        "git_config" => git_config(a, ctx),
+        other => Err(anyhow!("unsupported module '{other}'")),
+    }
+}
+
+fn run_sh(ctx: &Ctx, cmd: &str) -> Result<crate::conn::Output> {
+    ctx.conn.exec(cmd)
+}
+
+fn ok_or_fail(o: crate::conn::Output, what: &str) -> Option<Res> {
+    if o.rc != 0 {
+        Some(fail(format!(
+            "{what} failed: {}{}",
+            o.stdout.trim(),
+            o.stderr.trim()
+        )))
+    } else {
+        None
+    }
+}
+
+mod archive;
+mod ini;
+mod langpkg;
+mod sysmisc;
+mod system;
+
+#[allow(unused_imports)]
+use archive::*;
+#[allow(unused_imports)]
+use ini::*;
+#[allow(unused_imports)]
+use langpkg::*;
+#[allow(unused_imports)]
+use sysmisc::*;
+#[allow(unused_imports)]
+use system::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ini_adds_section_and_option() {
+        let out = ini_set("[a]\nx = 1\n", "b", Some("y"), Some("2"), false, false);
+        assert_eq!(out, "[a]\nx = 1\n[b]\ny = 2\n");
+    }
+
+    #[test]
+    fn ini_replaces_and_removes() {
+        let t = "[a]\nx = 1\ny = 2\n[b]\nx = 9\n";
+        assert_eq!(
+            ini_set(t, "a", Some("x"), Some("5"), false, false),
+            "[a]\nx = 5\ny = 2\n[b]\nx = 9\n"
+        );
+        assert_eq!(
+            ini_set(t, "a", Some("y"), None, true, false),
+            "[a]\nx = 1\n[b]\nx = 9\n"
+        );
+        assert_eq!(ini_set(t, "a", None, None, true, false), "[b]\nx = 9\n");
+    }
+
+    #[test]
+    fn ini_appends_inside_existing_section() {
+        let out = ini_set(
+            "[a]\nx = 1\n\n[b]\nq = 1\n",
+            "a",
+            Some("z"),
+            Some("3"),
+            false,
+            true,
+        );
+        assert_eq!(out, "[a]\nx = 1\nz=3\n\n[b]\nq = 1\n");
+    }
+}

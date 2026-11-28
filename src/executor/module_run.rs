@@ -1,0 +1,306 @@
+//! Runner: execute one module call on one host (connection, become, async, retries).
+#![allow(unused_imports)]
+use super::*;
+
+impl Runner {
+    pub(super) fn run_module_once(
+        &self,
+        h: &mut Host,
+        t: &Task,
+        env: &TaskEnv,
+        vars: &mut Vars,
+    ) -> ItemOut {
+        let fail = |msg: String, unreachable: bool| {
+            let mut r = Map::new();
+            r.insert("failed".into(), true.into());
+            r.insert("changed".into(), false.into());
+            if unreachable {
+                r.insert("unreachable".into(), true.into());
+            }
+            r.insert("msg".into(), msg.into());
+            ItemOut {
+                res: r,
+                kind: if unreachable {
+                    Kind::Unreachable
+                } else {
+                    Kind::Failed
+                },
+            }
+        };
+        let mut args = match self.templar.render_value(&t.args, vars) {
+            Ok(v) if v.is_object() => match crate::modules::strip_omit(v) {
+                Value::Object(m) => m,
+                _ => unreachable!(),
+            },
+            Ok(_) => return fail("module arguments must be a mapping".into(), false),
+            Err(e) => return fail(format!("{e:#}"), false),
+        };
+        // module_defaults: entries keyed by module name (short or FQCN); task args win
+        if let Some(Value::Object(md)) = t.kw.get("module_defaults") {
+            let short = t.module.rsplit('.').next().unwrap_or(&t.module).to_string();
+            for (k, dv) in md {
+                let kshort = k.rsplit('.').next().unwrap_or(k);
+                if (k == &t.module || kshort == short)
+                    && let Ok(Value::Object(d)) = self.templar.render_value(dv, vars)
+                {
+                    for (dk, dval) in d {
+                        args.entry(dk).or_insert(dval);
+                    }
+                }
+            }
+        }
+        // connection
+        let delegate =
+            t.kw.get("delegate_to")
+                .and_then(|d| self.templar.render_string(&vstr(d), vars).ok());
+        let (mut conn, cvars) = match &delegate {
+            Some(d) if *d != h.name => {
+                let dv = self.inv.read().unwrap().vars_for(d);
+                (self.make_conn(&dv, d), dv)
+            }
+            _ => (self.make_conn(vars, &h.name), vars.clone()),
+        };
+        let truthy = |k: &str, vs: &Vars| -> Option<bool> {
+            t.kw.get(k).map(|v| match v {
+                Value::String(s) if s.contains("{{") => self
+                    .templar
+                    .render_str(s, vs)
+                    .ok()
+                    .and_then(|x| loose_bool(&x))
+                    .unwrap_or(false),
+                o => loose_bool(o).unwrap_or(false),
+            })
+        };
+        let want_become = truthy("become", vars)
+            .or_else(|| cvars.get("ansible_become").and_then(loose_bool))
+            .unwrap_or(false);
+        if want_become {
+            let bu =
+                t.kw.get("become_user")
+                    .map(vstr)
+                    .or_else(|| cvars.get("ansible_become_user").map(vstr))
+                    .unwrap_or_else(|| "root".into());
+            conn.become_user = Some(self.templar.render_string(&bu, vars).unwrap_or(bu));
+            if let Some(m) =
+                t.kw.get("become_method")
+                    .map(vstr)
+                    .or_else(|| cvars.get("ansible_become_method").map(vstr))
+            {
+                conn.become_method = m.rsplit('.').next().unwrap_or("sudo").to_string();
+            }
+            if conn.become_method == "runas" {
+                return fail(
+                    "become method 'runas' is for Windows targets, which ransible does not support"
+                        .into(),
+                    false,
+                );
+            }
+            conn.become_flags =
+                t.kw.get("become_flags")
+                    .map(vstr)
+                    .or_else(|| cvars.get("ansible_become_flags").map(vstr))
+                    .filter(|f| !f.is_empty());
+            conn.become_exe = cvars.get("ansible_become_exe").map(vstr);
+        }
+        if let Some(Value::Object(e)) = t.kw.get("environment") {
+            for (k, v) in e {
+                if let Ok(r) = self.templar.render_string(&vstr(v), vars) {
+                    conn.env.push((k.clone(), r));
+                }
+            }
+        }
+        let async_secs = t.kw.get("async").and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        });
+        let poll =
+            t.kw.get("poll")
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(15);
+        let check = match t.kw.get("check_mode").and_then(loose_bool) {
+            Some(b) => b,
+            None => self.opts.check,
+        };
+        let diff =
+            t.kw.get("diff")
+                .and_then(loose_bool)
+                .unwrap_or(self.opts.diff);
+        let hn = h.name.clone();
+        let play_dir: PathBuf = env.play.dir.clone();
+        let mctx = Ctx {
+            host: &hn,
+            conn: &conn,
+            vars,
+            templar: &self.templar,
+            check,
+            diff,
+            dir: &t.dir,
+            play_dir: &play_dir,
+        };
+        let result = match (async_secs, poll, t.module.as_str()) {
+            (Some(secs), 0, "command" | "shell") => {
+                modules::async_start(&t.module, &args, &mctx, secs)
+            }
+            _ => modules::run(&t.module, &args, &mctx),
+        };
+        let mut res = match result {
+            Ok(r) => r,
+            Err(e) => return fail(format!("{e:#}"), false),
+        };
+        // unreachable detection
+        if res.get("rc").and_then(|r| r.as_i64()) == Some(255) && !conn.local {
+            let se = res.get("stderr").and_then(|s| s.as_str()).unwrap_or("");
+            if [
+                "Could not resolve",
+                "Connection refused",
+                "Permission denied",
+                "timed out",
+                "No route to host",
+                "Host key verification",
+                "Connection closed",
+            ]
+            .iter()
+            .any(|m| se.contains(m))
+            {
+                return fail(
+                    format!("Failed to connect to the host via ssh: {}", se.trim()),
+                    true,
+                );
+            }
+        }
+        if t.module == "add_host"
+            && let Some(Value::Object(ah)) = res.get("add_host")
+        {
+            let name = ah
+                .get("host_name")
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .to_string();
+            let groups: Vec<String> = ah
+                .get("groups")
+                .and_then(|g| g.as_array())
+                .map(|g| {
+                    g.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let vars = ah
+                .get("host_vars")
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default();
+            self.inv.write().unwrap().add_dynamic(&name, &groups, vars);
+        }
+        if t.module == "group_by"
+            && let Some(g) = res.get("group_by").and_then(|g| g.as_str())
+        {
+            self.inv.write().unwrap().add_to_group(&h.name, g);
+        }
+        res.entry("changed").or_insert(false.into());
+        let mut failed = res.get("failed").and_then(|f| f.as_bool()).unwrap_or(false);
+        let skipped = res
+            .get("skipped")
+            .and_then(|f| f.as_bool())
+            .unwrap_or(false);
+        let mut changed = res
+            .get("changed")
+            .and_then(|f| f.as_bool())
+            .unwrap_or(false);
+        // changed_when / failed_when
+        if t.kw.contains_key("changed_when") || t.kw.contains_key("failed_when") {
+            let reg =
+                t.kw.get("register")
+                    .and_then(|r| r.as_str())
+                    .unwrap_or("result")
+                    .to_string();
+            let mut v2 = vars.clone();
+            v2.insert(reg, Value::Object(res.clone()));
+            let ev = |k: &str, v2: &Vars| -> Option<Result<bool>> {
+                t.kw.get(k).map(|c| {
+                    let conds = match c {
+                        Value::Array(a) => a.clone(),
+                        o => vec![o.clone()],
+                    };
+                    let mut all = true;
+                    for c in conds {
+                        let b = match &c {
+                            Value::String(s) => self.templar.eval_bool(s, v2)?,
+                            o => loose_bool(o).unwrap_or(false),
+                        };
+                        all &= b;
+                    }
+                    Ok(all)
+                })
+            };
+            match ev("changed_when", &v2) {
+                Some(Ok(b)) => changed = b,
+                Some(Err(e)) => return fail(format!("{e:#}"), false),
+                None => {}
+            }
+            match ev("failed_when", &v2) {
+                Some(Ok(b)) => {
+                    failed = b;
+                    if b && !res.contains_key("msg") {
+                        res.insert(
+                            "msg".into(),
+                            "Task failed: Action failed: A 'failed_when' expression evaluated to 'True'."
+                                .into(),
+                        );
+                        res.insert("failed_when_result".into(), true.into());
+                    }
+                }
+                Some(Err(e)) => return fail(format!("{e:#}"), false),
+                None => {}
+            }
+        }
+        res.insert("changed".into(), changed.into());
+        if failed {
+            res.insert("failed".into(), true.into());
+        } else {
+            // Ansible always reports `failed: false` on success
+            res.insert("failed".into(), false.into());
+        }
+        // facts
+        if let Some(Value::Object(f)) = res.get("ansible_facts").cloned() {
+            if t.module == "setup" {
+                let stripped: Map<String, Value> = f
+                    .iter()
+                    .map(|(k, v)| (k.trim_start_matches("ansible_").to_string(), v.clone()))
+                    .collect();
+                h.facts
+                    .insert("ansible_facts".into(), Value::Object(stripped));
+            } else if !matches!(t.module.as_str(), "set_fact" | "include_vars") {
+                let mut cur = match h.facts.get("ansible_facts") {
+                    Some(Value::Object(o)) => o.clone(),
+                    _ => Map::new(),
+                };
+                for (k, v) in &f {
+                    cur.insert(k.trim_start_matches("ansible_").to_string(), v.clone());
+                }
+                h.facts.insert("ansible_facts".into(), Value::Object(cur));
+            }
+            let is_fact_mod = !matches!(t.module.as_str(), "set_fact" | "include_vars");
+            for (k, v) in f {
+                if is_fact_mod {
+                    h.facts.insert(k, v);
+                } else {
+                    h.dynv.insert(k, v);
+                }
+            }
+        }
+        let kind = if failed {
+            Kind::Failed
+        } else if skipped {
+            Kind::Skipped
+        } else if changed {
+            Kind::Changed
+        } else {
+            Kind::Ok
+        };
+        ItemOut { res, kind }
+    }
+}

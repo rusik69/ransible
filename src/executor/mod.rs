@@ -11,6 +11,8 @@ use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 mod flow;
+mod loops;
+mod module_run;
 mod play;
 mod tasks;
 mod vars;
