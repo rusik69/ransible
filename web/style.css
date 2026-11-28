@@ -73,3 +73,12 @@ pre.out { background: var(--code-bg); color: var(--code-fg); border-radius: 12px
   .brand { padding: 4px 8px; } .side .spacer { display: none; }
   .main { padding: 16px; } .row2 { grid-template-columns: 1fr; }
 }
+
+.tabs { display: flex; gap: 4px; margin: 0 0 8px; border-bottom: 1px solid var(--border); }
+.tabs .tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 6px 12px; color: var(--muted); cursor: pointer; }
+.tabs .tab.active { color: var(--text); border-bottom-color: var(--accent); }
+.hostview details.host { margin-bottom: 10px; }
+.hostview summary { cursor: pointer; padding: 6px 0; }
+.hostview pre.json, pre.diff { background: var(--code-bg); color: var(--code-fg); padding: 8px 10px; border-radius: 6px; overflow: auto; max-height: 320px; margin: 6px 0; }
+pre.diff .hdr { color: var(--muted); }
+pre.diff .add { color: #4ade80; } pre.diff .del { color: #f87171; }

@@ -123,6 +123,46 @@ async function jobs() {
   shell('jobs', [h('div', { class: 'bar' }, h('h1', {}, 'Jobs')), jobsTable(rows)]);
   poll = setInterval(() => { if (rows.some((j) => j.status === 'running' || j.status === 'pending')) route(); }, 3000);
 }
+function diffView(d) {
+  const entries = Array.isArray(d) ? d : [d];
+  return h('div', { class: 'diffs' }, entries.filter(Boolean).map((e) => {
+    const a = String(e.before || '').split('\n'), b = String(e.after || '').split('\n');
+    // LCS line diff (inputs are small config files)
+    const n = a.length, m = b.length, L = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const lines = []; let i = 0, j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && a[i] === b[j]) { lines.push(h('div', { class: 'ctx' }, ' ' + a[i])); i++; j++; }
+      else if (j < m && (i >= n || L[i][j + 1] >= L[i + 1][j])) { lines.push(h('div', { class: 'add' }, '+' + b[j])); j++; }
+      else { lines.push(h('div', { class: 'del' }, '-' + a[i])); i++; }
+    }
+    return h('pre', { class: 'diff' }, h('div', { class: 'hdr' }, e.after_header || e.before_header || 'diff'), lines);
+  }));
+}
+async function hostTree(id) {
+  const evs = (await api(`/jobs/${id}/job_events/`)).results.map((r) => r.event).filter(Boolean);
+  let task = '', play = '';
+  const byHost = {};
+  for (const e of evs) {
+    if (e.event === 'banner') { if (e.kind === 'PLAY') play = e.name; else task = e.name || e.kind; }
+    else if (e.event === 'host_result') (byHost[e.host] = byHost[e.host] || []).push({ play, task, ...e });
+  }
+  const hosts = Object.keys(byHost);
+  if (!hosts.length) return h('div', { class: 'empty' }, 'No host results yet.');
+  return h('div', {}, hosts.map((host) => {
+    const rs = byHost[host];
+    const bad = rs.some((r) => r.status === 'failed' || r.status === 'unreachable');
+    return h('details', { class: 'host', open: bad || hosts.length === 1 },
+      h('summary', {}, h('b', {}, host), ' ', badge(bad ? 'failed' : 'successful'), ` ${rs.length} results`),
+      table([
+        { title: 'Task', render: (r) => r.task + (r.item ? ' (' + r.item + ')' : '') },
+        { title: 'Status', render: (r) => badge(r.status === 'ok' ? 'successful' : r.status === 'changed' ? 'running' : r.status) },
+        { title: 'Module', render: (r) => r.module },
+        { title: 'Detail', render: (r) => h('details', {}, h('summary', {}, r.result && r.result.msg ? String(r.result.msg).slice(0, 80) : 'result'),
+          r.result && r.result.diff ? diffView(r.result.diff) : null, h('pre', { class: 'json' }, JSON.stringify(r.result, null, 2))) },
+      ], rs, 'No results.'));
+  }));
+}
 async function jobDetail(id) {
   let job = await api('/jobs/' + id + '/');
   const out = h('pre', { class: 'out', 'aria-live': 'polite' });
@@ -133,7 +173,16 @@ async function jobDetail(id) {
     h('div', { class: 'card', style: 'margin-bottom:14px' }, h('dl', { class: 'kv' }, h('dt', {}, 'Playbook'), h('dd', {}, job.playbook), h('dt', {}, 'Type'), h('dd', {}, job.job_type), h('dt', {}, 'Launched by'), h('dd', {}, job.launched_by),
       h('dt', {}, 'Started'), h('dd', {}, when(job.started)), h('dt', {}, 'Finished'), h('dd', {}, when(job.finished)),
       job.summary && job.summary.length ? [h('dt', {}, 'Hosts'), h('dd', {}, job.summary.map((s) => h('div', {}, `${s.host}: ok=${s.ok} changed=${s.changed} failed=${s.failed} unreachable=${s.unreachable} skipped=${s.skipped}`)))] : null)));
-  renderHead(); shell('jobs', [head, out]);
+  // "Hosts & tasks" drill-down: results grouped by host, with expandable details and a diff viewer
+  const hostsPanel = h('div', { class: 'hostview', hidden: true });
+  const tabBtn = (label, key) => h('button', { class: 'tab', 'data-tab': key, onclick: () => showTab(key) }, label);
+  const tabs = h('div', { class: 'tabs' }, tabBtn('Output', 'out'), tabBtn('Hosts & tasks', 'hosts'));
+  const showTab = async (k) => {
+    out.hidden = k !== 'out'; hostsPanel.hidden = k !== 'hosts';
+    tabs.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === k));
+    if (k === 'hosts') hostsPanel.replaceChildren(await hostTree(id));
+  };
+  renderHead(); shell('jobs', [head, tabs, out, hostsPanel]); showTab('out');
   let follow = true; out.addEventListener('scroll', () => { follow = out.scrollTop + out.clientHeight >= out.scrollHeight - 30; });
   stream = new EventSource(`/api/v2/jobs/${id}/stream/?token=${encodeURIComponent(token)}`);
   stream.onmessage = (e) => { const m = JSON.parse(e.data); out.append(ansi(m.text)); if (follow) out.scrollTop = out.scrollHeight; };
@@ -159,7 +208,7 @@ function crud(opts) {
 }
 const projects = crud({ res: 'projects', title: 'Projects', single: 'project', empty: 'Add a project: a git repository (or a local directory) containing playbooks.',
   defaults: { scm_branch: '' },
-  fields: () => [{ name: 'name', label: 'Name' }, { name: 'description', label: 'Description' }, { name: 'scm_url', label: 'Git URL (leave empty for local path)', placeholder: 'https://github.com/org/repo.git' }, { name: 'scm_branch', label: 'Branch / tag', half: true }, { name: 'local_path', label: 'Local path', half: true }],
+  fields: () => [{ name: 'name', label: 'Name' }, { name: 'description', label: 'Description' }, { name: 'scm_url', label: 'Git URL (leave empty for local path)', placeholder: 'https://github.com/org/repo.git' }, { name: 'scm_branch', label: 'Branch / tag', half: true }, { name: 'local_path', label: 'Local path', half: true }, { name: 'scm_update_on_launch', label: 'Update revision on job launch', type: 'checkbox' }],
   columns: () => [{ title: 'Name', render: (p) => p.name }, { title: 'Source', render: (p) => p.scm_url || p.local_path || '—' }, { title: 'Status', render: (p) => badge(p.status === 'never updated' ? 'pending' : p.status) }, { title: 'Last sync', render: (p) => when(p.last_sync) }],
   extra: (p) => can('operate') && h('button', { onclick: guard(async (e) => { e.target.disabled = true; const r = await api(`/projects/${p.id}/sync/`, { method: 'POST' }); toast('Sync ' + r.status, r.status !== 'successful'); route(); }) }, 'Sync') });
 const inventories = crud({ res: 'inventories', title: 'Inventories', single: 'inventory', empty: 'Add an inventory (INI or YAML), or an executable script for dynamic inventory.',
@@ -311,7 +360,7 @@ const templates = async () => {
       { name: 'vault_credential_id', label: 'Vault credential', type: 'select', options: opt(creds.filter((c) => c.kind === 'vault'), '— none —'), nullEmpty: true },
       { name: 'extra_vars', label: 'Extra variables (YAML/JSON)', type: 'textarea' }, { name: 'limit_hosts', label: 'Limit', half: true }, { name: 'tags', label: 'Tags', half: true },
       { name: 'job_type', label: 'Job type', type: 'select', options: ['run', 'check'], half: true }, { name: 'forks', label: 'Forks', type: 'number', half: true },
-      { name: 'worker', label: 'Run on', type: 'select', options: [{ value: '', label: 'this server' }, ...wks.map((w) => ({ value: w.name, label: 'worker: ' + w.name + (w.online ? '' : ' (offline)') }))] }, { name: 'become_enabled', label: 'Privilege escalation (become)', type: 'checkbox', half: true }, { name: 'diff_mode', label: 'Show diffs', type: 'checkbox', half: true },
+      { name: 'worker', label: 'Run on', type: 'select', options: [{ value: '', label: 'this server' }, ...wks.map((w) => ({ value: w.name, label: 'worker: ' + w.name + (w.online ? '' : ' (offline)') }))] }, { name: 'webhook_service', label: 'Webhook service', type: 'select', options: ['', 'github', 'gitlab'], half: true }, { name: 'webhook_key', label: 'Webhook key (shared secret)', half: true }, { name: 'become_enabled', label: 'Privilege escalation (become)', type: 'checkbox', half: true }, { name: 'diff_mode', label: 'Show diffs', type: 'checkbox', half: true },
       { name: 'survey_enabled', label: 'Enable survey (prompt at launch)', type: 'checkbox' }, { name: 'survey_spec', label: 'Survey questions (JSON list: variable, question, type, required, default, choices, min, max)', type: 'textarea', placeholder: '[{"variable":"env","question":"Environment","type":"multiplechoice","choices":["dev","prod"],"default":"dev"}]' }],
       row ? { ...row, become_enabled: !!row.become_enabled, diff_mode: !!row.diff_mode, survey_enabled: !!row.survey_enabled } : { job_type: 'run', forks: 5 });
     const hint = h('div', { class: 'muted', style: 'font-size:12px;margin-top:4px' });

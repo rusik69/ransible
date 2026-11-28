@@ -106,6 +106,18 @@ pub fn open(path: &Path) -> Result<Connection> {
         "ALTER TABLE job_templates ADD COLUMN survey_spec TEXT NOT NULL DEFAULT ''",
         [],
     );
+    let _ = c.execute(
+        "ALTER TABLE projects ADD COLUMN scm_update_on_launch INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = c.execute(
+        "ALTER TABLE job_templates ADD COLUMN webhook_service TEXT NOT NULL DEFAULT ''",
+        [],
+    );
+    let _ = c.execute(
+        "ALTER TABLE job_templates ADD COLUMN webhook_key TEXT NOT NULL DEFAULT ''",
+        [],
+    );
     Ok(c)
 }
 

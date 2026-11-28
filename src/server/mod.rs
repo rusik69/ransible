@@ -419,7 +419,14 @@ fn resource(name: &str) -> Option<Res> {
     Some(match name {
         "projects" => Res {
             table: "projects",
-            cols: &["name", "description", "scm_url", "scm_branch", "local_path"],
+            cols: &[
+                "name",
+                "description",
+                "scm_url",
+                "scm_branch",
+                "local_path",
+                "scm_update_on_launch",
+            ],
             write: "write",
         },
         "inventories" => Res {
@@ -454,6 +461,8 @@ fn resource(name: &str) -> Option<Res> {
                 "survey_enabled",
                 "survey_spec",
                 "worker",
+                "webhook_service",
+                "webhook_key",
             ],
             write: "write",
         },
@@ -1139,6 +1148,81 @@ async fn logout(State(st): State<AppState>, headers: HeaderMap) -> R<StatusCode>
 
 // ---------- projects / inventories ----------
 
+/// git clone/fetch of a project into its directory plus role requirements (blocking).
+fn sync_project_blocking(dir: std::path::PathBuf, url: String, branch: String) -> Result<String> {
+    if url.is_empty() {
+        return if dir.is_dir() {
+            Ok(format!("Using local path {}", dir.display()))
+        } else {
+            Err(anyhow!("local path {} does not exist", dir.display()))
+        };
+    }
+    let git = |args: &[&str]| -> Result<String> {
+        let o = std::process::Command::new("git")
+            .args(args)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .context("running git")?;
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        if o.status.success() {
+            Ok(text)
+        } else {
+            Err(anyhow!("git {} failed: {}", args.join(" "), text.trim()))
+        }
+    };
+    let d = dir.display().to_string();
+    let mut log = String::new();
+    if dir.join(".git").is_dir() {
+        let b = if branch.is_empty() { "HEAD" } else { &branch };
+        log += &git(&["-C", &d, "fetch", "--depth", "1", "origin", b])?;
+        log += &git(&["-C", &d, "reset", "--hard", "FETCH_HEAD"])?;
+    } else {
+        std::fs::create_dir_all(dir.parent().unwrap_or(&dir))?;
+        let mut args = vec!["clone", "--depth", "1"];
+        if !branch.is_empty() {
+            args.extend(["--branch", &branch]);
+        }
+        args.extend([url.as_str(), d.as_str()]);
+        log += &git(&args)?;
+    }
+    let req = dir.join("roles/requirements.yml");
+    if req.is_file() {
+        log += "Installing roles from roles/requirements.yml\n";
+        crate::galaxy::install_file(&req, &dir.join("roles"), false)?;
+    }
+    Ok(log)
+}
+
+/// Sync a project and record the result; returns (status, log).
+async fn sync_and_record(
+    st: &AppState,
+    id: i64,
+    project: &Map<String, Value>,
+) -> R<(String, String)> {
+    let dir = jobs::project_dir(st, project);
+    let url = project["scm_url"].as_str().unwrap_or("").to_string();
+    let branch = project["scm_branch"].as_str().unwrap_or("").to_string();
+    let out = tokio::task::spawn_blocking(move || sync_project_blocking(dir, url, branch))
+        .await
+        .map_err(|e| anyhow!("{e}"))?;
+    let (status, log) = match &out {
+        Ok(l) => ("successful".to_string(), l.clone()),
+        Err(e) => ("failed".to_string(), format!("{e:#}")),
+    };
+    {
+        let c = st.db.lock().unwrap();
+        c.execute(
+            "UPDATE projects SET status = ?1, last_sync = datetime('now'), sync_output = ?2 WHERE id = ?3",
+            rusqlite::params![status, log, id],
+        )?;
+    }
+    Ok((status, log))
+}
+
 async fn sync_project(State(st): State<AppState>, u: AuthUser, Path(id): Path<i64>) -> R {
     if !st.allow(&u, "operate", "projects", id) {
         return Err(forbidden());
@@ -1147,66 +1231,7 @@ async fn sync_project(State(st): State<AppState>, u: AuthUser, Path(id): Path<i6
         let c = st.db.lock().unwrap();
         db::get(&c, "projects", id)?.ok_or_else(not_found)?
     };
-    let dir = jobs::project_dir(&st, &project);
-    let url = project["scm_url"].as_str().unwrap_or("").to_string();
-    let branch = project["scm_branch"].as_str().unwrap_or("").to_string();
-    let out = tokio::task::spawn_blocking(move || -> Result<String> {
-        if url.is_empty() {
-            return if dir.is_dir() {
-                Ok(format!("Using local path {}", dir.display()))
-            } else {
-                Err(anyhow!("local path {} does not exist", dir.display()))
-            };
-        }
-        let git = |args: &[&str]| -> Result<String> {
-            let o = std::process::Command::new("git")
-                .args(args)
-                .env("GIT_TERMINAL_PROMPT", "0")
-                .output()
-                .context("running git")?;
-            let text = format!(
-                "{}{}",
-                String::from_utf8_lossy(&o.stdout),
-                String::from_utf8_lossy(&o.stderr)
-            );
-            if o.status.success() {
-                Ok(text)
-            } else {
-                Err(anyhow!("git {} failed: {}", args.join(" "), text.trim()))
-            }
-        };
-        let d = dir.display().to_string();
-        let mut log = String::new();
-        if dir.join(".git").is_dir() {
-            let b = if branch.is_empty() { "HEAD" } else { &branch };
-            log += &git(&["-C", &d, "fetch", "--depth", "1", "origin", b])?;
-            log += &git(&["-C", &d, "reset", "--hard", "FETCH_HEAD"])?;
-        } else {
-            std::fs::create_dir_all(dir.parent().unwrap_or(&dir))?;
-            let mut args = vec!["clone", "--depth", "1"];
-            if !branch.is_empty() {
-                args.extend(["--branch", &branch]);
-            }
-            args.extend([url.as_str(), d.as_str()]);
-            log += &git(&args)?;
-        }
-        let req = dir.join("roles/requirements.yml");
-        if req.is_file() {
-            log += "Installing roles from roles/requirements.yml\n";
-            crate::galaxy::install_file(&req, &dir.join("roles"), false)?;
-        }
-        Ok(log)
-    })
-    .await
-    .map_err(|e| anyhow!("{e}"))?;
-    let (status, log) = match &out {
-        Ok(l) => ("successful", l.clone()),
-        Err(e) => ("failed", format!("{e:#}")),
-    };
-    {
-        let c = st.db.lock().unwrap();
-        c.execute("UPDATE projects SET status = ?1, last_sync = datetime('now'), sync_output = ?2 WHERE id = ?3", rusqlite::params![status, log, id])?;
-    }
+    let (status, log) = sync_and_record(&st, id, &project).await?;
     Ok(Json(json!({"status": status, "output": log})))
 }
 
@@ -1405,6 +1430,22 @@ async fn launch(
     if template["project_id"].is_null() || template["playbook"].as_str().unwrap_or("").is_empty() {
         return Err(bad("template needs a project and a playbook"));
     }
+    // project "update on launch": refresh the checkout before the job starts
+    if let Some(pid) = template["project_id"].as_i64() {
+        let project = {
+            let c = st.db.lock().unwrap();
+            db::get(&c, "projects", pid)?
+        };
+        if let Some(p) = project
+            && p["scm_update_on_launch"].as_i64() == Some(1)
+            && !p["scm_url"].as_str().unwrap_or("").is_empty()
+        {
+            let (status, log) = sync_and_record(&st, pid, &p).await?;
+            if status != "successful" {
+                return Err(bad(format!("project update failed: {log}")));
+            }
+        }
+    }
     let job_id = create_job(&st, &template, &overrides, &u.username)?;
     st.activity(
         &u.username,
@@ -1502,16 +1543,278 @@ fn job_events_text(st: &AppState, id: i64, after: i64) -> Result<Vec<(i64, Strin
         .collect())
 }
 
-async fn job_stdout(State(st): State<AppState>, _u: AuthUser, Path(id): Path<i64>) -> R<Response> {
+async fn job_stdout(
+    State(st): State<AppState>,
+    _u: AuthUser,
+    Path(id): Path<i64>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> R<Response> {
     {
         let c = st.db.lock().unwrap();
         db::get(&c, "jobs", id)?.ok_or_else(not_found)?;
     }
-    let text: String = job_events_text(&st, id, 0)?
+    let ansi: String = job_events_text(&st, id, 0)?
         .into_iter()
         .map(|(_, t)| t)
         .collect();
-    Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
+    let plain = strip_ansi(&ansi);
+    let fmt = q.get("format").map(|f| f.as_str()).unwrap_or("txt");
+    Ok(match fmt {
+        "ansi" => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], ansi).into_response(),
+        "json" => Json(json!({
+            "range": {"start": 0, "end": plain.lines().count(), "absolute_end": plain.lines().count(), "size": plain.len()},
+            "content": plain,
+        }))
+        .into_response(),
+        "html" => (
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            format!("<pre>{}</pre>", html_escape(&plain)),
+        )
+            .into_response(),
+        "txt_download" => (
+            [
+                (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"job_{id}.txt\"",
+                ),
+            ],
+            plain,
+        )
+            .into_response(),
+        _ => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], plain).into_response(),
+    })
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        if c == '\x1b' && it.peek() == Some(&'[') {
+            for n in it.by_ref() {
+                if n.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+async fn config_info(_u: AuthUser) -> Json<Value> {
+    Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "ansible_version": "2.16.0",
+        "project_base_dir": "projects",
+        "time_zone": "UTC",
+        "license_info": {"license_type": "open", "valid_key": true, "subscription_name": "ransible (Apache-2.0)"},
+        "eula": "",
+        "analytics_status": "disabled",
+    }))
+}
+
+/// Prometheus text exposition: job counts by status and basic inventory sizes.
+async fn metrics(State(st): State<AppState>, _u: AuthUser) -> R<Response> {
+    let mut out = String::new();
+    {
+        let c = st.db.lock().unwrap();
+        out += "# HELP ransible_jobs_total Jobs by status\n# TYPE ransible_jobs_total gauge\n";
+        for r in db::query(
+            &c,
+            "SELECT status, COUNT(*) AS n FROM jobs GROUP BY status",
+            &[],
+        )? {
+            out += &format!(
+                "ransible_jobs_total{{status=\"{}\"}} {}\n",
+                r["status"].as_str().unwrap_or("unknown"),
+                r["n"].as_i64().unwrap_or(0)
+            );
+        }
+        for (name, table) in [
+            ("job_templates", "job_templates"),
+            ("projects", "projects"),
+            ("inventories", "inventories"),
+            ("users", "users"),
+        ] {
+            let n = db::query(&c, &format!("SELECT COUNT(*) AS n FROM {table}"), &[])?
+                .first()
+                .and_then(|r| r["n"].as_i64())
+                .unwrap_or(0);
+            out += &format!("# TYPE ransible_{name} gauge\nransible_{name} {n}\n");
+        }
+    }
+    out += &format!(
+        "# TYPE ransible_info gauge\nransible_info{{version=\"{}\"}} 1\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    Ok((
+        [(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        out,
+    )
+        .into_response())
+}
+
+fn hex_eq(a: &str, b: &[u8]) -> bool {
+    hex::decode(a).map(|x| x == b).unwrap_or(false)
+}
+
+/// Shared tail of the webhook receivers: look up the template, verify, launch.
+fn webhook_launch(
+    st: &AppState,
+    id: i64,
+    service: &str,
+    event: &str,
+    payload: Value,
+) -> R<(StatusCode, Json<Value>)> {
+    let template = {
+        let c = st.db.lock().unwrap();
+        db::get(&c, "job_templates", id)?.ok_or_else(not_found)?
+    };
+    let _ = service;
+    let ev = json!({
+        "tower_webhook_event_type": event,
+        "tower_webhook_payload": payload.clone(),
+        "awx_webhook_event_type": event,
+        "awx_webhook_payload": payload,
+    });
+    let mut ov = Map::new();
+    ov.insert("extra_vars".into(), ev);
+    let job_id = create_job(st, &template, &ov, "webhook")?;
+    st.activity(
+        "webhook",
+        "launch",
+        "job",
+        job_id,
+        &format!(
+            "webhook {event} launched template {}",
+            template["name"].as_str().unwrap_or("")
+        ),
+    );
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({"message": "Job launched by webhook", "job": job_id})),
+    ))
+}
+
+async fn webhook_github(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> R<(StatusCode, Json<Value>)> {
+    use hmac::{Hmac, Mac};
+    let (service, key) = {
+        let c = st.db.lock().unwrap();
+        let t = db::get(&c, "job_templates", id)?.ok_or_else(not_found)?;
+        (
+            t["webhook_service"].as_str().unwrap_or("").to_string(),
+            t["webhook_key"].as_str().unwrap_or("").to_string(),
+        )
+    };
+    if service != "github" || key.is_empty() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Webhooks are not enabled for github on this template.".into(),
+        ));
+    }
+    let sig = headers
+        .get("x-hub-signature-256")
+        .or(headers.get("x-hub-signature"))
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    let ok = if let Some(h) = sig.strip_prefix("sha256=") {
+        let mut m =
+            Hmac::<sha2::Sha256>::new_from_slice(key.as_bytes()).map_err(|e| bad(e.to_string()))?;
+        m.update(&body);
+        hex_eq(h, &m.finalize().into_bytes())
+    } else if let Some(h) = sig.strip_prefix("sha1=") {
+        let mut m =
+            Hmac::<sha1::Sha1>::new_from_slice(key.as_bytes()).map_err(|e| bad(e.to_string()))?;
+        m.update(&body);
+        hex_eq(h, &m.finalize().into_bytes())
+    } else {
+        false
+    };
+    if !ok {
+        return Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "Invalid webhook signature.".into(),
+        ));
+    }
+    let event = headers
+        .get("x-github-event")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    if event == "ping" {
+        return Ok((StatusCode::ACCEPTED, Json(json!({"message": "pong"}))));
+    }
+    if !matches!(event.as_str(), "push" | "pull_request") {
+        return Ok((
+            StatusCode::ACCEPTED,
+            Json(json!({"message": format!("event {event} ignored")})),
+        ));
+    }
+    let payload: Value =
+        serde_json::from_slice(&body).map_err(|e| bad(format!("invalid JSON payload: {e}")))?;
+    webhook_launch(&st, id, "github", &event, payload)
+}
+
+async fn webhook_gitlab(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> R<(StatusCode, Json<Value>)> {
+    let (service, key) = {
+        let c = st.db.lock().unwrap();
+        let t = db::get(&c, "job_templates", id)?.ok_or_else(not_found)?;
+        (
+            t["webhook_service"].as_str().unwrap_or("").to_string(),
+            t["webhook_key"].as_str().unwrap_or("").to_string(),
+        )
+    };
+    if service != "gitlab" || key.is_empty() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Webhooks are not enabled for gitlab on this template.".into(),
+        ));
+    }
+    let tok = headers
+        .get("x-gitlab-token")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
+    let eq = tok.len() == key.len()
+        && tok
+            .bytes()
+            .zip(key.bytes())
+            .fold(0u8, |a, (x, y)| a | (x ^ y))
+            == 0;
+    if !eq {
+        return Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "Invalid webhook token.".into(),
+        ));
+    }
+    let event = headers
+        .get("x-gitlab-event")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let payload: Value =
+        serde_json::from_slice(&body).map_err(|e| bad(format!("invalid JSON payload: {e}")))?;
+    webhook_launch(&st, id, "gitlab", &event, payload)
 }
 
 async fn job_events(State(st): State<AppState>, _u: AuthUser, Path(id): Path<i64>) -> R {
@@ -1928,6 +2231,11 @@ async fn static_files(uri: axum::http::Uri) -> Response {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/v2/ping/", get(ping))
+        .route("/api/v2/config/", get(config_info))
+        .route("/api/v2/metrics/", get(metrics))
+        .route("/metrics", get(metrics))
+        .route("/api/v2/job_templates/{id}/github/", post(webhook_github))
+        .route("/api/v2/job_templates/{id}/gitlab/", post(webhook_gitlab))
         .route("/api/v2/auth/login/", post(login))
         .route("/api/v2/auth/logout/", post(logout))
         .route("/api/v2/me/", get(me))

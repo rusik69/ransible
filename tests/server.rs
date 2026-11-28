@@ -1754,3 +1754,272 @@ fn identity_header_is_ignored_from_untrusted_peers() {
         401
     );
 }
+
+/// curl with arbitrary extra headers (the shared `curl` helper only sends JSON + bearer token).
+fn curl_post_h(s: &Server, path: &str, headers: &[(&str, String)], body: &str) -> (u16, String) {
+    let mut c = Command::new("curl");
+    c.args(["-s", "-m", "30", "-X", "POST", "-w", "\n%{http_code}"]);
+    for (k, v) in headers {
+        c.args(["-H", &format!("{k}: {v}")]);
+    }
+    c.args(["-d", body]);
+    c.arg(format!("{}{}", s.base, path));
+    let o = c.output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    let (b, code) = out.rsplit_once('\n').unwrap_or(("", "0"));
+    (code.trim().parse().unwrap_or(0), b.to_string())
+}
+
+#[test]
+fn webhooks_metrics_config_and_stdout_formats() {
+    use hmac::{Hmac, Mac};
+    if !curl_ok() {
+        return;
+    }
+    let s = start("hooks");
+    let tok = j(login(&s, "admin", "admin-password-1"))["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let proj_dir = s.dir.join("proj");
+    std::fs::create_dir_all(&proj_dir).unwrap();
+    std::fs::write(
+        proj_dir.join("site.yml"),
+        "- hosts: all\n  gather_facts: no\n  tasks:\n    - debug: msg=\"event {{ tower_webhook_event_type }} {{ tower_webhook_payload.ref }}\"\n",
+    )
+    .unwrap();
+    let pid = j(curl(
+        &s,
+        "POST",
+        "/api/v2/projects/",
+        Some(&tok),
+        Some(json!({"name": "p", "local_path": proj_dir.to_str().unwrap()})),
+    ))["id"]
+        .as_i64()
+        .unwrap();
+    let iid = j(curl(
+        &s,
+        "POST",
+        "/api/v2/inventories/",
+        Some(&tok),
+        Some(json!({"name": "i", "content": "[web]\nlocalhost ansible_connection=local\n"})),
+    ))["id"]
+        .as_i64()
+        .unwrap();
+    let tid = j(curl(
+        &s,
+        "POST",
+        "/api/v2/job_templates/",
+        Some(&tok),
+        Some(
+            json!({"name": "t", "project_id": pid, "playbook": "site.yml", "inventory_id": iid,
+                    "webhook_service": "github", "webhook_key": "s3cret"}),
+        ),
+    ))["id"]
+        .as_i64()
+        .unwrap();
+    let url = format!("/api/v2/job_templates/{tid}/github/");
+    let body = r#"{"ref":"refs/heads/main"}"#;
+
+    // no / wrong signature -> 401
+    assert_eq!(
+        curl_post_h(&s, &url, &[("X-GitHub-Event", "push".into())], body).0,
+        401
+    );
+    assert_eq!(
+        curl_post_h(
+            &s,
+            &url,
+            &[
+                ("X-GitHub-Event", "push".into()),
+                ("X-Hub-Signature", "sha1=00".into())
+            ],
+            body
+        )
+        .0,
+        401
+    );
+    let mut m = Hmac::<sha1::Sha1>::new_from_slice(b"s3cret").unwrap();
+    m.update(body.as_bytes());
+    let sig = format!("sha1={}", hex::encode(m.finalize().into_bytes()));
+    // ping is acknowledged without a job
+    let (code, out) = curl_post_h(
+        &s,
+        &url,
+        &[
+            ("X-GitHub-Event", "ping".into()),
+            ("X-Hub-Signature", sig.clone()),
+        ],
+        body,
+    );
+    assert_eq!(code, 202, "{out}");
+    let (code, out) = curl_post_h(
+        &s,
+        &url,
+        &[("X-GitHub-Event", "push".into()), ("X-Hub-Signature", sig)],
+        body,
+    );
+    assert_eq!(code, 202, "{out}");
+    let job = serde_json::from_str::<Value>(&out).unwrap()["job"]
+        .as_i64()
+        .unwrap();
+    let done = wait_job(&s, &tok, job);
+    assert_eq!(done["status"], "successful", "{done}");
+    let txt = curl(
+        &s,
+        "GET",
+        &format!("/api/v2/jobs/{job}/stdout/"),
+        Some(&tok),
+        None,
+    )
+    .1;
+    assert!(txt.contains("event push refs/heads/main"), "{txt}");
+    assert!(!txt.contains('\u{1b}'), "txt format must be plain");
+    let jf = j(curl(
+        &s,
+        "GET",
+        &format!("/api/v2/jobs/{job}/stdout/?format=json"),
+        Some(&tok),
+        None,
+    ));
+    assert!(
+        jf["content"].as_str().unwrap().contains("PLAY RECAP"),
+        "{jf}"
+    );
+    let ansi = curl(
+        &s,
+        "GET",
+        &format!("/api/v2/jobs/{job}/stdout/?format=ansi"),
+        Some(&tok),
+        None,
+    )
+    .1;
+    assert!(ansi.contains('\u{1b}'), "ansi format keeps colors");
+
+    // gitlab needs its own service on the template
+    assert_eq!(
+        curl_post_h(
+            &s,
+            &format!("/api/v2/job_templates/{tid}/gitlab/"),
+            &[("X-Gitlab-Token", "s3cret".into())],
+            body
+        )
+        .0,
+        403
+    );
+
+    let met = curl(&s, "GET", "/api/v2/metrics/", Some(&tok), None);
+    assert_eq!(met.0, 200);
+    assert!(
+        met.1
+            .contains("ransible_jobs_total{status=\"successful\"} 1"),
+        "{}",
+        met.1
+    );
+    let cfg = j(curl(&s, "GET", "/api/v2/config/", Some(&tok), None));
+    assert!(cfg["version"].is_string(), "{cfg}");
+}
+
+#[test]
+fn project_update_on_launch_pulls_new_commits() {
+    if !curl_ok() {
+        return;
+    }
+    let s = start("scm");
+    let tok = j(login(&s, "admin", "admin-password-1"))["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let repo = s.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let o = Command::new("git")
+            .args(["-c", "user.email=a@b", "-c", "user.name=n"])
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let play = |msg: &str| {
+        std::fs::write(
+            repo.join("site.yml"),
+            format!("- hosts: all\n  gather_facts: no\n  tasks:\n    - debug: msg={msg}\n"),
+        )
+        .unwrap();
+    };
+    play("first-version");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "v1"]);
+    let pid = j(curl(
+        &s,
+        "POST",
+        "/api/v2/projects/",
+        Some(&tok),
+        Some(json!({"name": "p", "scm_url": repo.to_str().unwrap(), "scm_branch": "main", "scm_update_on_launch": true})),
+    ))["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        j(curl(
+            &s,
+            "POST",
+            &format!("/api/v2/projects/{pid}/sync/"),
+            Some(&tok),
+            None
+        ))["status"],
+        "successful"
+    );
+    let iid = j(curl(
+        &s,
+        "POST",
+        "/api/v2/inventories/",
+        Some(&tok),
+        Some(json!({"name": "i", "content": "localhost ansible_connection=local\n"})),
+    ))["id"]
+        .as_i64()
+        .unwrap();
+    let tid = j(curl(
+        &s,
+        "POST",
+        "/api/v2/job_templates/",
+        Some(&tok),
+        Some(json!({"name": "t", "project_id": pid, "playbook": "site.yml", "inventory_id": iid})),
+    ))["id"]
+        .as_i64()
+        .unwrap();
+    let run = |expect: &str| {
+        let r = j(curl(
+            &s,
+            "POST",
+            &format!("/api/v2/job_templates/{tid}/launch/"),
+            Some(&tok),
+            Some(json!({})),
+        ));
+        let id = r["id"]
+            .as_i64()
+            .unwrap_or_else(|| panic!("launch failed: {r}"));
+        let job = wait_job(&s, &tok, id);
+        assert_eq!(job["status"], "successful", "{job}");
+        let out = curl(
+            &s,
+            "GET",
+            &format!("/api/v2/jobs/{id}/stdout/"),
+            Some(&tok),
+            None,
+        )
+        .1;
+        assert!(out.contains(expect), "{out}");
+    };
+    run("first-version");
+    play("second-version");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "v2"]);
+    // no manual sync: update_on_launch fetches the new commit
+    run("second-version");
+}

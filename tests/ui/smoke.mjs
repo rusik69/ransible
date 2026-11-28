@@ -44,6 +44,11 @@ for (const v of ['dashboard', 'workflows', 'wfjob/' + wj.id, 'jobs', 'jobs/' + j
 }
 const pre = w.document.querySelector('pre.out');
 w.location.hash = '#/jobs/' + job.id; await sleep(600);
+// "Hosts & tasks" drill-down tab
+await sleep(1500);
+const hostsTab = [...w.document.querySelectorAll('.tab')].find((b) => b.textContent === 'Hosts & tasks');
+if (!hostsTab) errors.push('job detail has no Hosts & tasks tab');
+else { hostsTab.click(); await sleep(800); if (!text().includes('localhost')) errors.push('host drill-down did not list localhost'); }
 console.log('job badge:', w.document.querySelector('.badge')?.textContent);
 // open + submit the "New project" modal
 w.location.hash = '#/projects'; await sleep(400);
