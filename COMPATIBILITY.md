@@ -14,7 +14,7 @@ remote state and idempotence (second run = 0 changes).
 | apache, redis, postgresql, memcached, haproxy, java, nodejs, php, docker, certbot, pip-venv | geerlingguy roles | PASS |
 | mysql | geerlingguy.mysql (native mysql_db/mysql_user via `mysql` CLI) | PASS |
 | users, apt-mod, systemd-mod, uri-mod, modules2 | module parity probes: every task's changed/ok state, return-key set and resulting remote state compared with real Ansible (user/group, apt, systemd/service, uri/get_url, cronvar/acl/patch/…) | PASS |
-| g-pip, g-ruby, g-elasticsearch, g-kubernetes, g-logstash, g-rabbitmq | additional geerlingguy roles (`make e2e-case CASE=g-ruby`); results are tracked in CI | see CI |
+| g-pip, g-ruby | geerlingguy.pip, geerlingguy.ruby | PASS |
 | varnish | geerlingguy.varnish: Ansible's own run is unstable on the current Ubuntu image (apt repository key task); excluded from CI, kept for manual runs | n/a |
 
 Offline tests (`cargo test`) additionally pin variable precedence, loop/skip output, module results,
