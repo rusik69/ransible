@@ -1133,3 +1133,43 @@ impl Inventory {
         out
     }
 }
+
+#[cfg(test)]
+mod fuzz_tests {
+    use super::*;
+
+    #[test]
+    fn ini_and_yaml_parsers_never_panic_on_mutated_input() {
+        let ini = "[web]\nweb[01:03].example.com http_port=80 x=\"a b\"\n\n[db:children]\nweb\n\n[web:vars]\ntier=front\n";
+        crate::testutil::mutate(ini, 1500, |t| {
+            let mut inv = Inventory::default();
+            inv.groups.insert("all".into(), Group::default());
+            inv.groups.insert("ungrouped".into(), Group::default());
+            let _ = inv.load_ini(t);
+            inv.finalize();
+            let _ = inv.select("web:&db:!x");
+            let _ = inv.to_list_json();
+        });
+        let yaml =
+            "all:\n  vars: {a: 1}\n  children:\n    east:\n      hosts:\n        e1: {a: 1}\n";
+        crate::testutil::mutate(yaml, 1500, |t| {
+            if let Ok(Value::Object(m)) = crate::playbook::parse_yaml_str(t) {
+                let mut inv = Inventory::default();
+                inv.groups.insert("all".into(), Group::default());
+                inv.groups.insert("ungrouped".into(), Group::default());
+                for (g, body) in m {
+                    let _ = inv.yaml_group(&g, &body, None);
+                }
+                inv.finalize();
+                let _ = inv.to_yaml_tree();
+            }
+        });
+        crate::testutil::mutate("web[0:1]:!db&~x[12]", 1500, |p| {
+            let mut inv = Inventory::default();
+            inv.groups.insert("all".into(), Group::default());
+            inv.groups.insert("ungrouped".into(), Group::default());
+            inv.add_host("web01", "web");
+            let _ = inv.select(p);
+        });
+    }
+}

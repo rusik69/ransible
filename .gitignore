@@ -25,3 +25,4 @@ vault-pass*
 /dist/
 node_modules/
 tests/ui/node_modules/
+docs/book/

@@ -1,0 +1,103 @@
+- hosts: all
+  gather_facts: no
+  tasks:
+    - command: echo 0
+      changed_when: false
+    - command: echo 1
+      changed_when: false
+    - command: echo 2
+      changed_when: false
+    - command: echo 3
+      changed_when: false
+    - command: echo 4
+      changed_when: false
+    - command: echo 5
+      changed_when: false
+    - command: echo 6
+      changed_when: false
+    - command: echo 7
+      changed_when: false
+    - command: echo 8
+      changed_when: false
+    - command: echo 9
+      changed_when: false
+    - command: echo 10
+      changed_when: false
+    - command: echo 11
+      changed_when: false
+    - command: echo 12
+      changed_when: false
+    - command: echo 13
+      changed_when: false
+    - command: echo 14
+      changed_when: false
+    - command: echo 15
+      changed_when: false
+    - command: echo 16
+      changed_when: false
+    - command: echo 17
+      changed_when: false
+    - command: echo 18
+      changed_when: false
+    - command: echo 19
+      changed_when: false
+    - command: echo 20
+      changed_when: false
+    - command: echo 21
+      changed_when: false
+    - command: echo 22
+      changed_when: false
+    - command: echo 23
+      changed_when: false
+    - command: echo 24
+      changed_when: false
+    - command: echo 25
+      changed_when: false
+    - command: echo 26
+      changed_when: false
+    - command: echo 27
+      changed_when: false
+    - command: echo 28
+      changed_when: false
+    - command: echo 29
+      changed_when: false
+    - command: echo 30
+      changed_when: false
+    - command: echo 31
+      changed_when: false
+    - command: echo 32
+      changed_when: false
+    - command: echo 33
+      changed_when: false
+    - command: echo 34
+      changed_when: false
+    - command: echo 35
+      changed_when: false
+    - command: echo 36
+      changed_when: false
+    - command: echo 37
+      changed_when: false
+    - command: echo 38
+      changed_when: false
+    - command: echo 39
+      changed_when: false
+    - command: echo 40
+      changed_when: false
+    - command: echo 41
+      changed_when: false
+    - command: echo 42
+      changed_when: false
+    - command: echo 43
+      changed_when: false
+    - command: echo 44
+      changed_when: false
+    - command: echo 45
+      changed_when: false
+    - command: echo 46
+      changed_when: false
+    - command: echo 47
+      changed_when: false
+    - command: echo 48
+      changed_when: false
+    - command: echo 49
+      changed_when: false

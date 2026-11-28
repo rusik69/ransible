@@ -930,3 +930,25 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod fuzz_tests {
+    use super::*;
+
+    #[test]
+    fn playbook_parsers_never_panic_on_mutated_input() {
+        let pb = "- hosts: web\n  vars: {a: 1}\n  tasks:\n    - name: x\n      copy: src=a dest=/b mode=0644\n      when: a is defined\n      loop: [1, 2]\n    - block:\n        - debug: msg=hi\n      rescue:\n        - fail: msg=x\n";
+        crate::testutil::mutate(pb, 3000, |t| {
+            if let Ok(v) = parse_yaml_str(t) {
+                let _ = parse_tasks(&v, Path::new("."));
+                if let Value::Array(items) = &v {
+                    for i in items {
+                        if let Value::Object(m) = i {
+                            let _ = parse_play(m, Path::new("."));
+                        }
+                    }
+                }
+            }
+        });
+    }
+}

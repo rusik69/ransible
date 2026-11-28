@@ -528,20 +528,75 @@ pub(super) fn file(a: &Args, ctx: &Ctx) -> Result<Res> {
             }
         }
         "touch" => {
+            // times: `preserve` (default for existing files with times given), `now`, or a
+            // `YYYYMMDDHHMM[.SS]` / `YYYY-MM-DD HH:MM:SS` stamp
+            let stamp = |v: Option<String>| -> Option<String> {
+                let v = v?;
+                match v.as_str() {
+                    "preserve" => None,
+                    "now" => Some(String::new()),
+                    t if t.contains('-') || t.contains(':') => Some(format!("-d {}", q(t))),
+                    t => Some(format!("-t {}", q(t))),
+                }
+            };
+            let (mt, at) = (
+                stamp(st(a, "modification_time")),
+                stamp(st(a, "access_time")),
+            );
             changed = true;
             if !ctx.check {
                 sh(format!("touch {}", q(&path)))?;
+                if let Some(m) = mt.filter(|m| !m.is_empty()) {
+                    sh(format!("touch -m {m} {}", q(&path)))?;
+                }
+                if let Some(x) = at.filter(|m| !m.is_empty()) {
+                    sh(format!("touch -a {x} {}", q(&path)))?;
+                }
             }
         }
         "link" | "hard" => {
             let src = st(a, "src").ok_or_else(|| anyhow!("src is required for state=link"))?;
-            let cur = ctx.conn.exec(&format!("readlink {}", q(&path)))?;
-            if state == "link" && cur.rc == 0 && cur.stdout.trim() == src {
+            let abs_src = if src.starts_with('/') {
+                src.clone()
             } else {
-                changed = true;
-                if !ctx.check {
-                    let flag = if state == "link" { "-sfn" } else { "-f" };
-                    sh(format!("ln {flag} {} {}", q(&src), q(&path)))?;
+                format!("{}/{src}", dir_of(&path))
+            };
+            let src_exists = ctx
+                .conn
+                .exec(&format!(
+                    "test -e {} || test -L {}",
+                    q(&abs_src),
+                    q(&abs_src)
+                ))?
+                .rc
+                == 0;
+            if !src_exists && !bo(a, "force", false) {
+                let mut f = fail(format!(
+                    "src file does not exist, use 'force=yes' if you really want to create the link: {abs_src}"
+                ));
+                f.insert("path".into(), path.clone().into());
+                f.insert("src".into(), src.into());
+                return Ok(f);
+            }
+            if state == "hard" {
+                let same = ctx
+                    .conn
+                    .exec(&format!("test {a} -ef {b}", a = q(&abs_src), b = q(&path)))?
+                    .rc
+                    == 0;
+                if !same {
+                    changed = true;
+                    if !ctx.check {
+                        sh(format!("ln -f {} {}", q(&abs_src), q(&path)))?;
+                    }
+                }
+            } else {
+                let cur = ctx.conn.exec(&format!("readlink {}", q(&path)))?;
+                if !(cur.rc == 0 && cur.stdout.trim() == src) {
+                    changed = true;
+                    if !ctx.check {
+                        sh(format!("ln -sfn {} {}", q(&src), q(&path)))?;
+                    }
                 }
             }
         }
@@ -577,17 +632,29 @@ pub(super) fn file(a: &Args, ctx: &Ctx) -> Result<Res> {
             ),
         );
     }
-    r.insert("path".into(), path.clone().into());
+    // touch/link/hard report the target as `dest`; the other states use `path`
+    let key = if matches!(state.as_str(), "touch" | "link" | "hard") {
+        "dest"
+    } else {
+        "path"
+    };
+    r.insert(key.into(), path.clone().into());
     r.insert("state".into(), state.clone().into());
-    if !ctx.check || exists {
+    if !ctx.check || exists || changed {
         add_file_facts(ctx, &mut r, &path);
-    }
-    if state == "link" {
-        r.insert("state".into(), "link".into());
-        if let Some(src) = st(a, "src") {
-            r.insert("dest".into(), path.clone().into());
-            r.insert("src".into(), src.into());
+        // add_file_facts reports the on-disk type; hard links stay `hard`, files stay `file`
+        r.insert("state".into(), state.clone().into());
+        if state == "touch" {
+            r.insert("state".into(), "file".into());
         }
+        if key == "dest" {
+            r.remove("path");
+        }
+    }
+    if matches!(state.as_str(), "link" | "hard")
+        && let Some(src) = st(a, "src")
+    {
+        r.insert("src".into(), src.into());
     }
     Ok(r)
 }

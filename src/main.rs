@@ -14,6 +14,8 @@ mod pyfmt;
 #[cfg(feature = "server")]
 mod server;
 mod template;
+#[cfg(test)]
+mod testutil;
 mod vault;
 mod worker;
 
@@ -178,6 +180,8 @@ enum Cmd {
         #[arg(short = 'f', long = "force")]
         force: bool,
     },
+    /// Print the man page (roff) to stdout
+    Man,
     /// Show documentation for native modules (`ansible-doc`)
     Doc {
         /// Module names (short or FQCN)
@@ -621,6 +625,11 @@ fn run() -> Result<i32> {
         _ => {}
     }
     match cli.cmd {
+        Cmd::Man => {
+            let cmd = <Cli as clap::CommandFactory>::command();
+            clap_mangen::Man::new(cmd).render(&mut std::io::stdout())?;
+            Ok(0)
+        }
         Cmd::Doc { names, list } => {
             use modules::supported::DOCS;
             if list || names.is_empty() {

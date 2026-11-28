@@ -184,3 +184,18 @@ mod tests {
         assert!(decrypt(&enc, "bad").is_err());
     }
 }
+
+#[cfg(test)]
+mod fuzz_tests {
+    use super::*;
+
+    #[test]
+    fn vault_decrypt_never_panics_on_mutated_input() {
+        let enc = encrypt(b"secret data", "pw", Some("dev")).unwrap();
+        crate::testutil::mutate(&enc, 150, |t| {
+            let _ = is_vault(t.as_bytes());
+            let _ = header_label(t);
+            let _ = decrypt(t, "pw");
+        });
+    }
+}

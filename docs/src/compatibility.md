@@ -1,0 +1,61 @@
+# Compatibility with Ansible
+
+Status is *measured*: `make e2e` runs each case with real `ansible-playbook` and with `ransible`
+against fresh systemd containers (podman) and compares changed/failed/unreachable counts,
+remote state and idempotence (second run = 0 changes).
+
+## e2e matrix (tests/e2e/cases)
+| Case | Role / playbook | Status |
+|---|---|---|
+| app | local role w/ dependency, template, handlers, git, become_user | PASS |
+| git-pip | geerlingguy.git, geerlingguy.pip | PASS |
+| nginx | geerlingguy.nginx | PASS |
+| security-ntp | geerlingguy.security, geerlingguy.ntp | PASS |
+| apache, redis, postgresql, memcached, haproxy, java, nodejs, php, docker, certbot, pip-venv | geerlingguy roles | PASS |
+| mysql | geerlingguy.mysql (native mysql_db/mysql_user via `mysql` CLI) | PASS |
+| users, apt-mod, systemd-mod, uri-mod, modules2 | module parity probes: every task's changed/ok state, return-key set and resulting remote state compared with real Ansible (user/group, apt, systemd/service, uri/get_url, cronvar/acl/patch/…) | PASS |
+| g-pip, g-ruby, g-elasticsearch, g-kubernetes, g-logstash, g-rabbitmq | additional geerlingguy roles (`make e2e-case CASE=g-ruby`); results are tracked in CI | see CI |
+| varnish | geerlingguy.varnish: Ansible's own run is unstable on the current Ubuntu image (apt repository key task); excluded from CI, kept for manual runs | n/a |
+
+Offline tests (`cargo test`) additionally pin variable precedence, loop/skip output, module results,
+inventory formats and ~90 filter/lookup results to real Ansible output (`tests/fixtures/prec`,
+`tests/fixtures/compat`).
+
+## Core features
+| Area | Status |
+|---|---|
+| INI / YAML inventory, groups, ranges, patterns, group_vars/host_vars (inventory & playbook dir) | done |
+| Dynamic inventory scripts (`--list`, `_meta.hostvars`) | done |
+| Variable precedence (defaults < inventory < facts < play vars < vars_files < role vars < task vars < set_fact < role params < extra-vars) | done |
+| Roles (deps, defaults, vars, handlers, tasks_from), include/import tasks & roles, blocks, handlers/listen, tags | done |
+| Loops: loop, with_items/list/dict/first_found/fileglob/nested/subelements/together/sequence/indexed_items | done |
+| `when`, `register`, `until`, `changed_when`, `failed_when`, `delegate_to`, `run_once`, `serial`, `environment`, `omit` | done |
+| Jinja2 + Ansible filters/tests/lookups (core set) | done (see `src/template.rs`) |
+| Ansible Vault 1.1/1.2: encrypted files, inline `!vault`, `vault` subcommand; interoperable with `ansible-vault` | done |
+| SSH + local connections, sudo become | done |
+| `async`/`poll: 0` + `async_status`, `max_fail_percentage`, `any_errors_fatal`, rescue vars (`ansible_failed_task/result`) | done |
+| `ansible.cfg` + `ANSIBLE_*` env, SSH password (needs `sshpass`) and become password, `docker`/`podman` connections, `-k/-K/-T/--start-at-task/--list-tags`, `ansible-playbook`/`ansible`/`ansible-vault` argv0 names, shell completions | done |
+| `strategy: free` (each host runs the play at its own pace; `hostvars` of other hosts are not visible during the play), `add_host`, `group_by` | done |
+| Collections: `ransible galaxy collection install ns.name[==ver]` (galaxy.ansible.com), roles inside collections by FQCN (`ns.coll.role`), `ansible-galaxy` argv0; Python plugins/modules inside collections are not executed (the common collection modules are native) | done |
+| Vault ids (`--vault-id label@file|prompt`, labelled 1.2 headers; failures to decrypt a vars file are hard errors) | done |
+| AWX-style web UI + REST API in the same binary (`ransible serve`): projects, inventories, credentials, templates, jobs with live output, users/roles, dashboard | done incl. schedules, notifications, activity stream, workflows with approvals, surveys, teams and object-level grants, built-in HTTPS, remote workers, SSO through a trusted reverse proxy (built-in OIDC/LDAP clients: not planned) |
+
+## Keywords, CLI and output
+| Area | Status |
+|---|---|
+| `import_playbook` with `vars`/`when`/`tags`, `order:`, templated `serial` (floor like Ansible), `module_defaults`, `check_mode:`/`diff:` keywords, `loop_control` (`label`, `index_var`, `extended`, `loop_var`), `no_log` censoring, `--limit @file`, `group[a:b]` subscripts, leading `!`/`&` patterns | done |
+| Inventory: INI literal_eval values, `host:port`, `ansible_group_priority`, multiple `-i`, `constructed` plugin (compose/groups/keyed_groups), TOML, `ansible-inventory --list --yaml/--export` | done |
+| stdout callbacks: `default`, `minimal`, `oneline`, `null`, `result_format=yaml` (`json`, `dense`, `profile_tasks`: not implemented) | partial |
+| Connections: local, ssh (retries, ProxyJump via `ansible_ssh_common_args`), docker/podman/nerdctl, kubectl, lxc/lxd, chroot, buildah; become: sudo, su, doas, pbrun, dzdo, pfexec, ksu, machinectl (`become_flags`, `become_exe`) | done |
+| Not supported (fail with an explicit message): `winrm`/`psrp` connections, `win_*` modules, `runas` become, Python-based collection modules | by design |
+| Extra CLIs: `ransible doc`, `config`, `pull` (ansible-pull), `galaxy role init|list|remove`, `galaxy collection init|list|build`, `man` | done |
+| AWX API extras: webhooks (GitHub/GitLab), `/api/v2/config/`, Prometheus `/metrics`, stdout `format=txt|ansi|json|html`, project update-on-launch; smart inventories, instance groups, OIDC/LDAP: not planned | done / not planned |
+
+## Performance
+`tests/bench/bench.sh` times 50 `command` tasks on local hosts (debug build, loaded laptop, so
+indicative only): 1 host — ansible-playbook 13.2 s vs ransible 0.25 s; 20 hosts — 73.7 s vs 1.1 s.
+
+## Modules (native)
+See `ransible doc -l` for the full, authoritative list (it is generated from the dispatch table and checked by a unit test). Highlights: command shell raw script copy template file lineinfile blockinfile replace stat find fetch unarchive archive get_url uri apt yum dnf pacman zypper apk pip npm gem user group cron cronvar at systemd service mount lvg lvol filesystem parted acl capabilities iptables ufw firewalld selinux seboolean sefcontext git docker_container docker_image docker_network docker_volume docker_compose_v2 mysql_* postgresql_* htpasswd ssh_config nmcli patch expect and the control modules (debug set_fact assert fail meta add_host group_by …).
+
+Anything else fails with `unsupported module 'x'` (never a silent no-op).

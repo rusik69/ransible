@@ -1,14 +1,19 @@
 //! Built-in modules.
 mod command;
+mod containers;
 mod control;
 mod extra2;
 mod files;
 mod net;
 mod pkg;
+mod postgres;
+mod storage;
 pub mod supported;
 mod system;
 #[allow(unused_imports)]
 pub(crate) use command::*;
+#[allow(unused_imports)]
+pub(crate) use containers::*;
 #[allow(unused_imports)]
 pub(crate) use control::*;
 #[allow(unused_imports)]
@@ -19,6 +24,10 @@ pub(crate) use files::*;
 pub(crate) use net::*;
 #[allow(unused_imports)]
 pub(crate) use pkg::*;
+#[allow(unused_imports)]
+pub(crate) use postgres::*;
+#[allow(unused_imports)]
+pub(crate) use storage::*;
 #[allow(unused_imports)]
 pub(crate) use system::*;
 
@@ -489,5 +498,77 @@ mod tests {
         assert_eq!(r["rc"], 0);
         assert_eq!(r["msg"], "Did not run command since '/tmp/marker' exists");
         assert!(!seen.iter().any(|(c, _)| c.contains("echo hi")));
+    }
+
+    #[test]
+    fn cronvar_adds_variable_through_crontab() {
+        let (r, seen) = run_mock(
+            "cronvar",
+            json!({"name": "FOO", "value": "bar"}),
+            &[],
+            false,
+        );
+        assert_eq!(r["changed"], true);
+        let wrote = seen.iter().any(|(c, i)| {
+            c.starts_with("crontab -") && i.as_deref() == Some(b"FOO=bar\n".as_slice())
+        });
+        assert!(wrote, "{seen:?}");
+    }
+
+    #[test]
+    fn cronvar_check_mode_does_not_write() {
+        let (r, seen) = run_mock("cronvar", json!({"name": "FOO", "value": "bar"}), &[], true);
+        assert_eq!(r["changed"], true);
+        assert!(!seen.iter().any(|(c, _)| c == "crontab -"), "{seen:?}");
+    }
+
+    #[test]
+    fn validate_argument_spec_reports_like_ansible() {
+        let (ok, _) = run_mock(
+            "validate_argument_spec",
+            json!({"argument_spec": {"name": {"type": "str", "required": true}}, "provided_arguments": {"name": "x"}}),
+            &[],
+            false,
+        );
+        assert_eq!(ok["msg"], "The arg spec validation passed");
+        let (bad, _) = run_mock(
+            "validate_argument_spec",
+            json!({"argument_spec": {"name": {"type": "str", "required": true}}, "provided_arguments": {"other": 1}}),
+            &[],
+            false,
+        );
+        assert_eq!(bad["failed"], true);
+        assert_eq!(
+            bad["msg"],
+            "Validation of arguments failed:\nmissing required arguments: name\nother. Supported parameters include: name."
+        );
+    }
+
+    #[test]
+    fn windows_modules_fail_with_an_explicit_message() {
+        let (r, _) = run_mock("win_ping", json!({}), &[], false);
+        assert_eq!(r["failed"], true);
+        assert!(
+            r["msg"]
+                .as_str()
+                .unwrap()
+                .contains("not supported by ransible")
+        );
+    }
+
+    #[test]
+    fn docker_network_creates_only_when_missing() {
+        // the mock answers every probe with rc 0 => network exists => unchanged
+        let (r, seen) = run_mock(
+            "docker_network",
+            json!({"name": "n1", "container_engine": "docker"}),
+            &[],
+            false,
+        );
+        assert_eq!(r["changed"], false);
+        assert!(
+            !seen.iter().any(|(c, _)| c.contains("network create")),
+            "{seen:?}"
+        );
     }
 }

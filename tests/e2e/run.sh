@@ -57,6 +57,8 @@ inventory
 fail=0; summary=()
 for c in "${cases[@]}"; do
   dir="$HERE/cases/$c"; [ -d "$dir" ] || { echo "no such case $c"; fail=1; continue; }
+  # a `skip` file (with the reason) excludes a case unless INCLUDE_SKIPPED=1
+  if [ -f "$dir/skip" ] && [ -z "${INCLUDE_SKIPPED:-}" ]; then summary+=("SKIP  $c ($(head -1 "$dir/skip"))"); continue; fi
   [ -x "$dir/setup.sh" ] && (cd "$dir" && ./setup.sh >/dev/null 2>&1)
   pb="$(cat "$dir/playbook" 2>/dev/null || echo site.yml)"
   echo "=== case: $c"

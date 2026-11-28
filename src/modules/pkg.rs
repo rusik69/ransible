@@ -744,9 +744,22 @@ pub(super) fn apt(a: &Args, ctx: &Ctx) -> Result<Res> {
                         {
                             return Ok(fail(format!("No package matching '{p}' is available")));
                         }
+                        // a virtual package whose provider is installed needs no work
+                        // (`apt-get -s install` has nothing to do)
+                        let virtual_ok = !inst
+                            && ver.is_none()
+                            && ctx
+                                .conn
+                                .exec(&format!(
+                                    "apt-cache policy {p} 2>/dev/null | grep -q 'Candidate: (none)' && \
+                                     apt-get -s install {p} 2>/dev/null | grep -c '^Inst ' | grep -qx 0",
+                                    p = q(&p)
+                                ))?
+                                .rc
+                                == 0;
                         let ok_ver = match &ver {
                             Some(v) => inst && glob_match(v, &have),
-                            None => inst,
+                            None => inst || virtual_ok,
                         };
                         if let Some(v) = &ver
                             && !ok_ver
