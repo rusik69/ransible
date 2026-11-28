@@ -70,6 +70,11 @@ pub struct Runner {
     pub play_no: std::sync::atomic::AtomicUsize,
     /// set when a play ended with every host failed: later plays do not run (as in Ansible)
     pub abort: std::sync::atomic::AtomicBool,
+    /// enabled callbacks (`ANSIBLE_CALLBACKS_ENABLED`): `profile_tasks`, `timer`
+    pub callbacks: Vec<String>,
+    pub task_times: std::sync::Mutex<Vec<(String, f64)>>,
+    pub cur_task: std::sync::Mutex<Option<(String, std::time::Instant)>>,
+    pub t0: std::time::Instant,
 }
 
 impl PlayState<'_> {
@@ -177,7 +182,24 @@ impl Runner {
         self.sink.emit(&e);
     }
 
+    /// Close the timing of the previous task and start timing `name` (profile_tasks).
+    fn time_task(&self, name: Option<&str>) {
+        let mut cur = self.cur_task.lock().unwrap();
+        if let Some((n, t)) = cur.take() {
+            self.task_times
+                .lock()
+                .unwrap()
+                .push((n, t.elapsed().as_secs_f64()));
+        }
+        if let Some(n) = name {
+            *cur = Some((n.to_string(), std::time::Instant::now()));
+        }
+    }
+
     fn banner(&self, kind: &str, name: &str) {
+        if kind == "TASK" || kind == "RUNNING HANDLER" {
+            self.time_task(Some(name));
+        }
         self.emit(Event::Banner {
             kind: kind.to_string(),
             name: name.to_string(),

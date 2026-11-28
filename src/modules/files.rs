@@ -1039,46 +1039,58 @@ pub(super) fn include_vars(a: &Args, ctx: &Ctx) -> Result<Res> {
 // ---------- control ----------
 
 pub(super) fn unarchive(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let src = st(a, "src").ok_or_else(|| anyhow!("missing src"))?;
-    let dest = st(a, "dest").ok_or_else(|| anyhow!("missing dest"))?;
+    let src = st(a, "src").ok_or_else(|| anyhow!("missing required arguments: src"))?;
+    let dest = st(a, "dest").ok_or_else(|| anyhow!("missing required arguments: dest"))?;
     let remote = bo(a, "remote_src", false);
     if let Some(c) = st(a, "creates")
         && ctx.conn.exec(&format!("test -e {}", q(&c)))?.rc == 0
     {
         let mut r = res(false);
         r.insert("skipped".into(), true.into());
+        r.insert("msg".into(), format!("skipped, since {c} exists").into());
         return Ok(r);
     }
-    if ctx.check {
-        return Ok(res(true));
-    }
-    let flag = if src.ends_with(".zip") {
-        ""
+    let zip = src.ends_with(".zip");
+    let handler = if zip {
+        "ZipArchive"
     } else if src.ends_with(".tar.gz") || src.ends_with(".tgz") {
-        "z"
-    } else if src.ends_with(".tar.bz2") {
-        "j"
-    } else if src.ends_with(".tar.xz") {
-        "J"
+        "TgzArchive"
+    } else if src.ends_with(".tar.bz2") || src.ends_with(".tbz2") || src.ends_with(".tbz") {
+        "TarBzipArchive"
+    } else if src.ends_with(".tar.xz") || src.ends_with(".txz") {
+        "TarXzArchive"
     } else {
-        ""
+        "TarArchive"
     };
-    let mut opts: Vec<String> = list(a, "extra_opts").iter().map(|o| q(o)).collect();
-    opts.extend(
-        list(a, "exclude")
-            .iter()
-            .map(|e| q(&format!("--exclude={e}"))),
-    );
-    let strip = opts.join(" ");
+    let flag = match handler {
+        "TgzArchive" => "z",
+        "TarBzipArchive" => "j",
+        "TarXzArchive" => "J",
+        _ => "",
+    };
+    let is_url =
+        src.starts_with("http://") || src.starts_with("https://") || src.starts_with("ftp://");
+    if remote && !is_url && ctx.conn.exec(&format!("test -e {}", q(&src)))?.rc != 0 {
+        return Ok(fail(format!("Source '{src}' does not exist")));
+    }
     if ctx.conn.exec(&format!("test -d {}", q(&dest)))?.rc != 0 {
         return Ok(fail(format!("dest '{dest}' must be an existing dir")));
     }
-    let (data, path);
-    let is_url =
-        src.starts_with("http://") || src.starts_with("https://") || src.starts_with("ftp://");
+    let mut opts: Vec<String> = list(a, "extra_opts").iter().map(|o| q(o)).collect();
+    if !zip {
+        opts.extend(
+            list(a, "exclude")
+                .iter()
+                .map(|e| q(&format!("--exclude={e}"))),
+        );
+        if bo(a, "keep_newer", false) {
+            opts.push("--keep-newer-files".into());
+        }
+    }
+    let strip = opts.join(" ");
+    let path;
     let mut downloaded: Option<String> = None;
     if is_url {
-        // remote URL: fetch it onto the target first (like Ansible's unarchive does)
         let tmp = ctx
             .conn
             .exec("mktemp /tmp/.ransible-unarchive.XXXXXX")?
@@ -1095,78 +1107,108 @@ pub(super) fn unarchive(a: &Args, ctx: &Ctx) -> Result<Res> {
                 o.stderr.trim()
             )));
         }
-        data = None;
         path = tmp.clone();
         downloaded = Some(tmp);
     } else if remote {
-        data = None;
         path = src.clone();
     } else {
         let p = find_src(ctx, "files", &src)?;
-        data = Some(std::fs::read(&p)?);
-        path = String::new();
+        let data = std::fs::read(&p)?;
+        // stage the local archive on the target so listing/diffing work the same way
+        let tmp = ctx
+            .conn
+            .exec("mktemp /tmp/.ransible-unarchive.XXXXXX")?
+            .stdout
+            .trim()
+            .to_string();
+        ctx.conn.put(&tmp, &data, None)?;
+        path = tmp.clone();
+        downloaded = Some(tmp);
     }
-    // GNU tar: `--diff` against the destination tells whether extraction would change anything
-    let gnu =
-        !src.ends_with(".zip") && ctx.conn.exec("tar --version 2>/dev/null | grep -q GNU")?.rc == 0;
-    let mut files: Option<Vec<String>> = None;
-    if gnu && (remote || is_url) {
-        if bo(a, "list_files", false) {
-            let l = ctx
-                .conn
-                .exec(&format!("tar -t{flag}f {} {strip}", q(&path)))?;
-            files = Some(l.stdout.lines().map(String::from).collect());
+    let cleanup = |d: &Option<String>| {
+        if let Some(t) = d {
+            let _ = ctx.conn.exec(&format!("rm -f {}", q(t)));
         }
-        let d = ctx.conn.exec(&format!(
-            "tar --diff -{flag}f {} -C {} {strip} 2>&1 | head -1",
-            q(&path),
-            q(&dest)
-        ))?;
-        if d.stdout.trim().is_empty() {
-            if let Some(t) = downloaded {
-                let _ = ctx.conn.exec(&format!("rm -f {}", q(&t)));
-            }
-            let mut r = res(false);
-            r.insert("dest".into(), dest.clone().into());
-            r.insert("src".into(), src.clone().into());
-            r.insert("handler".into(), "TgzArchive".into());
-            if let Some(f) = files {
-                r.insert("files".into(), f.into());
-            }
-            return Ok(r);
-        }
-    }
-    let cmd = if src.ends_with(".zip") {
-        if remote {
-            format!("unzip -o -q {} -d {}", q(&path), q(&dest))
+    };
+    // member list (for `list_files`)
+    let files: Option<Vec<String>> = if bo(a, "list_files", false) {
+        let l = if zip {
+            ctx.conn
+                .exec(&format!("unzip -Z1 {} 2>/dev/null", q(&path)))?
         } else {
-            format!(
-                "cat > /tmp/.ransible.zip && unzip -o -q /tmp/.ransible.zip -d {} && rm -f /tmp/.ransible.zip",
-                q(&dest)
-            )
-        }
-    } else if remote {
-        format!("tar -x{flag}f {} -C {} {strip}", q(&path), q(&dest))
+            ctx.conn
+                .exec(&format!("tar -t{flag}f {} {strip}", q(&path)))?
+        };
+        Some(l.stdout.lines().map(String::from).collect())
     } else {
-        format!("tar -x{flag}f - -C {} {strip}", q(&dest))
+        None
     };
-    let o = match data {
-        Some(d) => ctx.conn.exec_stdin(&cmd, &d)?,
-        None => ctx.conn.exec(&cmd)?,
+    // would extraction change anything? extract into a scratch dir and compare with dest
+    let tmpdir = ctx
+        .conn
+        .exec("mktemp -d /tmp/.ransible-unarchive.XXXXXX")?
+        .stdout
+        .trim()
+        .to_string();
+    let scratch = if zip {
+        format!("unzip -o -q {} -d {}", q(&path), q(&tmpdir))
+    } else {
+        format!("tar -x{flag}f {} -C {} {strip}", q(&path), q(&tmpdir))
     };
-    if let Some(t) = downloaded {
-        let _ = ctx.conn.exec(&format!("rm -f {}", q(&t)));
-    }
-    if o.rc != 0 {
-        return Ok(fail(o.stderr.trim().to_string()));
-    }
-    let mut r = res(true);
+    let probe = ctx.conn.exec(&format!(
+        "{scratch} 2>/dev/null && cd {t} && ! find . -mindepth 1 | while IFS= read -r f; do \
+         if [ -d \"$f\" ]; then [ -d {d}/\"$f\" ] || echo x; \
+         else cmp -s \"$f\" {d}/\"$f\" || echo x; fi; done | grep -q x",
+        t = q(&tmpdir),
+        d = q(&dest)
+    ))?;
+    let _ = ctx.conn.exec(&format!("rm -rf {}", q(&tmpdir)));
+    let unchanged = probe.rc == 0;
+    let mut r = res(false);
     r.insert("dest".into(), dest.clone().into());
+    r.insert("handler".into(), handler.into());
     r.insert("src".into(), src.clone().into());
-    if let Some(f) = files {
-        r.insert("files".into(), f.into());
+    if let Some(f) = &files {
+        r.insert("files".into(), f.clone().into());
     }
+    if unchanged || ctx.check {
+        cleanup(&downloaded);
+        if ctx.check && !unchanged {
+            r.insert("changed".into(), true.into());
+        }
+        let ac = apply_attrs(a, ctx, &dest)?;
+        if ac {
+            r.insert("changed".into(), true.into());
+        }
+        add_file_facts(ctx, &mut r, &dest);
+        r.remove("path");
+        return Ok(r);
+    }
+    let cmd = if zip {
+        let ex: String = list(a, "exclude")
+            .iter()
+            .map(|e| format!(" -x {}", q(e)))
+            .collect();
+        format!("unzip -o -q {} -d {}{ex}", q(&path), q(&dest))
+    } else {
+        format!("tar -x{flag}f {} -C {} {strip}", q(&path), q(&dest))
+    };
+    let o = ctx.conn.exec(&cmd)?;
+    cleanup(&downloaded);
+    if o.rc != 0 {
+        let mut f = fail(o.stderr.trim().to_string());
+        f.insert("src".into(), src.into());
+        f.insert("dest".into(), dest.into());
+        return Ok(f);
+    }
+    r.insert("changed".into(), true.into());
+    r.insert(
+        "extract_results".into(),
+        json!({"cmd": cmd.split_whitespace().collect::<Vec<_>>(), "err": o.stderr, "out": o.stdout, "rc": o.rc}),
+    );
     let _ = apply_attrs(a, ctx, &dest)?;
+    add_file_facts(ctx, &mut r, &dest);
+    r.remove("path");
     Ok(r)
 }
 

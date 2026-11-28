@@ -883,3 +883,19 @@ fn doc_config_syntax_check_and_pull() {
     assert!(out.contains("pulled-ok"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn compat_meta_banners_and_recap_match_ansible() {
+    let (stdout, code) = run(
+        &[
+            "playbook",
+            "tests/fixtures/compat/p19.yml",
+            "-i",
+            "tests/fixtures/compat/inv.ini",
+        ],
+        "/tmp/ransible-it-compat-p19",
+    );
+    assert_eq!(code, 0, "{stdout}");
+    let want = std::fs::read_to_string("tests/fixtures/compat/p19.expected").unwrap();
+    assert_eq!(stdout.trim_end(), want.trim_end());
+}

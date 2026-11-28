@@ -161,6 +161,16 @@ impl Runner {
             json!({"full": "2.16.0", "major": 2, "minor": 16, "revision": 0, "string": "2.16.0"}),
         );
         v.insert(
+            "role_names".into(),
+            Value::Array(
+                env.play
+                    .roles
+                    .iter()
+                    .map(|r| Value::from(r.name.clone()))
+                    .collect(),
+            ),
+        );
+        v.insert(
             "ansible_verbosity".into(),
             (self.opts.verbose as u64).into(),
         );

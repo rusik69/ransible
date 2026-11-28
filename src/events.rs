@@ -102,6 +102,8 @@ pub enum Style {
     Minimal,
     Oneline,
     Null,
+    /// `json` callback: one JSON document printed at the end of the run
+    Json,
 }
 
 impl Style {
@@ -114,6 +116,7 @@ impl Style {
             "minimal" => Style::Minimal,
             "oneline" => Style::Oneline,
             "null" => Style::Null,
+            "json" => Style::Json,
             "yaml" => Style::Yaml,
             _ => {
                 let fmt = std::env::var("ANSIBLE_CALLBACK_RESULT_FORMAT").unwrap_or_default();
@@ -131,6 +134,115 @@ pub struct ConsoleSink {
     pub color: bool,
     pub verbose: u8,
     pub style: Style,
+    /// accumulated plays/tasks for the `json` callback
+    pub json: Mutex<JsonAcc>,
+}
+
+/// State of the `json` stdout callback.
+#[derive(Default)]
+pub struct JsonAcc {
+    plays: Vec<Value>,
+    cur_task: Option<Value>,
+    started: Option<std::time::Instant>,
+}
+
+impl JsonAcc {
+    fn ts() -> String {
+        std::process::Command::new("date")
+            .args(["-u", "+%Y-%m-%dT%H:%M:%S.000000Z"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_default()
+    }
+    fn id(&self, n: usize) -> String {
+        format!("00000000-0000-0000-0000-{n:012}")
+    }
+    fn flush_task(&mut self) {
+        if let Some(mut t) = self.cur_task.take() {
+            t["task"]["duration"]["end"] = Value::String(Self::ts());
+            if let Some(p) = self
+                .plays
+                .last_mut()
+                .and_then(|p| p["tasks"].as_array_mut())
+            {
+                p.push(t);
+            }
+        }
+    }
+    fn feed(&mut self, e: &Event) -> Option<String> {
+        match e {
+            Event::Banner { kind, name, .. } if kind == "PLAY" => {
+                self.flush_task();
+                let n = self.plays.len() + 1;
+                self.plays.push(serde_json::json!({
+                    "play": {"duration": {"start": Self::ts()}, "id": self.id(n), "name": name},
+                    "tasks": []
+                }));
+                self.started.get_or_insert_with(std::time::Instant::now);
+            }
+            Event::Banner { kind, name, .. } => {
+                self.flush_task();
+                let n = self
+                    .plays
+                    .iter()
+                    .map(|p| p["tasks"].as_array().map(|a| a.len()).unwrap_or(0))
+                    .sum::<usize>()
+                    + 1;
+                self.cur_task = Some(serde_json::json!({
+                    "hosts": {},
+                    "task": {"duration": {"start": Self::ts()}, "id": self.id(1000 + n),
+                             "name": if kind == "TASK" { name.clone() } else { format!("{kind} {name}") }}
+                }));
+            }
+            Event::HostResult {
+                host,
+                module,
+                result,
+                ..
+            } => {
+                if let Some(t) = &mut self.cur_task {
+                    let mut r = result.as_object().cloned().unwrap_or_default();
+                    for k in [
+                        "_ansible_delegated_to",
+                        "_ansible_no_log",
+                        "failed",
+                        "ansible_loop_var",
+                    ] {
+                        r.remove(k);
+                    }
+                    r.insert("action".into(), module.clone().into());
+                    if module == "debug" {
+                        r.insert("_ansible_verbose_always".into(), true.into());
+                    }
+                    t["hosts"][host.as_str()] = Value::Object(r);
+                }
+            }
+            Event::Recap { stats } => {
+                self.flush_task();
+                if let Some(p) = self.plays.last_mut() {
+                    p["play"]["duration"]["end"] = Value::String(Self::ts());
+                }
+                let mut st = Map::new();
+                for s in stats {
+                    st.insert(
+                        s.host.clone(),
+                        serde_json::json!({"changed": s.changed, "failures": s.failed, "ignored": s.ignored,
+                            "ok": s.ok, "rescued": s.rescued, "skipped": s.skipped, "unreachable": s.unreachable}),
+                    );
+                }
+                let doc = serde_json::json!({
+                    "custom_stats": {}, "global_custom_stats": {},
+                    "plays": self.plays, "stats": st
+                });
+                return Some(format!(
+                    "{}\n",
+                    crate::pyfmt::json_dumps(&doc, Some(4), true, true)
+                ));
+            }
+            _ => {}
+        }
+        None
+    }
 }
 
 impl ConsoleSink {
@@ -245,14 +357,13 @@ impl ConsoleSink {
                         }
                         _ => {}
                     }
-                    for k in [
-                        "changed",
-                        "skipped",
-                        "skip_reason",
-                        "failed",
-                        "ansible_loop_var",
-                    ] {
+                    // conditional skips show only the condition; module-reported skips keep `changed`
+                    let conditional = shown.contains_key("skip_reason");
+                    for k in ["skipped", "skip_reason", "failed", "ansible_loop_var"] {
                         shown.remove(k);
+                    }
+                    if conditional {
+                        shown.remove("changed");
                     }
                     if shown.is_empty() {
                         String::new()
@@ -295,6 +406,7 @@ impl ConsoleSink {
     pub fn render(&self, e: &Event) -> String {
         match self.style {
             Style::Null => return String::new(),
+            Style::Json => return self.json.lock().unwrap().feed(e).unwrap_or_default(),
             Style::Minimal | Style::Oneline => return self.render_terse(e),
             _ => {}
         }
@@ -567,6 +679,7 @@ mod tests {
             color: false,
             verbose: 0,
             style,
+            json: Default::default(),
         };
         let dbg = host_result(
             "debug",
@@ -596,11 +709,61 @@ mod tests {
     }
 
     #[test]
+    fn json_style_prints_one_document_on_recap() {
+        let sink = ConsoleSink {
+            color: false,
+            verbose: 0,
+            style: Style::Json,
+            json: Default::default(),
+        };
+        let ev = |e: Event| sink.render(&e);
+        assert_eq!(
+            ev(Event::Banner {
+                kind: "PLAY".into(),
+                name: "p".into(),
+                role: None
+            }),
+            ""
+        );
+        ev(Event::Banner {
+            kind: "TASK".into(),
+            name: "t".into(),
+            role: None,
+        });
+        ev(host_result(
+            "debug",
+            "ok",
+            serde_json::json!({"changed": false, "msg": "hi"}),
+        ));
+        let out = ev(Event::Recap {
+            stats: vec![HostStat {
+                host: "w1".into(),
+                ok: 1,
+                changed: 0,
+                unreachable: 0,
+                failed: 0,
+                skipped: 0,
+                rescued: 0,
+                ignored: 0,
+            }],
+        });
+        let doc: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(doc["plays"][0]["tasks"][0]["task"]["name"], "t");
+        assert_eq!(doc["plays"][0]["tasks"][0]["hosts"]["w1"]["msg"], "hi");
+        assert_eq!(
+            doc["plays"][0]["tasks"][0]["hosts"]["w1"]["action"],
+            "debug"
+        );
+        assert_eq!(doc["stats"]["w1"]["ok"], 1);
+    }
+
+    #[test]
     fn yaml_result_format_indents_failed_body() {
         let sink = ConsoleSink {
             color: false,
             verbose: 0,
             style: Style::Yaml,
+            json: Default::default(),
         };
         let e = host_result(
             "fail",

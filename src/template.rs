@@ -881,6 +881,23 @@ impl Templar {
         MValue::from(minijinja::value::Serde(vars))
     }
 
+    /// Render context for `text`: when the template mentions `vars`, expose the magic `vars`
+    /// variable (a snapshot of every variable) without paying for the copy otherwise.
+    fn ctx_for(vars: &Vars, text: &str) -> MValue {
+        if text.contains("vars")
+            && !vars
+                .get("vars")
+                .is_some_and(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+        {
+            let mut all = vars.clone();
+            all.remove("vars");
+            let mut owned = vars.clone();
+            owned.insert("vars".into(), Value::Object(all));
+            return MValue::from(minijinja::value::Serde(owned));
+        }
+        Self::ctx(vars)
+    }
+
     /// `ansible.builtin.default` -> `default` (also `community.general.` / `ansible.utils.` ...).
     fn normalize(s: &str) -> std::borrow::Cow<'_, str> {
         const PREFIXES: [&str; 5] = [
@@ -928,7 +945,7 @@ impl Templar {
                 .compile_expression(inner)
                 .map_err(|e| anyhow!("template error in '{s}': {e}"))?;
             let v = e
-                .eval(Self::ctx(vars))
+                .eval(Self::ctx_for(vars, inner))
                 .map_err(|e| anyhow!("template error in '{s}': {e}"))?;
             if v.is_undefined() {
                 return Err(anyhow!(
@@ -940,7 +957,7 @@ impl Templar {
         }
         let out = self
             .env
-            .render_str(s, Self::ctx(vars))
+            .render_str(s, Self::ctx_for(vars, s))
             .map_err(|e| anyhow!("template error in '{s}': {e}"))?;
         Ok(Value::String(out))
     }
@@ -957,7 +974,7 @@ impl Templar {
     pub fn render_text(&self, s: &str, vars: &Vars) -> Result<String> {
         let _guard = VarsGuard::new(vars);
         self.env
-            .render_str(s, Self::ctx(vars))
+            .render_str(s, Self::ctx_for(vars, s))
             .map_err(|e| anyhow!("template error: {e:#}"))
     }
 
@@ -1071,7 +1088,7 @@ impl Templar {
             .compile_expression(expr.trim())
             .map_err(|e| anyhow!("bad conditional '{expr}': {e}"))?;
         let v = e
-            .eval(Self::ctx(vars))
+            .eval(Self::ctx_for(vars, &expr))
             .map_err(|e| anyhow!("error evaluating conditional '{expr}': {e}"))?;
         if v.is_undefined() {
             return Err(anyhow!(

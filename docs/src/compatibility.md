@@ -13,7 +13,7 @@ remote state and idempotence (second run = 0 changes).
 | security-ntp | geerlingguy.security, geerlingguy.ntp | PASS |
 | apache, redis, postgresql, memcached, haproxy, java, nodejs, php, docker, certbot, pip-venv | geerlingguy roles | PASS |
 | mysql | geerlingguy.mysql (native mysql_db/mysql_user via `mysql` CLI) | PASS |
-| users, apt-mod, systemd-mod, uri-mod, modules2 | module parity probes: every task's changed/ok state, return-key set and resulting remote state compared with real Ansible (user/group, apt, systemd/service, uri/get_url, cronvar/acl/patch/…) | PASS |
+| users, apt-mod, systemd-mod, uri-mod, modules2, archive-mod | module parity probes: every task's changed/ok state, return-key set and resulting remote state compared with real Ansible (user/group, apt, systemd/service, uri/get_url, cronvar/acl/patch/…) | PASS |
 | g-pip, g-ruby | geerlingguy.pip, geerlingguy.ruby | PASS |
 | varnish | geerlingguy.varnish: Ansible's own run is unstable on the current Ubuntu image (apt repository key task); excluded from CI, kept for manual runs | n/a |
 
@@ -45,7 +45,7 @@ inventory formats and ~90 filter/lookup results to real Ansible output (`tests/f
 |---|---|
 | `import_playbook` with `vars`/`when`/`tags`, `order:`, templated `serial` (floor like Ansible), `module_defaults`, `check_mode:`/`diff:` keywords, `loop_control` (`label`, `index_var`, `extended`, `loop_var`), `no_log` censoring, `--limit @file`, `group[a:b]` subscripts, leading `!`/`&` patterns | done |
 | Inventory: INI literal_eval values, `host:port`, `ansible_group_priority`, multiple `-i`, `constructed` plugin (compose/groups/keyed_groups), TOML, `ansible-inventory --list --yaml/--export` | done |
-| stdout callbacks: `default`, `minimal`, `oneline`, `null`, `result_format=yaml` (`json`, `dense`, `profile_tasks`: not implemented) | partial |
+| stdout callbacks: `default`, `minimal`, `oneline`, `null`, `json`, `result_format=yaml`; `ANSIBLE_CALLBACKS_ENABLED=profile_tasks,timer`; `dense` (terminal control codes) is not implemented | done / partial |
 | Connections: local, ssh (retries, ProxyJump via `ansible_ssh_common_args`), docker/podman/nerdctl, kubectl, lxc/lxd, chroot, buildah; become: sudo, su, doas, pbrun, dzdo, pfexec, ksu, machinectl (`become_flags`, `become_exe`) | done |
 | Not supported (fail with an explicit message): `winrm`/`psrp` connections, `win_*` modules, `runas` become, Python-based collection modules | by design |
 | Extra CLIs: `ransible doc`, `config`, `pull` (ansible-pull), `galaxy role init|list|remove`, `galaxy collection init|list|build`, `man` | done |

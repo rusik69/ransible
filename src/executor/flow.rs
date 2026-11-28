@@ -47,6 +47,43 @@ impl Runner {
                 "meta" => {
                     // `when:` applies per host (e.g. `meta: end_host` for some hosts only)
                     let sub = self.include_when(ps, &act, t, overlay);
+                    // Ansible prints a (body-less) `TASK [meta]` banner per host for host-wise
+                    // kinds and one for the rest; `when: false` hosts get a `skipping:` line
+                    let kind = t
+                        .args
+                        .get("_raw_params")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let name = t.name.clone().unwrap_or_else(|| "meta".into());
+                    let banner = |s: &Self| {
+                        s.emit(Event::Banner {
+                            kind: "TASK".into(),
+                            name: name.clone(),
+                            role: None,
+                        })
+                    };
+                    if matches!(
+                        kind.as_str(),
+                        "flush_handlers" | "noop" | "reset_connection" | "end_host"
+                    ) {
+                        for &i in &act {
+                            banner(self);
+                            if !sub.contains(&i) {
+                                self.emit(Event::HostResult {
+                                    host: ps.hosts[i].name.clone(),
+                                    status: "skipped".into(),
+                                    module: "meta".into(),
+                                    item: None,
+                                    ignored: false,
+                                    result: json!({"changed": false, "skipped": true, "skip_reason": "Conditional result was False"}),
+                                });
+                            }
+                        }
+                    } else {
+                        banner(self);
+                    }
                     if !sub.is_empty() {
                         self.run_meta(ps, &sub, t, overlay)?
                     }

@@ -1,0 +1,45 @@
+- name: archive and unarchive
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - apt: {name: [zip, unzip, bzip2, xz-utils, tar, python3-pip], state: present, update_cache: true}
+    - file: {path: /srv/src/sub, state: directory}
+    - copy: {content: "one\n", dest: /srv/src/a.txt}
+    - copy: {content: "two\n", dest: /srv/src/sub/b.txt}
+    - copy: {content: "skip\n", dest: /srv/src/skip.log}
+    - archive: {path: /srv/src, dest: /srv/a.tar.gz}
+    - archive: {path: /srv/src, dest: /srv/a.tar.gz}
+    - archive: {path: /srv/src, dest: /srv/b.tar.bz2, format: bz2}
+    - archive: {path: /srv/src, dest: /srv/c.tar.xz, format: xz}
+    - archive: {path: /srv/src, dest: /srv/d.zip, format: zip}
+    - archive: {path: /srv/src, dest: /srv/e.tar.gz, exclude_path: [/srv/src/skip.log]}
+    - archive: {path: [/srv/src/a.txt, /srv/src/sub/b.txt], dest: /srv/f.tgz}
+    - copy: {content: "tmp\n", dest: /srv/rm1.txt}
+    - archive: {path: /srv/rm1.txt, dest: /srv/rm1.gz, remove: true}
+    - stat: {path: /srv/rm1.txt}
+      register: rm1
+    - debug: msg="removed={{ not rm1.stat.exists }}"
+    - unarchive: {src: /srv/a.tar.gz, dest: /srv/out1, remote_src: true}
+      ignore_errors: true
+    - file: {path: /srv/out1, state: directory}
+    - unarchive: {src: /srv/a.tar.gz, dest: /srv/out1, remote_src: true}
+    - unarchive: {src: /srv/a.tar.gz, dest: /srv/out1, remote_src: true}
+    - unarchive: {src: /srv/b.tar.bz2, dest: /srv/out2, remote_src: true, creates: /srv/out2/src/a.txt}
+      ignore_errors: true
+    - file: {path: /srv/out2, state: directory}
+    - unarchive: {src: /srv/b.tar.bz2, dest: /srv/out2, remote_src: true, creates: /srv/out2/src/a.txt}
+    - unarchive: {src: /srv/b.tar.bz2, dest: /srv/out2, remote_src: true, creates: /srv/out2/src/a.txt}
+    - file: {path: /srv/out3, state: directory}
+    - unarchive: {src: /srv/d.zip, dest: /srv/out3, remote_src: true}
+    - unarchive: {src: /srv/d.zip, dest: /srv/out3, remote_src: true}
+    - file: {path: /srv/out4, state: directory}
+    - unarchive: {src: /srv/c.tar.xz, dest: /srv/out4, remote_src: true, exclude: [src/skip.log], list_files: true}
+      register: ul
+    - debug: msg="{{ ul.files | default([]) | sort }}"
+    - file: {path: /srv/out5, state: directory}
+    - unarchive: {src: /srv/e.tar.gz, dest: /srv/out5, remote_src: true, extra_opts: ["--strip-components=1"]}
+    - unarchive: {src: /srv/nonexistent.tgz, dest: /srv/out5, remote_src: true}
+      ignore_errors: true
+    - unarchive: {src: /srv/a.tar.gz, dest: /srv/missingdir, remote_src: true}
+      ignore_errors: true

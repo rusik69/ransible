@@ -1,0 +1,24 @@
+- hosts: web
+  gather_facts: no
+  handlers:
+    - name: h
+      debug: msg=handled
+  tasks:
+    - debug: msg=start
+      changed_when: true
+      notify: h
+    - meta: flush_handlers
+    - meta: noop
+    - meta: clear_facts
+    - meta: refresh_inventory
+    - meta: reset_connection
+    - meta: clear_host_errors
+    - name: named meta
+      meta: flush_handlers
+    - meta: end_batch
+    - meta: end_host
+      when: inventory_hostname == 'w2'
+    - debug: msg=after-end-host
+    - meta: end_play
+      when: inventory_hostname == 'w1'
+    - debug: msg=never

@@ -453,32 +453,257 @@ fn assemble(a: &Args, ctx: &Ctx) -> Result<Res> {
 
 fn archive(a: &Args, ctx: &Ctx) -> Result<Res> {
     let paths = list(a, "path");
-    let dest = st(a, "dest").ok_or_else(|| anyhow!("missing dest"))?;
+    let dest = st(a, "dest").ok_or_else(|| anyhow!("missing required arguments: dest"))?;
     let fmt = st(a, "format").unwrap_or_else(|| "gz".into());
-    if run_sh(ctx, &format!("test -e {}", q(&dest)))?.rc == 0
-        && !bo(a, "force", false)
-        && st(a, "remove").is_none()
-    {
-        return Ok(res(false));
-    }
-    if ctx.check {
-        return Ok(res(true));
-    }
-    let srcs = paths.iter().map(|p| q(p)).collect::<Vec<_>>().join(" ");
-    let cmd = match fmt.as_str() {
-        "zip" => format!("zip -qr {} {srcs}", q(&dest)),
-        "tar" => format!("tar -cf {} {srcs}", q(&dest)),
-        "bz2" => format!("tar -cjf {} {srcs}", q(&dest)),
-        "xz" => format!("tar -cJf {} {srcs}", q(&dest)),
-        _ => format!("tar -czf {} {srcs}", q(&dest)),
+    let force = bo(a, "force", true);
+    let expand = |p: &str| -> Result<Vec<String>> {
+        if p.contains(['*', '?', '[']) {
+            let o = run_sh(ctx, &format!("ls -d {p} 2>/dev/null"))?;
+            Ok(o.stdout.lines().map(String::from).collect())
+        } else {
+            Ok(vec![p.to_string()])
+        }
     };
-    if let Some(f) = ok_or_fail(run_sh(ctx, &cmd)?, "archive") {
-        return Ok(f);
+    let mut expanded: Vec<String> = vec![];
+    for p in &paths {
+        for e in expand(p)? {
+            if !expanded.contains(&e) {
+                expanded.push(e);
+            }
+        }
     }
-    if bo(a, "remove", false) {
-        let _ = run_sh(ctx, &format!("rm -rf {srcs}"));
+    let mut excluded: Vec<String> = vec![];
+    for p in list(a, "exclude_path") {
+        for e in expand(&p)? {
+            excluded.push(e);
+        }
     }
-    Ok(res(true))
+    let exists =
+        |p: &str| -> Result<bool> { Ok(run_sh(ctx, &format!("test -e {}", q(p)))?.rc == 0) };
+    let mut missing = vec![];
+    let mut present: Vec<String> = vec![];
+    for e in expanded.iter().filter(|e| !excluded.contains(e)) {
+        if exists(e)? {
+            present.push(e.clone());
+        } else {
+            missing.push(e.clone());
+        }
+    }
+    let mut r = res(false);
+    let json_list = |v: &[String]| Value::Array(v.iter().cloned().map(Value::String).collect());
+    // archive root: parent of a single path, otherwise the common directory
+    let parent = |p: &str| -> String {
+        match p.trim_end_matches('/').rsplit_once('/') {
+            Some(("", _)) => "/".to_string(),
+            Some((d, _)) => d.to_string(),
+            None => ".".to_string(),
+        }
+    };
+    let root = match present.as_slice() {
+        [] => "/".to_string(),
+        [one] => parent(one),
+        many => {
+            let mut common: Vec<&str> = many[0].split('/').collect();
+            for p in &many[1..] {
+                let parts: Vec<&str> = p.split('/').collect();
+                let n = common
+                    .iter()
+                    .zip(parts.iter())
+                    .take_while(|(x, y)| x == y)
+                    .count();
+                common.truncate(n);
+            }
+            let c = common.join("/");
+            if c.is_empty() { "/".to_string() } else { c }
+        }
+    };
+    let arcroot = if root.ends_with('/') {
+        root.clone()
+    } else {
+        format!("{root}/")
+    };
+    let single_file =
+        present.len() == 1 && run_sh(ctx, &format!("test -f {}", q(&present[0])))?.rc == 0;
+    let compress_only = single_file && matches!(fmt.as_str(), "gz" | "bz2" | "xz");
+    // `archived`: directories first, then files, then recursion (os.walk order)
+    let mut archived: Vec<String> = vec![];
+    fn walk(ctx: &Ctx, dir: &str, dirs_too: bool, out: &mut Vec<String>) {
+        let ls = |flag: &str| -> Vec<String> {
+            run_sh(
+                ctx,
+                &format!("cd {} && find . -maxdepth 1 -mindepth 1 {flag} -printf '%f\\n' 2>/dev/null | sort", q(dir)),
+            )
+            .map(|o| o.stdout.lines().map(String::from).collect())
+            .unwrap_or_default()
+        };
+        let (dirs, files) = (ls("-type d"), ls("! -type d"));
+        for d in &dirs {
+            if dirs_too {
+                out.push(format!("{}/{d}", dir.trim_end_matches('/')));
+            }
+        }
+        for f in &files {
+            out.push(format!("{}/{f}", dir.trim_end_matches('/')));
+        }
+        for d in &dirs {
+            walk(
+                ctx,
+                &format!("{}/{d}", dir.trim_end_matches('/')),
+                dirs_too,
+                out,
+            );
+        }
+    }
+    for p in &present {
+        if run_sh(ctx, &format!("test -d {}", q(p)))?.rc == 0 {
+            walk(ctx, p, fmt != "zip", &mut archived);
+        } else {
+            archived.push(p.clone());
+        }
+    }
+    r.insert("archived".into(), json_list(&archived));
+    r.insert("arcroot".into(), arcroot.clone().into());
+    r.insert("dest".into(), dest.clone().into());
+    r.insert(
+        "dest_state".into(),
+        if compress_only { "compress" } else { "archive" }.into(),
+    );
+    r.insert("expanded_exclude_paths".into(), json_list(&excluded));
+    r.insert("expanded_paths".into(), json_list(&expanded));
+    r.insert("missing".into(), json_list(&missing));
+    let dest_exists = exists(&dest)?;
+    // an existing archive is up to date when its content equals the sources' content
+    let stale = if dest_exists {
+        let same = if compress_only {
+            let tool = match fmt.as_str() {
+                "bz2" => "bzip2",
+                "xz" => "xz",
+                _ => "gzip",
+            };
+            run_sh(
+                ctx,
+                &format!(
+                    "{tool} -dc {} 2>/dev/null | cmp -s - {}",
+                    q(&dest),
+                    q(&present[0])
+                ),
+            )
+            .map(|o| o.rc == 0)
+            .unwrap_or(false)
+        } else {
+            let tmp = run_sh(ctx, "mktemp -d /tmp/.ransible-archive.XXXXXX")?
+                .stdout
+                .trim()
+                .to_string();
+            let extract = match fmt.as_str() {
+                "zip" => format!("unzip -o -q {} -d {}", q(&dest), q(&tmp)),
+                "tar" => format!("tar -xf {} -C {}", q(&dest), q(&tmp)),
+                "bz2" => format!("tar -xjf {} -C {}", q(&dest), q(&tmp)),
+                "xz" => format!("tar -xJf {} -C {}", q(&dest), q(&tmp)),
+                _ => format!("tar -xzf {} -C {}", q(&dest), q(&tmp)),
+            };
+            let ok = run_sh(
+                ctx,
+                &format!(
+                    "{extract} 2>/dev/null && {files}",
+                    files = archived
+                        .iter()
+                        .map(|f| {
+                            let rel = f
+                                .strip_prefix(&arcroot)
+                                .unwrap_or(f.trim_start_matches('/'));
+                            format!(
+                                "{{ [ -d {src} ] || cmp -s {src} {tmp}/{rel}; }}",
+                                src = q(f),
+                                tmp = q(&tmp),
+                                rel = q(rel).trim_matches('\'')
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" && ")
+                        .replace("&& &&", "&&"),
+                ),
+            )
+            .map(|o| o.rc == 0)
+            .unwrap_or(false);
+            let _ = run_sh(ctx, &format!("rm -rf {}", q(&tmp)));
+            ok
+        };
+        !same
+    } else {
+        true
+    };
+    let removing = bo(a, "remove", false);
+    if present.is_empty() {
+        if !missing.is_empty() && !dest_exists {
+            return Ok(fail(format!(
+                "Error, no source paths were found: {}",
+                missing.join(", ")
+            )));
+        }
+        r.insert("state".into(), "absent".into());
+        return Ok(r);
+    }
+    let changed = !dest_exists || (stale && force);
+    if changed && !ctx.check {
+        let rels: Vec<String> = present
+            .iter()
+            .map(|p| {
+                p.strip_prefix(&arcroot)
+                    .or_else(|| {
+                        p.strip_prefix(root.as_str())
+                            .map(|x| x.trim_start_matches('/'))
+                    })
+                    .unwrap_or(p)
+                    .to_string()
+            })
+            .map(|x| if x.is_empty() { ".".to_string() } else { x })
+            .collect();
+        let srcs = rels.iter().map(|p| q(p)).collect::<Vec<_>>().join(" ");
+        let cd = format!("cd {} &&", q(&root));
+        // tar members: every archived entry (dirs and files) but not the top directory itself
+        let members: Vec<String> = archived
+            .iter()
+            .map(|p| {
+                p.strip_prefix(&arcroot)
+                    .unwrap_or(p.trim_start_matches('/'))
+                    .to_string()
+            })
+            .collect();
+        let tmem = members.iter().map(|p| q(p)).collect::<Vec<_>>().join(" ");
+        let cmd = if compress_only {
+            let tool = match fmt.as_str() {
+                "bz2" => "bzip2",
+                "xz" => "xz",
+                _ => "gzip",
+            };
+            format!("{tool} -c {} > {}", q(&present[0]), q(&dest))
+        } else {
+            match fmt.as_str() {
+                "zip" => format!("{cd} rm -f {d} && zip -qr {d} {srcs}", d = q(&dest)),
+                "tar" => format!("{cd} tar --no-recursion -cf {} {tmem}", q(&dest)),
+                "bz2" => format!("{cd} tar --no-recursion -cjf {} {tmem}", q(&dest)),
+                "xz" => format!("{cd} tar --no-recursion -cJf {} {tmem}", q(&dest)),
+                _ => format!("{cd} tar --no-recursion -czf {} {tmem}", q(&dest)),
+            }
+        };
+        if let Some(f) = ok_or_fail(run_sh(ctx, &cmd)?, "archive") {
+            return Ok(f);
+        }
+    }
+    if removing && !ctx.check && changed {
+        for p in &present {
+            let _ = run_sh(ctx, &format!("rm -rf {}", q(p)));
+        }
+    }
+    let attrs_changed = apply_attrs(a, ctx, &dest)?;
+    r.insert("changed".into(), (changed || attrs_changed).into());
+    if !ctx.check || dest_exists {
+        crate::modules::add_file_facts(ctx, &mut r, &dest);
+        r.remove("path");
+        r.insert("state".into(), "file".into());
+    }
+    Ok(r)
 }
 
 // ---------- language package managers ----------

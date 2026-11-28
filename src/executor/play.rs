@@ -471,6 +471,11 @@ impl Runner {
         let mut sorted: Vec<&(String, Stats)> = st.iter().collect();
         sorted.sort_by(|a, b| a.0.cmp(&b.0));
         for (n, s) in sorted {
+            // Ansible only recaps hosts that produced at least one result
+            if s.ok + s.changed + s.unreachable + s.failed + s.skipped + s.rescued + s.ignored == 0
+            {
+                continue;
+            }
             stats.push(HostStat {
                 host: n.clone(),
                 ok: s.ok,
@@ -489,6 +494,64 @@ impl Runner {
             }
         }
         self.emit(Event::Recap { stats });
+        self.time_task(None);
+        let has = |c: &str| self.callbacks.iter().any(|x| x == c);
+        if has("profile_tasks") {
+            let mut times = self.task_times.lock().unwrap().clone();
+            times.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+            let total: f64 = times.iter().map(|t| t.1).sum();
+            let mut out = String::from("\n");
+            out += &format!("TASKS RECAP {}\n", "*".repeat(80 - "TASKS RECAP ".len()));
+            let hms = |secs: f64| {
+                let ms = (secs * 1000.0).round() as u64;
+                format!(
+                    "{}:{:02}:{:02}.{:03}",
+                    ms / 3_600_000,
+                    ms % 3_600_000 / 60_000,
+                    ms % 60_000 / 1000,
+                    ms % 1000
+                )
+            };
+            let now = std::process::Command::new("date")
+                .arg("+%A %d %B %Y  %H:%M:%S %z")
+                .env("LC_ALL", "C")
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_default();
+            let last = self
+                .task_times
+                .lock()
+                .unwrap()
+                .last()
+                .map(|t| t.1)
+                .unwrap_or(0.0);
+            let _ = total;
+            out += &format!(
+                "{now} ({}) {:>15} ****** \n{} \n",
+                hms(last),
+                hms(self.t0.elapsed().as_secs_f64()),
+                "=".repeat(79)
+            );
+            for (n, t) in times.iter().take(20) {
+                let ts = format!("{t:.2}s");
+                let dashes = 80usize
+                    .saturating_sub(n.chars().count() + ts.len() + 2)
+                    .max(3);
+                out += &format!("{n} {} {ts}\n", "-".repeat(dashes));
+            }
+            self.msg(out);
+        }
+        if has("timer") {
+            let secs = self.t0.elapsed().as_secs();
+            self.msg(format!(
+                "\nPLAYBOOK RECAP {}\nPlaybook run took {} days, {} hours, {} minutes, {} seconds\n",
+                "*".repeat(80 - "PLAYBOOK RECAP ".len()),
+                secs / 86400,
+                secs % 86400 / 3600,
+                secs % 3600 / 60,
+                secs % 60
+            ));
+        }
         code
     }
 }

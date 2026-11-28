@@ -43,6 +43,7 @@ pub fn render(e: &Event) -> String {
         color: true,
         verbose: 0,
         style: crate::events::Style::Default,
+        json: Default::default(),
     }
     .render(e)
 }

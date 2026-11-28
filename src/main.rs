@@ -494,6 +494,7 @@ fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
                 color: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
                 verbose: c.verbose,
                 style: events::Style::from_env(),
+                json: Default::default(),
             })
         },
         need_hostvars,
@@ -501,6 +502,17 @@ fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
         all_stats: Default::default(),
         started: std::sync::atomic::AtomicBool::new(false),
         play_no: std::sync::atomic::AtomicUsize::new(0),
+        callbacks: std::env::var("ANSIBLE_CALLBACKS_ENABLED")
+            .ok()
+            .or_else(|| cfg.callbacks_enabled.clone())
+            .unwrap_or_default()
+            .split(',')
+            .map(|c| c.trim().rsplit('.').next().unwrap_or("").to_string())
+            .filter(|c| !c.is_empty())
+            .collect(),
+        task_times: Default::default(),
+        cur_task: Default::default(),
+        t0: std::time::Instant::now(),
         abort: std::sync::atomic::AtomicBool::new(false),
     })
 }
