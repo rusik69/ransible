@@ -1,0 +1,38 @@
+- name: uri and get_url
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - copy: {src: srv.py, dest: /tmp/srv.py}
+    - shell: "(setsid python3 /tmp/srv.py >/dev/null 2>&1 &); sleep 1"
+      args: {creates: /tmp/srv.started}
+    - uri: {url: "http://127.0.0.1:8099/json"}
+    - uri: {url: "http://127.0.0.1:8099/json", return_content: true}
+    - uri: {url: "http://127.0.0.1:8099/text", return_content: true}
+    - uri: {url: "http://127.0.0.1:8099/missing"}
+      ignore_errors: true
+    - uri: {url: "http://127.0.0.1:8099/missing", status_code: [200, 404]}
+    - uri: {url: "http://127.0.0.1:8099/redir", return_content: true}
+    - uri: {url: "http://127.0.0.1:8099/redir", follow_redirects: none, status_code: 302}
+    - uri: {url: "http://127.0.0.1:8099/json", method: HEAD}
+    - uri: {url: "http://127.0.0.1:8099/post", method: POST, body_format: json, body: {k: v}, status_code: 201, headers: {X-Test: yes}}
+    - uri: {url: "http://127.0.0.1:8099/post", method: POST, body_format: form-urlencoded, body: {a: "1", b: "x y"}, status_code: 201, return_content: true}
+    - uri: {url: "http://127.0.0.1:8099/post", method: PUT, body: "raw body", status_code: 201, return_content: true}
+    - uri: {url: "http://127.0.0.1:8099/auth", url_username: u, url_password: p, force_basic_auth: true}
+    - uri: {url: "http://127.0.0.1:8099/auth"}
+      ignore_errors: true
+    - uri: {url: "http://127.0.0.1:1/none", timeout: 2}
+      ignore_errors: true
+    - uri: {url: "http://127.0.0.1:8099/file.txt", dest: /tmp/uri-out.txt}
+    - uri: {url: "http://127.0.0.1:8099/file.txt", dest: /tmp/uri-out.txt}
+    - uri: {url: "http://127.0.0.1:8099/json", creates: /tmp/uri-out.txt}
+    - uri: {url: "http://127.0.0.1:8099/json", removes: /tmp/nope}
+    - get_url: {url: "http://127.0.0.1:8099/file.txt", dest: /tmp/gu1.txt}
+    - get_url: {url: "http://127.0.0.1:8099/file.txt", dest: /tmp/gu1.txt}
+    - get_url: {url: "http://127.0.0.1:8099/file.txt", dest: /tmp/gu1.txt, force: true}
+    - get_url: {url: "http://127.0.0.1:8099/file.txt", dest: /tmp/gu2.txt, checksum: "sha256:0000"}
+      ignore_errors: true
+    - get_url: {url: "http://127.0.0.1:8099/file.txt", dest: /tmp/gu3.txt, mode: "0600", headers: {X-A: b}}
+    - get_url: {url: "http://127.0.0.1:8099/missing", dest: /tmp/gu4.txt}
+      ignore_errors: true
+    - get_url: {url: "http://127.0.0.1:8099/file.txt", dest: /tmp/}
