@@ -84,5 +84,5 @@ jobs:
           pipx install ansible-core
       - name: Run e2e (core cases)
         run: tests/e2e/run.sh app git-pip nginx security-ntp apache redis postgresql users apt-mod systemd-mod uri-mod modules2 archive-mod stat-mod g-pip g-ruby
-      - name: Run e2e (Rocky Linux: dnf/yum)
+      - name: "Run e2e (Rocky Linux, dnf/yum)"
         run: E2E_VARIANT=rocky E2E_DOCKERFILE=Dockerfile.rocky tests/e2e/run.sh dnf-mod

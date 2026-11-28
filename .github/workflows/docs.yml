@@ -24,7 +24,10 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/book
+  # publishing needs GitHub Pages enabled for the repo (Settings > Pages > GitHub Actions) and
+  # the repository variable ENABLE_PAGES=true; until then only the build is verified
   deploy:
+    if: ${{ vars.ENABLE_PAGES == 'true' }}
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
