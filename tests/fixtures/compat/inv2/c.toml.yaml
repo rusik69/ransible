@@ -1,0 +1,7 @@
+all:
+  children:
+    g:
+      hosts:
+        h1:
+          gv: x
+          v: 1

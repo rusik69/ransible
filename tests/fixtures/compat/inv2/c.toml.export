@@ -1,0 +1,24 @@
+{
+    "_meta": {
+        "hostvars": {
+            "h1": {
+                "v": 1
+            }
+        },
+        "profile": "inventory_legacy"
+    },
+    "all": {
+        "children": [
+            "ungrouped",
+            "g"
+        ]
+    },
+    "g": {
+        "hosts": [
+            "h1"
+        ],
+        "vars": {
+            "gv": "x"
+        }
+    }
+}

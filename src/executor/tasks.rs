@@ -186,8 +186,21 @@ impl Runner {
                     .map(vstr)
                     .or_else(|| cvars.get("ansible_become_method").map(vstr))
             {
-                conn.become_method = m;
+                conn.become_method = m.rsplit('.').next().unwrap_or("sudo").to_string();
             }
+            if conn.become_method == "runas" {
+                return fail(
+                    "become method 'runas' is for Windows targets, which ransible does not support"
+                        .into(),
+                    false,
+                );
+            }
+            conn.become_flags =
+                t.kw.get("become_flags")
+                    .map(vstr)
+                    .or_else(|| cvars.get("ansible_become_flags").map(vstr))
+                    .filter(|f| !f.is_empty());
+            conn.become_exe = cvars.get("ansible_become_exe").map(vstr);
         }
         if let Some(Value::Object(e)) = t.kw.get("environment") {
             for (k, v) in e {

@@ -20,6 +20,10 @@ pub struct Inventory {
     pub extra_var_dirs: Vec<PathBuf>, // e.g. playbook dir: group_vars/host_vars next to the playbook
     /// the inventory source as given (file or directory path), for `inventory_file`/`ansible_inventory_sources`
     pub source: Option<PathBuf>,
+    /// all inventory sources given (multiple -i)
+    pub sources: Vec<PathBuf>,
+    /// `constructed` inventory plugin configs, applied after everything is loaded
+    pending_constructed: Vec<Value>,
 }
 
 fn parse_scalar(s: &str) -> Value {
@@ -29,9 +33,12 @@ fn parse_scalar(s: &str) -> Value {
     {
         return Value::String(t[1..t.len() - 1].to_string());
     }
+    // INI values go through Python's literal_eval: only `True`/`False`/`None` are special,
+    // lowercase `true`/`yes` stay strings
     match t {
-        "true" | "True" | "yes" | "Yes" => return Value::Bool(true),
-        "false" | "False" | "no" | "No" => return Value::Bool(false),
+        "True" => return Value::Bool(true),
+        "False" => return Value::Bool(false),
+        "None" => return Value::Null,
         _ => {}
     }
     if let Ok(i) = t.parse::<i64>() {
@@ -132,15 +139,40 @@ pub fn expand_range(pat: &str) -> Vec<String> {
 
 impl Inventory {
     pub fn load(path: &str) -> Result<Inventory> {
-        let p = Path::new(path);
+        Self::load_many(&[path.to_string()])
+    }
+
+    /// Load several inventory sources (`-i a -i b`) into one inventory.
+    pub fn load_many(paths: &[String]) -> Result<Inventory> {
         let mut inv = Inventory::default();
         inv.groups.insert("all".into(), Group::default());
         inv.groups.insert("ungrouped".into(), Group::default());
+        for (i, path) in paths.iter().enumerate() {
+            inv.load_path(path, i == 0)?;
+        }
+        inv.finalize();
+        for cfg in std::mem::take(&mut inv.pending_constructed) {
+            inv.apply_constructed(&cfg)?;
+        }
+        Ok(inv)
+    }
+
+    fn load_path(&mut self, path: &str, first: bool) -> Result<()> {
+        let p = Path::new(path);
+        let inv = self;
         if p.exists() {
-            inv.source = std::fs::canonicalize(p).ok();
+            let c = std::fs::canonicalize(p).ok();
+            if first {
+                inv.source = c.clone();
+            }
+            if let Some(c) = c {
+                inv.sources.push(c);
+            }
         }
         if p.is_dir() {
-            inv.base_dir = p.to_path_buf();
+            if first {
+                inv.base_dir = p.to_path_buf();
+            }
             let mut files: Vec<_> = std::fs::read_dir(p)?
                 .filter_map(|e| e.ok())
                 .map(|e| e.path())
@@ -157,7 +189,9 @@ impl Inventory {
                 inv.load_file(&f)?;
             }
         } else if p.exists() {
-            inv.base_dir = p.parent().map(|x| x.to_path_buf()).unwrap_or_default();
+            if first {
+                inv.base_dir = p.parent().map(|x| x.to_path_buf()).unwrap_or_default();
+            }
             inv.load_file(p)?;
         } else if path.contains(',') || !path.is_empty() && !path.contains('/') && !p.exists() {
             // inline host list "a,b,"
@@ -167,8 +201,121 @@ impl Inventory {
         } else {
             return Err(anyhow!("inventory '{path}' not found"));
         }
-        inv.finalize();
-        Ok(inv)
+        Ok(())
+    }
+
+    /// The `constructed` plugin: `compose` vars, conditional `groups`, `keyed_groups`.
+    fn apply_constructed(&mut self, cfg: &Value) -> Result<()> {
+        let t = crate::template::Templar::new();
+        let strict = cfg.get("strict").and_then(|s| s.as_bool()).unwrap_or(false);
+        let obj = |k: &str| {
+            cfg.get(k)
+                .and_then(|v| v.as_object())
+                .cloned()
+                .unwrap_or_default()
+        };
+        let (compose, groups) = (obj("compose"), obj("groups"));
+        let keyed: Vec<Value> = cfg
+            .get("keyed_groups")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        for host in self.hosts.clone() {
+            let mut vars = self.vars_for(&host);
+            vars.insert("inventory_hostname".into(), host.clone().into());
+            for (k, expr) in &compose {
+                let e = expr
+                    .as_str()
+                    .map(String::from)
+                    .unwrap_or_else(|| expr.to_string());
+                match t.render_str(&format!("{{{{ {e} }}}}"), &vars) {
+                    Ok(v) => {
+                        self.host_vars
+                            .entry(host.clone())
+                            .or_default()
+                            .insert(k.clone(), v.clone());
+                        vars.insert(k.clone(), v);
+                    }
+                    Err(err) if strict => {
+                        return Err(anyhow!("constructed compose '{k}': {err:#}"));
+                    }
+                    Err(_) => {}
+                }
+            }
+            for (g, cond) in &groups {
+                let c = cond
+                    .as_str()
+                    .map(String::from)
+                    .unwrap_or_else(|| cond.to_string());
+                match t.eval_bool(&c, &vars) {
+                    Ok(true) => self.add_host(&host, g),
+                    Ok(false) => {}
+                    Err(err) if strict => return Err(anyhow!("constructed group '{g}': {err:#}")),
+                    Err(_) => {}
+                }
+            }
+            for kg in &keyed {
+                let key = kg.get("key").and_then(|k| k.as_str()).unwrap_or("");
+                let prefix = kg.get("prefix").and_then(|k| k.as_str()).unwrap_or("");
+                let sep = kg.get("separator").and_then(|k| k.as_str()).unwrap_or("_");
+                let default = kg.get("default_value").and_then(|k| k.as_str());
+                let value = match t.render_str(&format!("{{{{ {key} }}}}"), &vars) {
+                    Ok(v) => v,
+                    Err(err) if strict => {
+                        return Err(anyhow!("constructed keyed group '{key}': {err:#}"));
+                    }
+                    Err(_) => continue,
+                };
+                let mut names: Vec<String> = vec![];
+                let mut add = |v: &Value| {
+                    let s = match v {
+                        Value::String(s) => s.clone(),
+                        Value::Null => String::new(),
+                        o => o.to_string(),
+                    };
+                    let s = if s.is_empty() {
+                        default.unwrap_or("").to_string()
+                    } else {
+                        s
+                    };
+                    if s.is_empty() {
+                        return;
+                    }
+                    names.push(
+                        if prefix.is_empty() && !sep.is_empty() && kg.get("prefix").is_none() {
+                            s
+                        } else {
+                            format!("{prefix}{sep}{s}")
+                        },
+                    );
+                };
+                match &value {
+                    Value::Array(a) => a.iter().for_each(&mut add),
+                    Value::Object(o) => {
+                        for (k, v) in o {
+                            let s = match v {
+                                Value::String(s) => s.clone(),
+                                o => o.to_string(),
+                            };
+                            names.push(format!("{prefix}{sep}{k}{sep}{s}"));
+                        }
+                    }
+                    o => add(o),
+                }
+                for n in names {
+                    self.add_host(&host, &n);
+                    if let Some(p) = kg.get("parent_group").and_then(|p| p.as_str()) {
+                        self.groups
+                            .entry(p.to_string())
+                            .or_default()
+                            .children
+                            .insert(n.clone());
+                    }
+                }
+            }
+        }
+        self.finalize();
+        Ok(())
     }
 
     /// Runtime `add_host`.
@@ -310,6 +457,18 @@ impl Inventory {
         let text =
             std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?;
         let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if ext == "toml" {
+            let t: toml::Value = text
+                .parse()
+                .with_context(|| format!("parsing {}", f.display()))?;
+            let v: Value = serde_json::to_value(t)?;
+            if let Value::Object(m) = v {
+                for (g, body) in m {
+                    self.yaml_group(&g, &body, None)?;
+                }
+            }
+            return Ok(());
+        }
         let looks_yaml =
             matches!(ext, "yml" | "yaml" | "json") || text.trim_start().starts_with("---") || {
                 // `all:` style top-level key
@@ -322,6 +481,19 @@ impl Inventory {
             let v: Value = crate::playbook::parse_yaml_str(&text)
                 .with_context(|| format!("parsing {}", f.display()))?;
             if let Value::Object(m) = v {
+                if let Some(Value::String(plugin)) = m.get("plugin") {
+                    let name = plugin.rsplit('.').next().unwrap_or("");
+                    return match name {
+                        "constructed" => {
+                            self.pending_constructed.push(Value::Object(m.clone()));
+                            Ok(())
+                        }
+                        other => Err(anyhow!(
+                            "inventory plugin '{other}' is not supported ({}); supported: constructed",
+                            f.display()
+                        )),
+                    };
+                }
                 for (g, body) in m {
                     self.yaml_group(&g, &body, None)?;
                 }
@@ -395,7 +567,24 @@ impl Inventory {
                     let toks = split_quoted(line);
                     let Some(first) = toks.first() else { continue };
                     for hn in expand_range(first) {
+                        // `host:port` (IPv6 must be bracketed)
+                        let (hn, port) = match hn.rsplit_once(':') {
+                            Some((h, p))
+                                if !h.contains(':')
+                                    && !p.is_empty()
+                                    && p.chars().all(|c| c.is_ascii_digit()) =>
+                            {
+                                (h.to_string(), Some(p.parse::<i64>().unwrap_or(22)))
+                            }
+                            _ => (hn, None),
+                        };
                         self.add_host(&hn, &cur.0);
+                        if let Some(p) = port {
+                            self.host_vars
+                                .get_mut(&hn)
+                                .unwrap()
+                                .insert("ansible_port".into(), Value::from(p));
+                        }
                         for t in &toks[1..] {
                             if let Some((k, v)) = t.split_once('=') {
                                 self.host_vars
@@ -526,12 +715,26 @@ impl Inventory {
         };
         // inventory-file group vars < group_vars/all < group_vars/* < inline host vars < host_vars/*
         let mut order = vec!["all".to_string()];
-        order.extend(self.groups_of(host));
+        let mut gs = self.groups_of(host);
+        // `ansible_group_priority` (default 1): higher priority groups win; stable otherwise
+        let prio = |g: &String| -> i64 {
+            self.groups
+                .get(g)
+                .and_then(|gr| gr.vars.get("ansible_group_priority"))
+                .and_then(|v| {
+                    v.as_i64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(1)
+        };
+        gs.sort_by_key(prio);
+        order.extend(gs);
         for g in &order {
             if let Some(gr) = self.groups.get(g) {
                 out.extend(gr.vars.clone());
             }
         }
+        out.remove("ansible_group_priority");
         for g in &order {
             read_dir_vars("group_vars", g, &mut out);
         }
@@ -545,8 +748,38 @@ impl Inventory {
     /// Resolve a host pattern like `web:&prod:!db`, `all`, `web*`.
     pub fn select(&self, pattern: &str) -> Vec<String> {
         let mut sel: Vec<String> = vec![];
-        let norm = pattern.replace(',', ":");
-        for (i, part) in norm.split(':').filter(|p| !p.is_empty()).enumerate() {
+        // split on `:`/`,` but not inside `[...]` (subscripts like `web[0:1]`)
+        let mut parts: Vec<String> = vec![];
+        let (mut cur, mut depth) = (String::new(), 0i32);
+        for c in pattern.chars() {
+            match c {
+                '[' => {
+                    depth += 1;
+                    cur.push(c);
+                }
+                ']' => {
+                    depth -= 1;
+                    cur.push(c);
+                }
+                ':' | ',' if depth <= 0 => {
+                    if !cur.is_empty() {
+                        parts.push(std::mem::take(&mut cur));
+                    }
+                }
+                c => cur.push(c),
+            }
+        }
+        if !cur.is_empty() {
+            parts.push(cur);
+        }
+        // a pattern that starts with `!` or `&` is relative to every host
+        if parts
+            .first()
+            .is_some_and(|p| p.starts_with('!') || p.starts_with('&'))
+        {
+            sel = self.hosts.clone();
+        }
+        for (i, part) in parts.iter().map(|p| p.as_str()).enumerate() {
             let (op, name) = match part.chars().next() {
                 Some('&') => ('&', &part[1..]),
                 Some('!') => ('!', &part[1..]),
@@ -571,6 +804,10 @@ impl Inventory {
         let order: BTreeMap<&String, usize> =
             self.hosts.iter().enumerate().map(|(i, h)| (h, i)).collect();
         sel.sort_by_key(|h| order.get(h).copied().unwrap_or(usize::MAX));
+        if sel.is_empty() && matches!(pattern, "localhost" | "127.0.0.1") {
+            // implicit localhost when it is not in the inventory
+            return vec!["localhost".to_string()];
+        }
         sel
     }
 
@@ -578,7 +815,51 @@ impl Inventory {
         if name == "all" || name == "*" {
             return self.hosts.clone();
         }
-        // group[idx] subscript not supported; plain group, host, or glob
+        // `group[idx]` / `group[a:b]` (inclusive end) subscripts
+        if let Some(open) = name.rfind('[')
+            && name.ends_with(']')
+            && !name.starts_with('~')
+            && open > 0
+        {
+            let base = &name[..open];
+            let spec = &name[open + 1..name.len() - 1];
+            let is_sub = spec
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '-' || c == ':')
+                && !spec.is_empty();
+            if is_sub {
+                let hosts = self.match_name(base);
+                let n = hosts.len() as i64;
+                let norm = |i: i64| if i < 0 { n + i } else { i };
+                let pick = |lo: i64, hi: i64| -> Vec<String> {
+                    hosts
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| (*i as i64) >= lo && (*i as i64) <= hi)
+                        .map(|(_, h)| h.clone())
+                        .collect()
+                };
+                return match spec.split_once(':') {
+                    None => spec
+                        .parse::<i64>()
+                        .map(|i| pick(norm(i), norm(i)))
+                        .unwrap_or_default(),
+                    Some((a, b)) => {
+                        if a.is_empty() {
+                            return vec![];
+                        }
+                        let lo = norm(a.parse().unwrap_or(0));
+                        let hi = if b.is_empty() {
+                            n - 1
+                        } else {
+                            norm(b.parse().unwrap_or(0))
+                        };
+                        pick(lo, hi)
+                    }
+                };
+            }
+        }
+        // plain group, host, or glob
         if self.groups.contains_key(name) {
             let hs = self.group_hosts(name);
             return self
@@ -663,8 +944,9 @@ impl Inventory {
     fn top_level_groups(&self) -> Vec<String> {
         let children: std::collections::HashSet<&String> = self
             .groups
-            .values()
-            .flat_map(|g| g.children.iter())
+            .iter()
+            .filter(|(n, _)| n.as_str() != "all")
+            .flat_map(|(_, g)| g.children.iter())
             .collect();
         self.groups
             .keys()
@@ -683,6 +965,7 @@ impl Inventory {
 
     /// `ansible-inventory --list` (legacy profile) as JSON.
     pub fn to_list_json(&self) -> Value {
+        // `ansible_group_priority` is consumed by the inventory, not shown in group vars
         let mut out = Map::new();
         let mut hostvars = Map::new();
         for h in &self.hosts {
@@ -725,6 +1008,91 @@ impl Inventory {
             }
         }
         Value::Object(out)
+    }
+
+    /// `ansible-inventory --list --export`: group vars stay on the groups, hostvars hold only the
+    /// host's own variables.
+    pub fn to_export_json(&self) -> Value {
+        let mut v = self.to_list_json();
+        let Some(o) = v.as_object_mut() else { return v };
+        let mut hv = Map::new();
+        for h in &self.hosts {
+            let own = self.host_vars.get(h).cloned().unwrap_or_default();
+            if !own.is_empty() {
+                hv.insert(h.clone(), Value::Object(own));
+            }
+        }
+        if let Some(Value::Object(m)) = o.get_mut("_meta") {
+            m.insert("hostvars".into(), Value::Object(hv));
+        }
+        for (name, g) in &self.groups {
+            if g.vars.is_empty() {
+                continue;
+            }
+            let entry = o
+                .entry(name.clone())
+                .or_insert_with(|| Value::Object(Map::new()));
+            if let Value::Object(m) = entry {
+                let mut vars = g.vars.clone();
+                if vars.get("ansible_group_priority").and_then(|p| p.as_i64()) == Some(1) {
+                    vars.remove("ansible_group_priority");
+                }
+                if !vars.is_empty() {
+                    m.insert("vars".into(), Value::Object(vars));
+                }
+            }
+        }
+        v
+    }
+
+    /// `ansible-inventory --list --yaml`: nested groups; a host's variables appear where the host
+    /// is first reached (children before hosts), later occurrences are `{}`.
+    pub fn to_yaml_tree(&self) -> Value {
+        fn rec(inv: &Inventory, name: &str, seen: &mut std::collections::HashSet<String>) -> Value {
+            let g = inv.groups.get(name).cloned().unwrap_or_default();
+            let mut out = Map::new();
+            let kids: Vec<String> = if name == "all" {
+                inv.top_level_groups()
+            } else {
+                inv.groups
+                    .keys()
+                    .filter(|k| g.children.contains(*k))
+                    .cloned()
+                    .collect()
+            };
+            if !kids.is_empty() {
+                let mut c = Map::new();
+                for k in kids {
+                    c.insert(k.clone(), rec(inv, &k, seen));
+                }
+                out.insert("children".into(), Value::Object(c));
+            }
+            let hosts = if name == "all" {
+                inv.groups
+                    .get("ungrouped")
+                    .map(|u| inv.ordered_hosts(u))
+                    .unwrap_or_default()
+            } else {
+                inv.ordered_hosts(&g)
+            };
+            if !hosts.is_empty() {
+                let mut hm = Map::new();
+                for h in hosts {
+                    let vars = if seen.insert(h.clone()) {
+                        Value::Object(inv.vars_for(&h))
+                    } else {
+                        Value::Object(Map::new())
+                    };
+                    hm.insert(h, vars);
+                }
+                out.insert("hosts".into(), Value::Object(hm));
+            }
+            Value::Object(out)
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut top = Map::new();
+        top.insert("all".into(), rec(self, "all", &mut seen));
+        Value::Object(top)
     }
 
     /// `ansible-inventory --graph`.

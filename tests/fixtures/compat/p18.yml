@@ -126,449 +126,437 @@
    {
     "name": "e19",
     "debug": {
-     "msg": "{{ 'http://u:p@host:8080/p/a?q=1#f' | urlsplit('hostname') }}"
+     "msg": "{{ 'http://u:p@host:8080/p/a?q=1#f' | urlsplit('query') }}"
     }
    },
    {
     "name": "e20",
     "debug": {
-     "msg": "{{ 'http://u:p@host:8080/p/a?q=1#f' | urlsplit('query') }}"
+     "msg": "{{ 'http://u:p@host:8080/p/a?q=1#f' | urlsplit }}"
     }
    },
    {
     "name": "e21",
     "debug": {
-     "msg": "{{ 'http://u:p@host:8080/p/a?q=1#f' | urlsplit }}"
+     "msg": "{{ x | mandatory }}"
     }
    },
    {
     "name": "e22",
     "debug": {
-     "msg": "{{ x | mandatory }}"
+     "msg": "{{ undefined_var | default('d') }}"
     }
    },
    {
     "name": "e23",
     "debug": {
-     "msg": "{{ undefined_var | default('d') }}"
+     "msg": "{{ true | ternary('y', 'n') }}"
     }
    },
    {
     "name": "e24",
     "debug": {
-     "msg": "{{ true | ternary('y', 'n') }}"
+     "msg": "{{ none | ternary('y', 'n', 'z') }}"
     }
    },
    {
     "name": "e25",
     "debug": {
-     "msg": "{{ none | ternary('y', 'n', 'z') }}"
+     "msg": "{{ [[1,[2]],[3]] | flatten }}"
     }
    },
    {
     "name": "e26",
     "debug": {
-     "msg": "{{ [[1,[2]],[3]] | flatten }}"
+     "msg": "{{ [[1,[2]],[3]] | flatten(levels=1) }}"
     }
    },
    {
     "name": "e27",
     "debug": {
-     "msg": "{{ [[1,[2]],[3]] | flatten(levels=1) }}"
+     "msg": "{{ {'a':[{'n':1},{'n':2}]} | json_query('a[*].n') }}"
     }
    },
    {
     "name": "e28",
     "debug": {
-     "msg": "{{ {'a':[{'n':1},{'n':2}]} | json_query('a[*].n') }}"
+     "msg": "{{ [{'k':'a','v':1},{'k':'b','v':2}] | items2dict(key_name='k', value_name='v') }}"
     }
    },
    {
     "name": "e29",
     "debug": {
-     "msg": "{{ [{'k':'a','v':1},{'k':'b','v':2}] | items2dict(key_name='k', value_name='v') }}"
+     "msg": "{{ {'a':1} | dict2items }}"
     }
    },
    {
     "name": "e30",
     "debug": {
-     "msg": "{{ {'a':1} | dict2items }}"
+     "msg": "{{ [{'key':'a','value':1}] | items2dict }}"
     }
    },
    {
     "name": "e31",
     "debug": {
-     "msg": "{{ [{'key':'a','value':1}] | items2dict }}"
+     "msg": "{{ [{'a':1},{'a':2}] | community.general.groupby_as_dict('a') }}"
     }
    },
    {
     "name": "e32",
     "debug": {
-     "msg": "{{ [{'a':1},{'a':2}] | community.general.groupby_as_dict('a') }}"
+     "msg": "{{ [{'n':1,'x':1},{'n':2,'x':1}] | community.general.lists_mergeby([{'n':1,'y':2}], 'n') }}"
     }
    },
    {
     "name": "e33",
     "debug": {
-     "msg": "{{ [{'n':1,'x':1},{'n':2,'x':1}] | community.general.lists_mergeby([{'n':1,'y':2}], 'n') }}"
+     "msg": "{{ ['1.10','1.9','1.2'] | community.general.version_sort }}"
     }
    },
    {
     "name": "e34",
     "debug": {
-     "msg": "{{ ['1.10','1.9','1.2'] | community.general.version_sort }}"
+     "msg": "{{ '10M' | human_to_bytes }}"
     }
    },
    {
     "name": "e35",
     "debug": {
-     "msg": "{{ '10M' | human_to_bytes }}"
+     "msg": "{{ 1048576 | human_readable }}"
     }
    },
    {
     "name": "e36",
     "debug": {
-     "msg": "{{ 1048576 | human_readable }}"
+     "msg": "{{ [1,2] | type_debug }}"
     }
    },
    {
     "name": "e37",
     "debug": {
-     "msg": "{{ [1,2] | type_debug }}"
+     "msg": "{{ {'a':{'b':1}} | combine({'a':{'c':2}}, recursive=True) }}"
     }
    },
    {
     "name": "e38",
     "debug": {
-     "msg": "{{ {'a':{'b':1}} | combine({'a':{'c':2}}, recursive=True) }}"
+     "msg": "{{ {'a':[1]} | combine({'a':[2]}, recursive=True, list_merge='append') }}"
     }
    },
    {
     "name": "e39",
     "debug": {
-     "msg": "{{ {'a':[1]} | combine({'a':[2]}, recursive=True, list_merge='append') }}"
+     "msg": "{{ ['a','b'] | zip([1,2]) | list }}"
     }
    },
    {
     "name": "e40",
     "debug": {
-     "msg": "{{ ['a','b'] | zip([1,2]) | list }}"
+     "msg": "{{ ['a','b'] | zip_longest([1]) | list }}"
     }
    },
    {
     "name": "e41",
     "debug": {
-     "msg": "{{ ['a','b'] | zip_longest([1]) | list }}"
+     "msg": "{{ [1,2] | product([3,4]) | list }}"
     }
    },
    {
     "name": "e42",
     "debug": {
-     "msg": "{{ [1,2] | product([3,4]) | list }}"
+     "msg": "{{ [1,2,3] | permutations(2) | list | length }}"
     }
    },
    {
     "name": "e43",
     "debug": {
-     "msg": "{{ [1,2,3] | permutations(2) | list | length }}"
+     "msg": "{{ [1,2,3] | combinations(2) | list }}"
     }
    },
    {
     "name": "e44",
     "debug": {
-     "msg": "{{ [1,2,3] | combinations(2) | list }}"
+     "msg": "{{ 'abc' | regex_replace('b', 'X') }}"
     }
    },
    {
     "name": "e45",
     "debug": {
-     "msg": "{{ 'abc' | regex_replace('b', 'X') }}"
+     "msg": "{{ 'a-b' | split('-') }}"
     }
    },
    {
     "name": "e46",
     "debug": {
-     "msg": "{{ 'a-b' | split('-') }}"
+     "msg": "{{ 'x' | quote }}"
     }
    },
    {
     "name": "e47",
     "debug": {
-     "msg": "{{ 'x' | quote }}"
+     "msg": "{{ '/a/b/c' | basename }}"
     }
    },
    {
     "name": "e48",
     "debug": {
-     "msg": "{{ '/a/b/c' | basename }}"
+     "msg": "{{ '/a/b/c' | dirname }}"
     }
    },
    {
     "name": "e49",
     "debug": {
-     "msg": "{{ '/a/b/c' | dirname }}"
+     "msg": "{{ 'a b' | urlencode }}"
     }
    },
    {
     "name": "e50",
     "debug": {
-     "msg": "{{ '~/x' | expanduser }}"
+     "msg": "{{ {'a':1} | to_json }}"
     }
    },
    {
     "name": "e51",
     "debug": {
-     "msg": "{{ 'a b' | urlencode }}"
+     "msg": "{{ {'a':[1,2]} | to_nice_json }}"
     }
    },
    {
     "name": "e52",
     "debug": {
-     "msg": "{{ {'a':1} | to_json }}"
+     "msg": "{{ {'a':[1,2]} | to_yaml }}"
     }
    },
    {
     "name": "e53",
     "debug": {
-     "msg": "{{ {'a':[1,2]} | to_nice_json }}"
+     "msg": "{{ {'a':[1,2]} | to_nice_yaml }}"
     }
    },
    {
     "name": "e54",
     "debug": {
-     "msg": "{{ {'a':[1,2]} | to_yaml }}"
+     "msg": "{{ 'a: 1' | from_yaml }}"
     }
    },
    {
     "name": "e55",
     "debug": {
-     "msg": "{{ {'a':[1,2]} | to_nice_yaml }}"
+     "msg": "{{ '{\"a\":1}' | from_json }}"
     }
    },
    {
     "name": "e56",
     "debug": {
-     "msg": "{{ 'a: 1' | from_yaml }}"
+     "msg": "{{ [3,1,2] | sort }}"
     }
    },
    {
     "name": "e57",
     "debug": {
-     "msg": "{{ '{\"a\":1}' | from_json }}"
+     "msg": "{{ [3,1,2] | max }}"
     }
    },
    {
     "name": "e58",
     "debug": {
-     "msg": "{{ [3,1,2] | sort }}"
+     "msg": "{{ [1,2,3] | difference([2]) }}"
     }
    },
    {
     "name": "e59",
     "debug": {
-     "msg": "{{ [3,1,2] | max }}"
+     "msg": "{{ [1,2,3] | intersect([2,3]) }}"
     }
    },
    {
     "name": "e60",
     "debug": {
-     "msg": "{{ [1,2,3] | difference([2]) }}"
+     "msg": "{{ [1,2,3] | symmetric_difference([3,4]) }}"
     }
    },
    {
     "name": "e61",
     "debug": {
-     "msg": "{{ [1,2,3] | intersect([2,3]) }}"
+     "msg": "{{ [1,1,2] | unique }}"
     }
    },
    {
     "name": "e62",
     "debug": {
-     "msg": "{{ [1,2,3] | symmetric_difference([3,4]) }}"
+     "msg": "{{ 'abc' | hash('sha1') }}"
     }
    },
    {
     "name": "e63",
     "debug": {
-     "msg": "{{ [1,1,2] | unique }}"
+     "msg": "{{ 'abc' | checksum }}"
     }
    },
    {
     "name": "e64",
     "debug": {
-     "msg": "{{ 'abc' | hash('sha1') }}"
+     "msg": "{{ 'abc' | md5 }}"
     }
    },
    {
     "name": "e65",
     "debug": {
-     "msg": "{{ 'abc' | checksum }}"
+     "msg": "{{ '1.2.3' is version('1.10', '<') }}"
     }
    },
    {
     "name": "e66",
     "debug": {
-     "msg": "{{ 'abc' | md5 }}"
+     "msg": "{{ 'x' | comment }}"
     }
    },
    {
     "name": "e67",
     "debug": {
-     "msg": "{{ '1.2.3' is version('1.10', '<') }}"
+     "msg": "{{ 5 | int | string }}"
     }
    },
    {
     "name": "e68",
     "debug": {
-     "msg": "{{ 'x' | comment }}"
+     "msg": "{{ '5' | int + 1 }}"
     }
    },
    {
     "name": "e69",
     "debug": {
-     "msg": "{{ 5 | int | string }}"
+     "msg": "{{ 3.7 | round }}"
     }
    },
    {
     "name": "e70",
     "debug": {
-     "msg": "{{ '5' | int + 1 }}"
+     "msg": "{{ 3.14159 | round(2) }}"
     }
    },
    {
     "name": "e71",
     "debug": {
-     "msg": "{{ 3.7 | round }}"
+     "msg": "{{ 10 | log(10) }}"
     }
    },
    {
     "name": "e72",
     "debug": {
-     "msg": "{{ 3.14159 | round(2) }}"
+     "msg": "{{ 2 | pow(3) }}"
     }
    },
    {
     "name": "e73",
     "debug": {
-     "msg": "{{ 10 | log(10) }}"
+     "msg": "{{ 16 | root }}"
     }
    },
    {
     "name": "e74",
     "debug": {
-     "msg": "{{ 2 | pow(3) }}"
+     "msg": "{{ [1,2,3] | sum }}"
     }
    },
    {
     "name": "e75",
     "debug": {
-     "msg": "{{ 16 | root }}"
+     "msg": "{{ 'hello world' | title }}"
     }
    },
    {
     "name": "e76",
     "debug": {
-     "msg": "{{ [1,2,3] | sum }}"
+     "msg": "{{ 'abc' | center(7) }}"
     }
    },
    {
     "name": "e77",
     "debug": {
-     "msg": "{{ 'hello world' | title }}"
+     "msg": "{{ lookup('ansible.builtin.vars', 'v1') }}"
     }
    },
    {
     "name": "e78",
     "debug": {
-     "msg": "{{ 'abc' | center(7) }}"
+     "msg": "{{ lookup('ansible.builtin.sequence', 'start=1 end=3')  }}"
     }
    },
    {
     "name": "e79",
     "debug": {
-     "msg": "{{ lookup('ansible.builtin.vars', 'v1') }}"
+     "msg": "{{ query('ansible.builtin.sequence', 'start=1 end=3', 'start=7 end=8') }}"
     }
    },
    {
     "name": "e80",
     "debug": {
-     "msg": "{{ lookup('ansible.builtin.sequence', 'start=1 end=3')  }}"
+     "msg": "{{ lookup('ansible.builtin.together', [1,2], ['a','b']) }}"
     }
    },
    {
     "name": "e81",
     "debug": {
-     "msg": "{{ query('ansible.builtin.sequence', 'start=1 end=3', 'start=7 end=8') }}"
+     "msg": "{{ lookup('ansible.builtin.nested', [1,2], ['a','b']) }}"
     }
    },
    {
     "name": "e82",
     "debug": {
-     "msg": "{{ lookup('ansible.builtin.together', [1,2], ['a','b']) }}"
+     "msg": "{{ lookup('ansible.builtin.dict', {'a':1}) }}"
     }
    },
    {
     "name": "e83",
     "debug": {
-     "msg": "{{ lookup('ansible.builtin.nested', [1,2], ['a','b']) }}"
+     "msg": "{{ lookup('ansible.builtin.indexed_items', ['a','b']) }}"
     }
    },
    {
     "name": "e84",
     "debug": {
-     "msg": "{{ lookup('ansible.builtin.dict', {'a':1}) }}"
+     "msg": "{{ lookup('ansible.builtin.random_choice', 'only') }}"
     }
    },
    {
     "name": "e85",
     "debug": {
-     "msg": "{{ lookup('ansible.builtin.indexed_items', ['a','b']) }}"
+     "msg": "{{ 'ab' | password_hash('sha512', 'saltsalt') }}"
     }
    },
    {
     "name": "e86",
     "debug": {
-     "msg": "{{ lookup('ansible.builtin.random_choice', 'only') }}"
+     "msg": "{{ 'ab' | password_hash('sha256', 'saltsalt') }}"
     }
    },
    {
     "name": "e87",
     "debug": {
-     "msg": "{{ 'ab' | password_hash('sha512', 'saltsalt') }}"
+     "msg": "{{ 'ab' | password_hash('md5', 'saltsalt') }}"
     }
    },
    {
     "name": "e88",
     "debug": {
-     "msg": "{{ 'ab' | password_hash('sha256', 'saltsalt') }}"
+     "msg": "{{ 'ab' | password_hash('sha512', salt='abcdefghijklmnop', rounds=5000) }}"
     }
    },
    {
     "name": "e89",
     "debug": {
-     "msg": "{{ 'ab' | password_hash('md5', 'saltsalt') }}"
+     "msg": "{{ [1,2,3,4,5] | random(seed='x') }}"
     }
    },
    {
     "name": "e90",
     "debug": {
-     "msg": "{{ 'ab' | password_hash('sha512', salt='abcdefghijklmnop', rounds=5000) }}"
-    }
-   },
-   {
-    "name": "e91",
-    "debug": {
-     "msg": "{{ [1,2,3,4,5] | random(seed='x') }}"
-    }
-   },
-   {
-    "name": "e92",
-    "debug": {
      "msg": "{{ 20 | random(seed='abc') }}"
     }
    },
    {
-    "name": "e93",
+    "name": "e91",
     "debug": {
      "msg": "{{ [1,2,3,4,5,6,7,8] | shuffle(seed=42) }}"
     }

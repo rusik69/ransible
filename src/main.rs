@@ -37,8 +37,8 @@ struct Cli {
 #[derive(Args, Clone)]
 struct Common {
     /// Inventory file, directory or comma separated host list
-    #[arg(short = 'i', long = "inventory")]
-    inventory: Option<String>,
+    #[arg(short = 'i', long = "inventory", action = clap::ArgAction::Append)]
+    inventory: Vec<String>,
     /// Further limit selected hosts to a pattern
     #[arg(short = 'l', long = "limit")]
     limit: Option<String>,
@@ -253,6 +253,18 @@ enum Cmd {
         /// Output the variables of one host as JSON
         #[arg(long)]
         host: Option<String>,
+        /// With --list: YAML output
+        #[arg(long)]
+        yaml: bool,
+        /// With --list: TOML output (needs no extra library here)
+        #[arg(long)]
+        toml: bool,
+        /// With --list: keep group vars on groups instead of flattening into hostvars
+        #[arg(long)]
+        export: bool,
+        /// With --graph: also show variables
+        #[arg(long)]
+        vars: bool,
     },
 }
 
@@ -322,10 +334,14 @@ fn contains_hostvars(dir: &Path, depth: usize) -> bool {
 fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
     let cfg = config::get();
     let default = Path::new("/etc/ansible/hosts");
-    let mut inv = match c.inventory.as_ref().or(cfg.inventory.as_ref()) {
-        Some(i) => inventory::Inventory::load(i)?,
-        None if default.exists() => inventory::Inventory::load("/etc/ansible/hosts")?,
-        None => inventory::Inventory::empty_localhost(),
+    let mut inv = if !c.inventory.is_empty() {
+        inventory::Inventory::load_many(&c.inventory)?
+    } else {
+        match cfg.inventory.as_ref() {
+            Some(i) => inventory::Inventory::load(i)?,
+            None if default.exists() => inventory::Inventory::load("/etc/ansible/hosts")?,
+            None => inventory::Inventory::empty_localhost(),
+        }
     };
     // CLI connection overrides go into "all" group vars (lowest) -> use extra to keep simple
     let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -809,14 +825,25 @@ fn run() -> Result<i32> {
             list,
             graph,
             host,
+            yaml,
+            toml,
+            export,
+            vars,
         } => {
+            let _ = vars;
             let runner = build_runner(&common, Path::new("."))?;
             let inv = runner.inv.read().unwrap();
-            if list {
-                println!(
-                    "{}",
-                    pyfmt::json_dumps(&inv.to_list_json(), Some(4), true, true)
-                );
+            if list && yaml {
+                print!("{}", pyfmt::yaml_dump(&inv.to_yaml_tree(), 2, true));
+            } else if list && toml {
+                print!("{}", toml_dump(&inv.to_export_json()));
+            } else if list {
+                let v = if export {
+                    inv.to_export_json()
+                } else {
+                    inv.to_list_json()
+                };
+                println!("{}", pyfmt::json_dumps(&v, Some(4), true, true));
             } else if graph {
                 print!("{}", inv.to_graph());
             } else if let Some(h) = host {
@@ -840,6 +867,45 @@ fn run() -> Result<i32> {
             Ok(0)
         }
     }
+}
+
+/// Minimal TOML rendering of the inventory (`[group]` tables, `[group.hosts.<h>]`/vars).
+fn toml_dump(v: &serde_json::Value) -> String {
+    fn scalar(v: &serde_json::Value) -> String {
+        match v {
+            serde_json::Value::String(s) => format!("{s:?}"),
+            serde_json::Value::Array(a) => {
+                format!("[{}]", a.iter().map(scalar).collect::<Vec<_>>().join(", "))
+            }
+            serde_json::Value::Null => "\"\"".into(),
+            o => o.to_string(),
+        }
+    }
+    let mut out = String::new();
+    if let Some(o) = v.as_object() {
+        for (k, g) in o {
+            if k == "_meta" {
+                continue;
+            }
+            if let Some(m) = g.as_object() {
+                out += &format!("[{k}]\n");
+                for (gk, gv) in m {
+                    if gk != "vars" {
+                        out += &format!("{gk} = {}\n", scalar(gv));
+                    }
+                }
+                out.push('\n');
+                if let Some(vars) = m.get("vars").and_then(|v| v.as_object()) {
+                    out += &format!("[{k}.vars]\n");
+                    for (vk, vv) in vars {
+                        out += &format!("{vk} = {}\n", scalar(vv));
+                    }
+                    out.push('\n');
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Drop-in names: `ansible-playbook`, `ansible`, `ansible-vault`, `ansible-inventory`.

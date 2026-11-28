@@ -1,0 +1,84 @@
+{
+    "_meta": {
+        "hostvars": {
+            "10.0.0.1": {
+                "ansible_port": 2222
+            },
+            "10.0.0.2": {
+                "ansible_port": 2222
+            },
+            "db-a": {
+                "role": "db"
+            },
+            "db-b": {
+                "role": "db"
+            },
+            "db-c": {
+                "role": "db"
+            },
+            "lonely": {
+                "ansible_host": "1.2.3.4",
+                "ansible_port": 22,
+                "n": 1.5,
+                "w": "true",
+                "x": "quoted value",
+                "y": "single",
+                "z": 3
+            },
+            "web01.example.com": {
+                "http_port": 80
+            },
+            "web02.example.com": {
+                "http_port": 80
+            },
+            "web03.example.com": {
+                "http_port": 80
+            }
+        },
+        "profile": "inventory_legacy"
+    },
+    "all": {
+        "children": [
+            "ungrouped",
+            "app",
+            "solo"
+        ],
+        "vars": {
+            "env": "prod"
+        }
+    },
+    "app": {
+        "children": [
+            "web",
+            "db"
+        ],
+        "vars": {
+            "tier": "app"
+        }
+    },
+    "db": {
+        "hosts": [
+            "db-a",
+            "db-b",
+            "db-c"
+        ]
+    },
+    "solo": {
+        "hosts": [
+            "lonely"
+        ]
+    },
+    "web": {
+        "hosts": [
+            "web01.example.com",
+            "web02.example.com",
+            "web03.example.com",
+            "10.0.0.1",
+            "10.0.0.2"
+        ],
+        "vars": {
+            "http_port": 8080,
+            "tier": "front"
+        }
+    }
+}

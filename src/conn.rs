@@ -23,6 +23,9 @@ pub enum Kind {
     Ssh,
     /// `docker` / `podman` / `nerdctl` exec into a running container (host = container name)
     Container(String),
+    /// other "exec into something" transports; `String` is the plugin name
+    /// (`kubectl`, `lxc`, `chroot`, `buildah`)
+    Exec(String),
 }
 
 #[derive(Clone, Debug)]
@@ -39,6 +42,12 @@ pub struct Conn {
     pub become_user: Option<String>, // Some(user) when become is active
     pub become_method: String,
     pub become_password: Option<String>,
+    pub become_flags: Option<String>,
+    pub become_exe: Option<String>,
+    /// retries on ssh connection failure (rc 255), `ansible_ssh_retries`
+    pub retries: u32,
+    /// transport specific settings (`kubectl_namespace`, `kubectl_container`, `kubectl_context`)
+    pub opts: Vec<(String, String)>,
     pub env: Vec<(String, String)>,
     pub mock: Option<Mock>,
 }
@@ -66,6 +75,10 @@ impl Conn {
             become_user: None,
             become_method: "sudo".into(),
             become_password: None,
+            become_flags: None,
+            become_exe: None,
+            retries: 0,
+            opts: vec![],
             env: vec![],
             mock: Some(Mock(Arc::new(f))),
         }
@@ -128,13 +141,28 @@ impl Conn {
         match (&self.become_user, use_become) {
             (Some(u), true) => {
                 let inner = format!("sh -c {}", shell_quote(&full));
+                let flags = self
+                    .become_flags
+                    .as_deref()
+                    .map(|f| format!("{f} "))
+                    .unwrap_or_default();
+                let exe = |d: &str| self.become_exe.clone().unwrap_or_else(|| d.to_string());
                 match self.become_method.as_str() {
-                    "su" => format!("su - {u} -c {}", shell_quote(&full)),
-                    "doas" => format!("doas -u {u} {inner}"),
+                    "su" => format!("{} {flags}- {u} -c {}", exe("su"), shell_quote(&full)),
+                    "doas" => format!("{} {flags}-u {u} {inner}", exe("doas")),
+                    "pbrun" => format!("{} {flags}-u {u} {inner}", exe("pbrun")),
+                    "dzdo" => format!("{} {flags}-u {u} {inner}", exe("dzdo")),
+                    "pfexec" => format!("{} {flags}{inner}", exe("pfexec")),
+                    "ksu" => format!("{} {u} {flags}-e {inner}", exe("ksu")),
+                    "machinectl" => format!(
+                        "{} {flags}shell {u}@ /bin/sh -c {}",
+                        exe("machinectl"),
+                        shell_quote(&full)
+                    ),
                     "sudo" if self.become_password.is_some() => {
-                        format!("sudo -S -p '' -H -u {u} {inner}")
+                        format!("{} -S -p '' -H {flags}-u {u} {inner}", exe("sudo"))
                     }
-                    _ => format!("sudo -n -H -u {u} {inner}"),
+                    _ => format!("{} -n -H {flags}-u {u} {inner}", exe("sudo")),
                 }
             }
             _ => full,
@@ -142,6 +170,12 @@ impl Conn {
     }
 
     fn command(&self, wrapped: &str) -> Command {
+        let opt = |k: &str| {
+            self.opts
+                .iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.clone())
+        };
         match &self.kind {
             Kind::Local => {
                 let mut c = Command::new("/bin/sh");
@@ -162,6 +196,45 @@ impl Conn {
                 c.arg(&self.host).args(["sh", "-c", wrapped]);
                 c
             }
+            Kind::Exec(plugin) => match plugin.as_str() {
+                "kubectl" => {
+                    let mut c = Command::new("kubectl");
+                    if let Some(ctx) = opt("kubectl_context") {
+                        c.args(["--context", &ctx]);
+                    }
+                    if let Some(n) = opt("kubectl_namespace") {
+                        c.args(["-n", &n]);
+                    }
+                    c.args(["exec", "-i"]);
+                    if let Some(k) = opt("kubectl_container") {
+                        c.args(["-c", &k]);
+                    }
+                    c.arg(&self.host).args(["--", "sh", "-c", wrapped]);
+                    c
+                }
+                "lxc" | "lxd" => {
+                    let mut c = Command::new("lxc");
+                    c.arg("exec");
+                    if let Some(r) = opt("lxc_remote") {
+                        c.arg(format!("{r}:{}", self.host));
+                    } else {
+                        c.arg(&self.host);
+                    }
+                    c.args(["--", "sh", "-c", wrapped]);
+                    c
+                }
+                "chroot" => {
+                    let mut c = Command::new("chroot");
+                    c.arg(&self.host).args(["sh", "-c", wrapped]);
+                    c
+                }
+                _ => {
+                    // buildah
+                    let mut c = Command::new("buildah");
+                    c.args(["run", &self.host, "--", "sh", "-c", wrapped]);
+                    c
+                }
+            },
         }
     }
 
@@ -181,30 +254,41 @@ impl Conn {
             v.extend(input.unwrap_or_default());
             input = Some(v);
         }
-        let mut c = self.command(&wrapped);
-        c.stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-        let mut child = c.spawn().map_err(|e| anyhow!("failed to spawn: {e}"))?;
-        let writer = input.map(|data| {
-            let mut si = child.stdin.take().unwrap();
-            std::thread::spawn(move || {
-                let _ = si.write_all(&data);
+        let mut attempt = 0;
+        loop {
+            let mut c = self.command(&wrapped);
+            c.stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
             })
-        });
-        let o = child.wait_with_output()?;
-        if let Some(h) = writer {
-            let _ = h.join();
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+            let mut child = c.spawn().map_err(|e| anyhow!("failed to spawn: {e}"))?;
+            let data = input.clone();
+            let writer = data.map(|data| {
+                let mut si = child.stdin.take().unwrap();
+                std::thread::spawn(move || {
+                    let _ = si.write_all(&data);
+                })
+            });
+            let o = child.wait_with_output()?;
+            if let Some(h) = writer {
+                let _ = h.join();
+            }
+            let rc = o.status.code().unwrap_or(-1);
+            // ssh exits 255 when the connection itself failed: retry like `ansible_ssh_retries`
+            if rc == 255 && self.kind == Kind::Ssh && attempt < self.retries {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                continue;
+            }
+            return Ok(Output {
+                rc,
+                stdout: String::from_utf8_lossy(&o.stdout).into(),
+                stderr: String::from_utf8_lossy(&o.stderr).into(),
+            });
         }
-        Ok(Output {
-            rc: o.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&o.stdout).into(),
-            stderr: String::from_utf8_lossy(&o.stderr).into(),
-        })
     }
 
     /// Run a shell command (honours become).
@@ -289,4 +373,64 @@ fn have(bin: &str) -> bool {
     std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn conn(method: &str) -> Conn {
+        let mut c = Conn::mock(|_, _| Output::default());
+        c.mock = None;
+        c.become_user = Some("app".into());
+        c.become_method = method.into();
+        c
+    }
+
+    #[test]
+    fn become_methods_wrap_the_command() {
+        let c = conn("sudo");
+        assert_eq!(c.wrap("id", true), "sudo -n -H -u app sh -c id");
+        assert_eq!(c.wrap("id", false), "id");
+        assert_eq!(conn("doas").wrap("id", true), "doas -u app sh -c id");
+        assert_eq!(conn("pbrun").wrap("id", true), "pbrun -u app sh -c id");
+        assert_eq!(conn("su").wrap("id", true), "su - app -c id");
+        let mut c = conn("sudo");
+        c.become_flags = Some("-E".into());
+        c.become_exe = Some("/opt/sudo".into());
+        assert_eq!(c.wrap("id", true), "/opt/sudo -n -H -E -u app sh -c id");
+    }
+
+    #[test]
+    fn exec_transports_build_their_argv() {
+        let argv = |c: &Conn| -> Vec<String> {
+            let cmd = c.command("true");
+            std::iter::once(cmd.get_program().to_string_lossy().into_owned())
+                .chain(cmd.get_args().map(|a| a.to_string_lossy().into_owned()))
+                .collect()
+        };
+        let mut c = conn("sudo");
+        c.host = "pod-1".into();
+        c.kind = Kind::Exec("kubectl".into());
+        c.opts = vec![
+            ("kubectl_namespace".into(), "prod".into()),
+            ("kubectl_container".into(), "app".into()),
+        ];
+        assert_eq!(
+            argv(&c),
+            [
+                "kubectl", "-n", "prod", "exec", "-i", "-c", "app", "pod-1", "--", "sh", "-c",
+                "true"
+            ]
+        );
+        c.kind = Kind::Exec("lxc".into());
+        assert_eq!(argv(&c), ["lxc", "exec", "pod-1", "--", "sh", "-c", "true"]);
+        c.kind = Kind::Exec("chroot".into());
+        assert_eq!(argv(&c), ["chroot", "pod-1", "sh", "-c", "true"]);
+        c.kind = Kind::Exec("buildah".into());
+        assert_eq!(
+            argv(&c),
+            ["buildah", "run", "pod-1", "--", "sh", "-c", "true"]
+        );
+    }
 }

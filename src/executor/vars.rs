@@ -297,6 +297,11 @@ impl Runner {
                     .unwrap_or("docker")
                     .to_string(),
             )
+        } else if matches!(
+            connection.rsplit('.').next().unwrap_or(""),
+            "kubectl" | "lxc" | "lxd" | "chroot" | "buildah"
+        ) {
+            crate::conn::Kind::Exec(connection.rsplit('.').next().unwrap_or("").to_string())
         } else {
             crate::conn::Kind::Ssh
         };
@@ -331,6 +336,20 @@ impl Runner {
             },
             become_user: None,
             become_method: "sudo".into(),
+            become_flags: None,
+            become_exe: None,
+            retries: s(&["ansible_ssh_retries"])
+                .and_then(|r| r.parse().ok())
+                .unwrap_or(0),
+            opts: [
+                ("kubectl_namespace", "ansible_kubectl_namespace"),
+                ("kubectl_container", "ansible_kubectl_container"),
+                ("kubectl_context", "ansible_kubectl_context"),
+                ("lxc_remote", "ansible_lxd_remote"),
+            ]
+            .iter()
+            .filter_map(|(k, v)| s(&[v]).map(|x| (k.to_string(), x)))
+            .collect(),
             env: vec![],
         }
     }

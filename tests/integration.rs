@@ -745,3 +745,38 @@ fn compat_extra_filters_match_ansible() {
     let want = std::fs::read_to_string("tests/fixtures/compat/p18.expected").unwrap();
     assert_eq!(stdout.trim_end(), want.trim_end());
 }
+
+#[test]
+fn compat_inventory_formats_and_patterns_match_ansible() {
+    let d = "tests/fixtures/compat/inv2";
+    for f in ["a.ini", "b.yml", "c.toml"] {
+        for (args, ext) in [
+            (vec!["--list"], "list"),
+            (vec!["--list", "--yaml"], "yaml"),
+            (vec!["--list", "--export"], "export"),
+        ] {
+            let path = format!("{d}/{f}");
+            let mut a = vec!["inventory", "-i", path.as_str()];
+            a.extend(args);
+            let (out, code) = run(&a, "/tmp/ransible-it-inv2");
+            assert_eq!(code, 0, "{f} {ext}: {out}");
+            let want = std::fs::read_to_string(format!("{d}/{f}.{ext}")).unwrap();
+            if ext == "list" {
+                // JSON: compare structurally
+                let o: serde_json::Value = serde_json::from_str(&out).unwrap();
+                let w: serde_json::Value = serde_json::from_str(&want).unwrap();
+                assert_eq!(o, w, "{f} {ext}");
+            } else {
+                assert_eq!(out.trim_end(), want.trim_end(), "{f} {ext}");
+            }
+        }
+    }
+    let expected = std::fs::read_to_string(format!("{d}/patterns.expected")).unwrap();
+    for line in expected.lines() {
+        let (pat, want) = line.split_once(" => ").unwrap();
+        let p = format!("{d}/p.ini");
+        let (out, _) = run(&["inventory", "-i", &p, pat], "/tmp/ransible-it-inv2");
+        let got: String = out.lines().map(|l| format!("{},", l.trim())).collect();
+        assert_eq!(got, want, "pattern {pat}");
+    }
+}

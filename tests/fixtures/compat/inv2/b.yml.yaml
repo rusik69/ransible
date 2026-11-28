@@ -1,0 +1,25 @@
+all:
+  children:
+    both:
+      hosts:
+        e1: {}
+        w1: {}
+    east:
+      children:
+        east_web:
+          hosts:
+            e1:
+              a: 1
+              region: east
+              top: 1
+      hosts:
+        e1: {}
+        e2:
+          region: east
+          top: 1
+    west:
+      hosts:
+        w1:
+          a: 9
+          region: west
+          top: 1

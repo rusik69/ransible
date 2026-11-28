@@ -1,0 +1,54 @@
+{
+    "_meta": {
+        "hostvars": {
+            "e1": {
+                "a": 1,
+                "region": "east",
+                "top": 1
+            },
+            "e2": {
+                "region": "east",
+                "top": 1
+            },
+            "w1": {
+                "a": 9,
+                "region": "west",
+                "top": 1
+            }
+        },
+        "profile": "inventory_legacy"
+    },
+    "all": {
+        "children": [
+            "ungrouped",
+            "east",
+            "west",
+            "both"
+        ]
+    },
+    "both": {
+        "hosts": [
+            "e1",
+            "w1"
+        ]
+    },
+    "east": {
+        "children": [
+            "east_web"
+        ],
+        "hosts": [
+            "e1",
+            "e2"
+        ]
+    },
+    "east_web": {
+        "hosts": [
+            "e1"
+        ]
+    },
+    "west": {
+        "hosts": [
+            "w1"
+        ]
+    }
+}

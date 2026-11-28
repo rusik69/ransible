@@ -1,0 +1,18 @@
+all:
+  vars: {top: 1}
+  children:
+    east:
+      hosts:
+        e1: {a: 1}
+        e2:
+      vars: {region: east, ansible_group_priority: 5}
+      children:
+        east_web:
+          hosts: {e1: }
+    west:
+      hosts:
+        w1: {a: 9}
+      vars: {region: west}
+    both:
+      hosts: {e1: , w1: }
+      vars: {region: both, ansible_group_priority: 1}

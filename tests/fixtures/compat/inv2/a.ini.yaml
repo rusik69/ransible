@@ -1,0 +1,53 @@
+all:
+  children:
+    app:
+      children:
+        db:
+          hosts:
+            db-a:
+              env: prod
+              role: db
+              tier: app
+            db-b:
+              env: prod
+              role: db
+              tier: app
+            db-c:
+              env: prod
+              role: db
+              tier: app
+        web:
+          hosts:
+            10.0.0.1:
+              ansible_port: 2222
+              env: prod
+              http_port: 8080
+              tier: front
+            10.0.0.2:
+              ansible_port: 2222
+              env: prod
+              http_port: 8080
+              tier: front
+            web01.example.com:
+              env: prod
+              http_port: 80
+              tier: front
+            web02.example.com:
+              env: prod
+              http_port: 80
+              tier: front
+            web03.example.com:
+              env: prod
+              http_port: 80
+              tier: front
+    solo:
+      hosts:
+        lonely:
+          ansible_host: 1.2.3.4
+          ansible_port: 22
+          env: prod
+          n: 1.5
+          w: 'true'
+          x: quoted value
+          y: single
+          z: 3

@@ -1,0 +1,59 @@
+{
+    "_meta": {
+        "hostvars": {
+            "e1": {
+                "a": 1
+            },
+            "w1": {
+                "a": 9
+            }
+        },
+        "profile": "inventory_legacy"
+    },
+    "all": {
+        "children": [
+            "ungrouped",
+            "east",
+            "west",
+            "both"
+        ],
+        "vars": {
+            "top": 1
+        }
+    },
+    "both": {
+        "hosts": [
+            "e1",
+            "w1"
+        ],
+        "vars": {
+            "region": "both"
+        }
+    },
+    "east": {
+        "children": [
+            "east_web"
+        ],
+        "hosts": [
+            "e1",
+            "e2"
+        ],
+        "vars": {
+            "ansible_group_priority": 5,
+            "region": "east"
+        }
+    },
+    "east_web": {
+        "hosts": [
+            "e1"
+        ]
+    },
+    "west": {
+        "hosts": [
+            "w1"
+        ],
+        "vars": {
+            "region": "west"
+        }
+    }
+}

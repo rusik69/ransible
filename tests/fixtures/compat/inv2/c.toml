@@ -1,0 +1,4 @@
+[g.hosts.h1]
+v = 1
+[g.vars]
+gv = "x"
