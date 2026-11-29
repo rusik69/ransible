@@ -38,6 +38,12 @@ sec sshkeys; for t in ecdsa ed25519 rsa; do f=/etc/ssh/ssh_host_${t}_key.pub; [ 
 sec blocks; for d in /sys/block/*; do n=$(basename $d); printf '%s|%s|%s|%s|%s|%s|%s\n' "$n" "$(cat $d/size 2>/dev/null)" "$(cat $d/queue/rotational 2>/dev/null)" "$(cat $d/removable 2>/dev/null)" "$(cat $d/queue/hw_sector_size 2>/dev/null)" "$(cat $d/device/model 2>/dev/null)" "$(cat $d/device/vendor 2>/dev/null)"; for p in $d/$n*; do [ -d $p ] && printf '  %s|%s|%s\n' "$(basename $p)" "$(cat $p/size 2>/dev/null)" "$(cat $p/start 2>/dev/null)"; done; done
 sec mounts; awk '$3 ~ /^(ext[234]|xfs|btrfs|vfat|zfs|nfs4?|f2fs|ntfs3?|reiserfs|jfs)$/ {print $1"|"$2"|"$3"|"$4}' /proc/mounts 2>/dev/null
 sec ip; ip -4 route get 1.1.1.1 2>/dev/null | head -1
+sec ip6; ip -6 route get 2606:4700:4700::1111 2>/dev/null | head -1
+sec ipaddr; command -v ip >/dev/null 2>&1 && ip -o addr show 2>/dev/null
+sec iplink; command -v ip >/dev/null 2>&1 && ip -o link show 2>/dev/null
+sec netspeed; for n in /sys/class/net/*; do printf '%s=%s\n' "$(basename $n)" "$(cat $n/speed 2>/dev/null)"; done
+sec localroutes4; command -v ip >/dev/null 2>&1 && ip -4 route show table local type local 2>/dev/null
+sec localroutes6; command -v ip >/dev/null 2>&1 && ip -6 route show table local type local 2>/dev/null
 sec lvm; command -v vgs >/dev/null 2>&1 && echo present
 sec timezone; date +%Z
 "#;
@@ -106,8 +112,14 @@ fn subset_of(key: &str) -> &'static str {
         | "virtualization_type"
         | "virtualization_tech_guest"
         | "virtualization_tech_host" => "virtual",
-        "default_ipv4" | "default_ipv6" | "interfaces" | "all_ipv4_addresses"
-        | "all_ipv6_addresses" | "fibre_channel_wwn" | "iscsi_iqn" | "hostnqn" | "dns" => "network",
+        "default_ipv4"
+        | "default_ipv6"
+        | "interfaces"
+        | "all_ipv4_addresses"
+        | "all_ipv6_addresses"
+        | "locally_reachable_ips" => "network",
+        // collectors only part of the default "all" set
+        "fibre_channel_wwn" | "iscsi_iqn" | "hostnqn" | "is_chroot" | "systemd" => "extra",
         "loadavg" => "hardware",
         _ => "min",
     }
@@ -797,6 +809,207 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             put("default_ipv4", json!({"address": src, "interface": dev}));
         }
     }
+    // network interfaces (needs the `ip` tool, like Ansible)
+    {
+        let links = sec("iplink");
+        if !links.is_empty() {
+            // `ip -o link`: "2: eth0: <FLAGS> mtu 1500 ... link/ether aa:bb:cc:dd:ee:ff brd ..."
+            let mut ifs: std::collections::BTreeMap<String, Map<String, Value>> =
+                Default::default();
+            for l in &links {
+                let mut head = l.splitn(3, ':');
+                let (_, name, rest) = (head.next(), head.next(), head.next());
+                let (Some(name), Some(rest)) = (name, rest) else {
+                    continue;
+                };
+                let name = name.trim().split('@').next().unwrap_or("").to_string();
+                let toks: Vec<&str> = rest.split_whitespace().collect();
+                let mtu = toks
+                    .iter()
+                    .position(|t| *t == "mtu")
+                    .and_then(|i| toks.get(i + 1))
+                    .and_then(|v| v.parse::<i64>().ok())
+                    .unwrap_or(0);
+                let mac = toks
+                    .iter()
+                    .position(|t| t.starts_with("link/"))
+                    .and_then(|i| toks.get(i + 1).map(|v| v.to_string()));
+                let ltype = toks
+                    .iter()
+                    .find(|t| t.starts_with("link/"))
+                    .map(|t| t.trim_start_matches("link/"))
+                    .unwrap_or("");
+                let up = rest.contains("UP") && !rest.contains("state DOWN");
+                let mut m = Map::new();
+                m.insert("device".into(), name.clone().into());
+                m.insert("active".into(), up.into());
+                m.insert(
+                    "type".into(),
+                    match ltype {
+                        "ether" => "ether",
+                        "loopback" => "loopback",
+                        o => o,
+                    }
+                    .into(),
+                );
+                m.insert("mtu".into(), mtu.into());
+                m.insert("promisc".into(), rest.contains("PROMISC").into());
+                if let Some(mc) = mac.filter(|_| ltype != "loopback") {
+                    m.insert("macaddress".into(), mc.into());
+                }
+                if let Some(sp) = parse_kv(&sec("netspeed"))
+                    .into_iter()
+                    .find(|(k, _)| *k == name)
+                    .and_then(|(_, v)| v.parse::<i64>().ok())
+                    && sp > 0
+                {
+                    m.insert("speed".into(), sp.into());
+                }
+                ifs.insert(name, m);
+            }
+            let (mut all4, mut all6): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
+            for l in sec("ipaddr") {
+                let t: Vec<&str> = l.split_whitespace().collect();
+                if t.len() < 4 {
+                    continue;
+                }
+                let name = t[1]
+                    .trim_end_matches(':')
+                    .split('@')
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let fam = t[2];
+                let (addr, prefix) = t[3].split_once('/').unwrap_or((t[3], "0"));
+                let prefix: u32 = prefix.parse().unwrap_or(0);
+                let Some(m) = ifs.get_mut(&name) else {
+                    continue;
+                };
+                if fam == "inet" {
+                    let mask = if prefix == 0 {
+                        0u32
+                    } else {
+                        u32::MAX << (32 - prefix)
+                    };
+                    let ip: std::net::Ipv4Addr =
+                        addr.parse().unwrap_or(std::net::Ipv4Addr::UNSPECIFIED);
+                    let net = u32::from(ip) & mask;
+                    let bc = net | !mask;
+                    let brd = t
+                        .iter()
+                        .position(|x| *x == "brd")
+                        .and_then(|i| t.get(i + 1))
+                        .map(|s| s.to_string())
+                        .unwrap_or_default();
+                    let nm = std::net::Ipv4Addr::from(mask).to_string();
+                    all4.push(addr.into());
+                    if !m.contains_key("ipv4") {
+                        m.insert(
+                            "ipv4".into(),
+                            json!({
+                                "address": addr, "broadcast": brd,
+                                "netmask": nm, "network": std::net::Ipv4Addr::from(net).to_string(),
+                                "prefix": prefix.to_string(),
+                            }),
+                        );
+                    } else {
+                        m.entry("ipv4_secondaries")
+                            .or_insert_with(|| json!([]))
+                            .as_array_mut()
+                            .unwrap()
+                            .push(json!({
+                                "address": addr, "broadcast": std::net::Ipv4Addr::from(bc).to_string(),
+                                "netmask": nm, "network": std::net::Ipv4Addr::from(net).to_string(),
+                                "prefix": prefix.to_string(),
+                            }));
+                    }
+                } else if fam == "inet6" {
+                    all6.push(addr.into());
+                    let scope = t
+                        .iter()
+                        .position(|x| *x == "scope")
+                        .and_then(|i| t.get(i + 1))
+                        .copied()
+                        .unwrap_or("global");
+                    m.entry("ipv6")
+                        .or_insert_with(|| json!([]))
+                        .as_array_mut()
+                        .unwrap()
+                        .push(
+                            json!({"address": addr, "prefix": prefix.to_string(), "scope": scope}),
+                        );
+                }
+            }
+            let names: Vec<Value> = ifs.keys().map(|k| Value::from(k.clone())).collect();
+            put("interfaces", Value::Array(names));
+            {
+                let route_ips = |s: Vec<String>| -> Vec<Value> {
+                    s.iter()
+                        .filter_map(|l| l.split_whitespace().nth(1).map(Value::from))
+                        .collect()
+                };
+                put(
+                    "locally_reachable_ips",
+                    json!({"ipv4": route_ips(sec("localroutes4")), "ipv6": route_ips(sec("localroutes6"))}),
+                );
+            }
+            put("all_ipv4_addresses", Value::Array(all4));
+            put("all_ipv6_addresses", Value::Array(all6));
+            // default interface details
+            for (key, route) in [
+                ("default_ipv4", first("ip")),
+                ("default_ipv6", first("ip6")),
+            ] {
+                let dev = route
+                    .split(" dev ")
+                    .nth(1)
+                    .and_then(|r| r.split_whitespace().next())
+                    .unwrap_or("");
+                if dev.is_empty() {
+                    put(key, json!({}));
+                    continue;
+                }
+                let gw = route
+                    .split(" via ")
+                    .nth(1)
+                    .and_then(|r| r.split_whitespace().next())
+                    .unwrap_or("");
+                let (fam_key, ipkey) = if key == "default_ipv4" {
+                    ("ipv4", "ipv4")
+                } else {
+                    ("ipv6", "ipv6")
+                };
+                let _ = ipkey;
+                if let Some(m) = ifs.get(dev) {
+                    let mut d = Map::new();
+                    d.insert("interface".into(), dev.into());
+                    d.insert("gateway".into(), gw.into());
+                    for k in ["macaddress", "mtu", "type"] {
+                        if let Some(v) = m.get(k) {
+                            d.insert(k.into(), v.clone());
+                        }
+                    }
+                    d.insert("alias".into(), dev.into());
+                    if let Some(Value::Object(a4)) = m.get(fam_key) {
+                        for (k, v) in a4 {
+                            d.insert(k.clone(), v.clone());
+                        }
+                    } else if let Some(Value::Array(a6)) = m.get(fam_key)
+                        && let Some(Value::Object(f)) = a6.first()
+                    {
+                        for (k, v) in f {
+                            d.insert(k.clone(), v.clone());
+                        }
+                    }
+                    put(key, Value::Object(d));
+                }
+            }
+            for (n, m) in ifs {
+                let key = n.replace(['-', '.', ':'], "_");
+                put(&key, Value::Object(m));
+            }
+        }
+    }
     // local facts
     let mut local = Map::new();
     if let Some(dir) = st(a, "fact_path") {
@@ -844,7 +1057,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             match s.as_str() {
                 "all" => {
                     seen_all = true;
-                    on.extend(["hardware", "network", "virtual"]);
+                    on.extend(["hardware", "network", "virtual", "extra"]);
                 }
                 "!all" => {
                     on = ["min"].into_iter().collect();
@@ -868,8 +1081,22 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         on.contains(sub)
     };
     let mut out = Map::new();
+    let iface_keys: Vec<String> = f
+        .get("interfaces")
+        .and_then(|v| v.as_array())
+        .map(|l| {
+            l.iter()
+                .filter_map(|x| x.as_str().map(|n| n.replace(['-', '.', ':'], "_")))
+                .collect()
+        })
+        .unwrap_or_default();
     for (k, v) in f {
-        if wanted(subset_of(&k)) {
+        let sub = if iface_keys.contains(&k) {
+            "network"
+        } else {
+            subset_of(&k)
+        };
+        if wanted(sub) {
             out.insert(format!("ansible_{k}"), v);
         }
     }
@@ -890,7 +1117,10 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         out.retain(|k, _| pats.iter().any(|r| r.is_match(k)));
     }
     let mut facts = out;
-    facts.insert("_ansible_facts_gathered".into(), true.into());
+    // only the implicit play-level gathering marks the facts as gathered
+    if a.contains_key("_ansible_gathering") {
+        facts.insert("_ansible_facts_gathered".into(), true.into());
+    }
     facts.insert("gather_subset".into(), json!(subsets));
     facts.insert("module_setup".into(), true.into());
     let mut r = res(false);

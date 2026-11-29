@@ -398,34 +398,6 @@ pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
                 }
             }
         }
-        // password aging via chage
-        let aging = [
-            ("password_expire_min", "-m", 3),
-            ("password_expire_max", "-M", 4),
-            ("password_expire_warn", "-W", 5),
-            ("password_expire_account_disable", "-I", 6),
-        ];
-        let shadow_now = ctx
-            .conn
-            .exec(&format!("getent shadow {n}"))?
-            .stdout
-            .trim()
-            .split(':')
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>();
-        for (key, flag, idx) in aging {
-            if let Some(v) = st(a, key)
-                && shadow_now.get(idx).map(|c| c.as_str()) != Some(v.as_str())
-            {
-                changed = true;
-                if !ctx.check {
-                    let o = run(format!("chage {flag} {} {n}", q(&v)))?;
-                    if o.rc != 0 {
-                        return Ok(failed("chage", &o));
-                    }
-                }
-            }
-        }
         // missing home directory
         if create_home && !ctx.check {
             let home = getent_rec(ctx, "passwd", &name)?
@@ -440,6 +412,37 @@ pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
                     h = q(&home)
                 ))?;
                 changed = true;
+            }
+        }
+    }
+    // password aging via chage
+    let aging = [
+        ("password_expire_min", "-m", 3),
+        ("password_expire_max", "-M", 4),
+        ("password_expire_warn", "-W", 5),
+        ("password_expire_account_disable", "-I", 6),
+    ];
+    let shadow_now = if !exists && ctx.check {
+        vec![]
+    } else {
+        ctx.conn
+            .exec(&format!("getent shadow {n}"))?
+            .stdout
+            .trim()
+            .split(':')
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+    };
+    for (key, flag, idx) in aging {
+        if let Some(v) = st(a, key)
+            && shadow_now.get(idx).map(|c| c.as_str()) != Some(v.as_str())
+        {
+            changed = true;
+            if !ctx.check {
+                let o = run(format!("chage {flag} {} {n}", q(&v)))?;
+                if o.rc != 0 {
+                    return Ok(failed("chage", &o));
+                }
             }
         }
     }
@@ -712,10 +715,50 @@ pub(super) fn timezone(a: &Args, ctx: &Ctx) -> Result<Res> {
     Ok(res(true))
 }
 
+/// Split an authorized_keys line into (options, type, base64, comment).
+fn parse_key_line(l: &str) -> Option<(String, String, String, String)> {
+    let l = l.trim();
+    if l.is_empty() || l.starts_with('#') {
+        return None;
+    }
+    let is_type = |t: &str| {
+        t.starts_with("ssh-") || t.starts_with("ecdsa-") || t.starts_with("sk-") || t == "rsa"
+    };
+    // options may contain quoted spaces: scan tokens outside quotes
+    let mut idx = 0usize;
+    let mut in_q = false;
+    let bytes: Vec<char> = l.chars().collect();
+    let mut start = 0usize;
+    while idx <= bytes.len() {
+        let end = idx == bytes.len() || (!in_q && bytes[idx].is_whitespace());
+        if end {
+            let tok: String = bytes[start..idx].iter().collect();
+            if is_type(&tok) {
+                let opts: String = bytes[..start].iter().collect::<String>().trim().to_string();
+                let rest: String = bytes[idx..].iter().collect::<String>().trim().to_string();
+                let (b64, comment) = match rest.split_once(char::is_whitespace) {
+                    Some((b, c)) => (b.to_string(), c.trim().to_string()),
+                    None => (rest.clone(), String::new()),
+                };
+                return Some((opts, tok, b64, comment));
+            }
+            start = idx + 1;
+        } else if bytes[idx] == '"' {
+            in_q = !in_q;
+        }
+        idx += 1;
+    }
+    None
+}
+
 pub(super) fn authorized_key(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let user = st(a, "user").ok_or_else(|| anyhow!("missing user"))?;
-    let key = st(a, "key").ok_or_else(|| anyhow!("missing key"))?;
-    let key = key.trim().to_string();
+    let user = st(a, "user").ok_or_else(|| anyhow!("missing required arguments: user"))?;
+    let key_arg = st(a, "key").ok_or_else(|| anyhow!("missing required arguments: key"))?;
+    let exclusive = bo(a, "exclusive", false);
+    let absent = st(a, "state").as_deref() == Some("absent");
+    let manage_dir = bo(a, "manage_dir", true);
+    let key_options = st(a, "key_options");
+    let comment = st(a, "comment");
     let home = ctx
         .conn
         .exec(&format!("getent passwd {} | cut -d: -f6", q(&user)))?
@@ -725,111 +768,318 @@ pub(super) fn authorized_key(a: &Args, ctx: &Ctx) -> Result<Res> {
     if home.is_empty() {
         return Ok(fail(format!("user {user} does not exist")));
     }
-    let path = st(a, "path").unwrap_or_else(|| format!("{home}/.ssh/authorized_keys"));
+    let path_arg = st(a, "path");
+    let path = path_arg
+        .clone()
+        .unwrap_or_else(|| format!("{home}/.ssh/authorized_keys"));
     let cur = ctx
         .conn
         .get_bytes(&path)?
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
-    let absent = st(a, "state").as_deref() == Some("absent");
-    let present = cur.lines().any(|l| l.trim() == key);
-    if present != absent {
-        return Ok(res(false));
+    // wanted keys (one or several lines)
+    let wanted: Vec<(String, String, String, String)> =
+        key_arg.lines().filter_map(parse_key_line).collect();
+    if wanted.is_empty() {
+        return Ok(fail("invalid key specified"));
     }
-    if !ctx.check {
-        let new = if absent {
-            cur.lines()
-                .filter(|l| l.trim() != key)
-                .collect::<Vec<_>>()
-                .join("\n")
-                + "\n"
-        } else {
-            format!(
-                "{}{}{key}\n",
-                cur,
-                if cur.is_empty() || cur.ends_with('\n') {
-                    ""
-                } else {
-                    "\n"
+    let mut lines: Vec<String> = cur.lines().map(String::from).collect();
+    let mut changed = false;
+    let ident = |k: &(String, String, String, String)| (k.1.clone(), k.2.clone());
+    for w in &wanted {
+        let pos = lines
+            .iter()
+            .position(|l| parse_key_line(l).is_some_and(|k| ident(&k) == ident(w)));
+        if absent {
+            if let Some(i) = pos {
+                lines.remove(i);
+                changed = true;
+            }
+            continue;
+        }
+        // the line to write: options from key_options (or the key's own), comment override
+        let opts = key_options.clone().unwrap_or_else(|| w.0.clone());
+        let com = comment.clone().unwrap_or_else(|| w.3.clone());
+        let mut line = String::new();
+        if !opts.is_empty() {
+            line += &format!("{opts} ");
+        }
+        line += &format!("{} {}", w.1, w.2);
+        if !com.is_empty() {
+            line += &format!(" {com}");
+        }
+        match pos {
+            Some(i) => {
+                if lines[i].trim() != line {
+                    lines[i] = line;
+                    changed = true;
                 }
-            )
+            }
+            None => {
+                lines.push(line);
+                changed = true;
+            }
+        }
+    }
+    if exclusive && !absent {
+        let before = lines.len();
+        lines.retain(|l| {
+            parse_key_line(l).is_none_or(|k| wanted.iter().any(|w| ident(w) == ident(&k)))
+        });
+        if lines.len() != before {
+            changed = true;
+        }
+    }
+    if changed && !ctx.check {
+        let new = if lines.is_empty() {
+            String::new()
+        } else {
+            lines.join("\n") + "\n"
         };
-        let o = ctx.conn.exec(&format!(
-            "install -d -m 700 -o {u} {d}",
-            u = q(&user),
-            d = q(&dir_of(&path))
-        ))?;
-        if o.rc != 0 {
-            return Ok(fail(o.stderr.trim().to_string()));
+        if manage_dir && path_arg.is_none() {
+            let o = ctx.conn.exec(&format!(
+                "install -d -m 700 -o {u} -g $(id -g {u}) {d}",
+                u = q(&user),
+                d = q(&dir_of(&path))
+            ))?;
+            if o.rc != 0 {
+                return Ok(fail(o.stderr.trim().to_string()));
+            }
         }
         ctx.conn.put(&path, new.as_bytes(), Some("600"))?;
-        ctx.conn.exec(&format!("chown {} {}", q(&user), q(&path)))?;
+        ctx.conn.exec(&format!(
+            "chown {u}:$(id -g {u}) {p}",
+            u = q(&user),
+            p = q(&path)
+        ))?;
     }
-    Ok(res(true))
+    let mut r = res(changed);
+    r.insert(
+        "comment".into(),
+        comment.map(Value::from).unwrap_or(Value::Null),
+    );
+    r.insert("exclusive".into(), exclusive.into());
+    r.insert("follow".into(), bo(a, "follow", false).into());
+    r.insert("key".into(), key_arg.into());
+    r.insert(
+        "key_options".into(),
+        key_options.map(Value::from).unwrap_or(Value::Null),
+    );
+    r.insert("keyfile".into(), path.into());
+    r.insert("manage_dir".into(), manage_dir.into());
+    r.insert(
+        "path".into(),
+        path_arg.map(Value::from).unwrap_or(Value::Null),
+    );
+    r.insert(
+        "state".into(),
+        if absent { "absent" } else { "present" }.into(),
+    );
+    r.insert("user".into(), user.into());
+    r.insert(
+        "validate_certs".into(),
+        bo(a, "validate_certs", true).into(),
+    );
+    Ok(r)
 }
 
 pub(super) fn cron(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let name = st(a, "name").ok_or_else(|| anyhow!("missing name"))?;
+    let name = st(a, "name");
     let user = st(a, "user");
     let absent = st(a, "state").as_deref() == Some("absent");
+    let env = bo(a, "env", false);
+    let cron_file = st(a, "cron_file");
+    let job = st(a, "job");
+    let special = st(a, "special_time");
+    let disabled = bo(a, "disabled", false);
+    if (st(a, "insertafter").is_some() || st(a, "insertbefore").is_some()) && !env {
+        return Ok(fail(
+            "Insertafter and insertbefore parameters are valid only with env=yes",
+        ));
+    }
+    if special.is_some()
+        && ["minute", "hour", "day", "month", "weekday"]
+            .iter()
+            .any(|k| a.contains_key(*k))
+    {
+        return Ok(fail(
+            "You must specify time and date fields or special time.",
+        ));
+    }
+    if cron_file.is_some() && name.is_none() {
+        return Ok(fail("cron_file parameter requires name"));
+    }
+    if env && name.is_none() {
+        return Ok(fail(
+            "You must specify 'name' while working with environment variables (env=yes)",
+        ));
+    }
+    if !absent && !env && job.is_none() && name.is_some() {
+        // existing job may still be updated by schedule only; a new one needs `job`
+    }
+    let target = cron_file.as_ref().map(|f| {
+        if f.starts_with('/') {
+            f.clone()
+        } else {
+            format!("/etc/cron.d/{f}")
+        }
+    });
     let uflag = user
         .as_ref()
         .map(|u| format!("-u {}", q(u)))
         .unwrap_or_default();
-    let cur = ctx
-        .conn
-        .exec(&format!("crontab -l {uflag} 2>/dev/null"))?
-        .stdout;
-    let marker = format!("#Ansible: {name}");
-    let mut ls: Vec<String> = cur.lines().map(String::from).collect();
-    let idx = ls.iter().position(|l| *l == marker);
-    let g = |k: &str, d: &str| st(a, k).unwrap_or_else(|| d.to_string());
-    let disabled = bo(a, "disabled", false);
-    let job = st(a, "job").unwrap_or_default();
-    let line = if let Some(sp) = st(a, "special_time") {
-        format!("{}@{sp} {job}", if disabled { "#" } else { "" })
-    } else {
-        format!(
-            "{}{} {} {} {} {} {job}",
-            if disabled { "#" } else { "" },
-            g("minute", "*"),
-            g("hour", "*"),
-            g("day", "*"),
-            g("month", "*"),
-            g("weekday", "*")
-        )
-    };
-    let orig = ls.clone();
-    match (idx, absent) {
-        (Some(i), true) => {
-            ls.drain(i..(i + 2).min(ls.len()));
+    let cur = match &target {
+        Some(t) => ctx
+            .conn
+            .get_bytes(t)?
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default(),
+        None => {
+            ctx.conn
+                .exec(&format!("crontab -l {uflag} 2>/dev/null"))?
+                .stdout
         }
-        (Some(i), false) => {
-            if i + 1 < ls.len() {
-                ls[i + 1] = line
-            } else {
-                ls.push(line)
+    };
+    let mut ls: Vec<String> = cur.lines().map(String::from).collect();
+    let orig = ls.clone();
+    let g = |k: &str| st(a, k).unwrap_or_else(|| "*".to_string());
+    let owner = user.clone().unwrap_or_else(|| "root".into());
+    if env {
+        let n = name.clone().unwrap();
+        let value = st(a, "value");
+        let prefix = format!("{n}=");
+        let pos = ls.iter().position(|l| l.starts_with(&prefix));
+        if absent {
+            if let Some(i) = pos {
+                ls.remove(i);
+            }
+        } else {
+            let Some(v) = value else {
+                return Ok(fail(
+                    "You must specify 'value' while working with environment variables (env=yes)",
+                ));
+            };
+            let decl = format!("{n}=\"{v}\"");
+            match pos {
+                Some(i) => ls[i] = decl,
+                None => {
+                    let mut at = 0usize;
+                    if let Some(af) = st(a, "insertafter") {
+                        match ls.iter().position(|l| l.starts_with(&format!("{af}="))) {
+                            Some(i) => at = i + 1,
+                            None => at = ls.len(),
+                        }
+                    } else if let Some(bf) = st(a, "insertbefore")
+                        && let Some(i) = ls.iter().position(|l| l.starts_with(&format!("{bf}=")))
+                    {
+                        at = i;
+                    }
+                    ls.insert(at, decl);
+                }
             }
         }
-        (None, true) => {}
-        (None, false) => {
-            ls.push(marker);
-            ls.push(line);
+    } else if let Some(n) = &name {
+        let marker = format!("#Ansible: {n}");
+        let idx = ls.iter().position(|l| *l == marker);
+        let line = {
+            let sched = match &special {
+                Some(sp) => format!("@{sp}"),
+                None => format!(
+                    "{} {} {} {} {}",
+                    g("minute"),
+                    g("hour"),
+                    g("day"),
+                    g("month"),
+                    g("weekday")
+                ),
+            };
+            let tail = if target.is_some() {
+                format!("{sched} {owner}")
+            } else {
+                sched
+            };
+            let jb = job.clone();
+            (tail, jb)
+        };
+        match (idx, absent) {
+            (Some(i), true) => {
+                ls.drain(i..(i + 2).min(ls.len()));
+            }
+            (Some(i), false) => {
+                // keep the existing command when only the schedule is changed
+                let existing_job = ls.get(i + 1).map(|l| {
+                    let t = l.trim_start_matches('#').trim_start();
+                    let skip =
+                        if t.starts_with('@') { 1 } else { 5 } + usize::from(target.is_some());
+                    t.split_whitespace()
+                        .skip(skip)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                });
+                let Some(cmd) = line.1.clone().or(existing_job) else {
+                    return Ok(fail(
+                        "You must specify 'job' to install a new cron job or variable",
+                    ));
+                };
+                let full = format!("{}{} {}", if disabled { "#" } else { "" }, line.0, cmd);
+                if i + 1 < ls.len() {
+                    ls[i + 1] = full;
+                } else {
+                    ls.push(full);
+                }
+            }
+            (None, true) => {}
+            (None, false) => {
+                let Some(cmd) = line.1.clone() else {
+                    return Ok(fail(
+                        "You must specify 'job' to install a new cron job or variable",
+                    ));
+                };
+                ls.push(marker);
+                ls.push(format!(
+                    "{}{} {}",
+                    if disabled { "#" } else { "" },
+                    line.0,
+                    cmd
+                ));
+            }
         }
     }
-    if ls == orig {
-        return Ok(res(false));
-    }
-    if !ctx.check {
-        let o = ctx.conn.exec_stdin(
-            &format!("crontab {uflag} -"),
-            (ls.join("\n") + "\n").as_bytes(),
-        )?;
-        if o.rc != 0 {
-            return Ok(fail(o.stderr.trim().to_string()));
+    let changed = ls != orig;
+    if changed && !ctx.check {
+        if let Some(t) = &target {
+            if ls.iter().all(|l| l.trim().is_empty()) {
+                ctx.conn.exec(&format!("rm -f {}", q(t)))?;
+            } else {
+                ctx.conn
+                    .put(t, (ls.join("\n") + "\n").as_bytes(), Some("644"))?;
+                ctx.conn.exec(&format!("chown root:root {}", q(t)))?;
+            }
+        } else {
+            let o = ctx.conn.exec_stdin(
+                &format!("crontab {uflag} -"),
+                (ls.join("\n") + "\n").as_bytes(),
+            )?;
+            if o.rc != 0 {
+                return Ok(fail(o.stderr.trim().to_string()));
+            }
         }
     }
-    Ok(res(true))
+    let jobs: Vec<Value> = ls
+        .iter()
+        .filter_map(|l| l.strip_prefix("#Ansible: ").map(Value::from))
+        .collect();
+    let envs: Vec<Value> = ls
+        .iter()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .filter_map(|l| l.split_once('=').map(|(k, _)| k.trim()))
+        .filter(|k| !k.contains(' ') && !k.is_empty())
+        .map(Value::from)
+        .collect();
+    let mut r = res(changed);
+    r.insert("jobs".into(), Value::Array(jobs));
+    r.insert("envs".into(), Value::Array(envs));
+    Ok(r)
 }
 
 pub(super) fn service_facts(ctx: &Ctx) -> Result<Res> {
@@ -1080,10 +1330,13 @@ pub(super) fn systemd(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
     }
     if let Some(state) = st(a, "state") {
-        let active = show("ActiveState") == "active";
+        let astate = show("ActiveState");
+        let active = astate == "active" || astate == "activating";
         let act = match state.as_str() {
             "started" if !active => Some(("start", "start")),
-            "stopped" if active => Some(("stop", "stop")),
+            "stopped" if active || astate == "deactivating" => Some(("stop", "stop")),
+            // restarted/reloaded on a stopped unit just start it (and report `started`)
+            "restarted" | "reloaded" if !active => Some(("start", "start")),
             "restarted" => Some(("restart", "restart")),
             "reloaded" => Some(("reload", "reload")),
             "started" | "stopped" => None,
@@ -1106,7 +1359,12 @@ pub(super) fn systemd(a: &Args, ctx: &Ctx) -> Result<Res> {
                 }
             }
         }
-        r.insert("state".into(), state.into());
+        let shown = if matches!(state.as_str(), "restarted" | "reloaded") {
+            "started".to_string()
+        } else {
+            state
+        };
+        r.insert("state".into(), shown.into());
     }
     if let Some(en) = a.get("enabled").and_then(loose_bool) {
         r.insert("enabled".into(), en.into());

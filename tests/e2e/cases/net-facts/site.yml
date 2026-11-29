@@ -1,0 +1,17 @@
+- name: network facts need iproute2
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - apt: {name: iproute2, state: present, update_cache: true}
+    - setup: {gather_subset: [network]}
+    - copy:
+        dest: /tmp/netfacts
+        content: |
+          keys={{ ansible_facts.keys() | reject('equalto', 'distribution_cpe_name') | sort | join(',') }}
+          interfaces={{ ansible_facts.interfaces | sort | join(',') }}
+          lo={{ ansible_facts.lo | to_json(sort_keys=true) }}
+          eth_keys={{ ansible_facts[ansible_facts.default_ipv4.interface].keys() | sort | join(',') }}
+          default_ipv4_keys={{ ansible_facts.default_ipv4.keys() | sort | join(',') }}
+          all4={{ ansible_facts.all_ipv4_addresses | length > 0 }}
+          v6={{ ansible_facts.default_ipv6 | default({}) | length }}

@@ -1,0 +1,54 @@
+- name: systemd/service result shapes
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - copy:
+        dest: /etc/systemd/system/probe2.service
+        content: |
+          [Unit]
+          Description=probe2
+          [Service]
+          ExecStart=/bin/sleep 3000
+          [Install]
+          WantedBy=multi-user.target
+    - systemd: {daemon_reload: true}
+      register: s0
+    - systemd: {name: probe2, state: started, enabled: true}
+      register: s1
+    - systemd: {name: probe2}
+      register: s2
+    - systemd: {name: probe2, state: stopped}
+      register: s3
+    - systemd: {name: probe2, state: reloaded}
+      register: s4
+      ignore_errors: true
+    - systemd: {name: nonexistent-svc, state: started}
+      register: s5
+      ignore_errors: true
+    - systemd: {name: apt-daily.timer, masked: true}
+      register: s6
+    - systemd: {name: apt-daily.timer, masked: false}
+      register: s7
+    - service: {name: probe2, state: started}
+      register: v1
+    - service: {name: probe2, state: started}
+      register: v2
+    - service: {name: probe2, state: stopped, enabled: false}
+      register: v3
+    - service: {name: nonexistent-svc, state: started}
+      register: v4
+      ignore_errors: true
+    - debug:
+        msg:
+          - "{{ s0.keys() | sort | join(',') }}"
+          - "{{ s1.keys() | sort | join(',') }} {{ s1.changed }} {{ s1.name }} {{ s1.state }} {{ s1.enabled }}"
+          - "{{ s2.keys() | sort | join(',') }} {{ s2.changed }}"
+          - "{{ s3.changed }} {{ s3.state }}"
+          - "{{ s4.msg | default('-') }}"
+          - "{{ s5.msg | default('-') }}"
+          - "{{ s2.status.keys() | sort | list | length > 20 }} {{ s2.status.ActiveState }} {{ s2.status.UnitFileState | default('-') }}"
+          - "{{ s6.changed }} {{ s7.changed }}"
+          - "{{ v1.keys() | sort | join(',') }} {{ v1.changed }} {{ v2.changed }} {{ v1.state }} {{ v1.name }}"
+          - "{{ v3.keys() | sort | join(',') }} {{ v3.changed }} {{ v3.enabled }}"
+          - "{{ v4.msg | default('-') }}"

@@ -130,6 +130,7 @@ impl Runner {
                 }
             }
             let mut args = Map::new();
+            args.insert("_ansible_gathering".into(), true.into());
             for k in ["gather_subset", "gather_timeout", "fact_path"] {
                 if let Some(v) = play.kw.get(k) {
                     args.insert(k.to_string(), v.clone());

@@ -1,0 +1,57 @@
+- name: cron, authorized_key, user/group result shapes
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - apt: {name: cron, state: present, update_cache: true}
+    - user: {name: zed, shell: /bin/bash, password_expire_max: 90, password_expire_min: 1, password_expire_warn: 7}
+      register: u1
+    - user: {name: zed, password_expire_max: 90}
+      register: u2
+    - user: {name: zed, groups: [adm], append: true, comment: "Zed Z", update_password: on_create}
+      register: u3
+    - user: {name: zed, uid_min: 3000, uid_max: 3010}
+      register: u4
+    - user: {name: zed, state: absent, remove: true}
+      register: u5
+    - group: {name: zgrp, gid_min: 3100, gid_max: 3200}
+      register: g1
+    - group: {name: zgrp}
+      register: g2
+    - group: {name: zgrp, state: absent}
+      register: g3
+    - debug: msg="{{ [u1.keys() | sort | join(','), u2.keys() | sort | join(','), u3.keys() | sort | join(','), u4.keys() | sort | join(','), u5.keys() | sort | join(','), g1.keys() | sort | join(','), g2.keys() | sort | join(','), g3.keys() | sort | join(',')] }}"
+    - user: {name: keyuser, create_home: true, shell: /bin/sh}
+    - authorized_key: {user: keyuser, key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGJ22cWtrydZb0JL+EMXonXSvfScY40juJTJO3JvDEa4 one@host"}
+      register: a1
+    - authorized_key: {user: keyuser, key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGJ22cWtrydZb0JL+EMXonXSvfScY40juJTJO3JvDEa4 one@host"}
+      register: a2
+    - authorized_key: {user: keyuser, key: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQDCOmiYDJzrGiVy two@host", key_options: 'no-pty,from="10.0.0.1"', comment: renamed}
+      register: a3
+    - authorized_key: {user: keyuser, key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGJ22cWtrydZb0JL+EMXonXSvfScY40juJTJO3JvDEa4 one@host", state: absent}
+      register: a4
+    - authorized_key: {user: keyuser, key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGJ22cWtrydZb0JL+EMXonXSvfScY40juJTJO3JvDEa4 one@host", exclusive: true}
+      register: a5
+    - debug: msg="{{ [a1.changed, a2.changed, a3.changed, a4.changed, a5.changed, a1.keys() | sort | list, a1.user, a1.exclusive, a1.key_options | default('-')] }}"
+    - cron: {name: "job a", minute: "0", hour: "3", job: "/bin/true", user: root}
+      register: c1
+    - cron: {name: "job a", minute: "0", hour: "3", job: "/bin/true", user: root}
+      register: c2
+    - cron: {name: "job a", minute: "5", hour: "*/2", weekday: "1-5", job: "/bin/false", user: root}
+      register: c3
+    - cron: {name: "job b", special_time: reboot, job: "/bin/echo up", user: root}
+      register: c4
+    - cron: {name: "job c", job: "/bin/echo off", disabled: true, user: root}
+      register: c5
+    - cron: {name: PATH, env: true, value: "/usr/bin:/bin", user: root}
+      register: c6
+    - cron: {name: "job a", state: absent, user: root}
+      register: c7
+    - cron: {name: "in file", job: "/bin/true", cron_file: ansible_extra, user: root, minute: "1"}
+      register: c8
+    - cron: {name: "in file", cron_file: ansible_extra, state: absent}
+      register: c9
+    - debug: msg="{{ [c1, c2, c3, c4, c5, c6, c7, c8, c9] | map(attribute='changed') | list }} {{ c1.keys() | sort | list }}"
+    - cron: {name: "ins", job: "/bin/true", user: root, insertbefore: "x"}
+      register: c10
+      ignore_errors: true
