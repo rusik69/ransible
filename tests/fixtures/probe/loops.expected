@@ -1,0 +1,140 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=a) => {
+    "msg": "a"
+}
+ok: [localhost] => (item=b) => {
+    "msg": "b"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=x) => {
+    "msg": "0 x"
+}
+ok: [localhost] => (item=y) => {
+    "msg": "1 y"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=p) => {
+    "msg": "1/3 True False - q"
+}
+ok: [localhost] => (item=q) => {
+    "msg": "2/3 False False p r"
+}
+ok: [localhost] => (item=r) => {
+    "msg": "3/3 False True q -"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=1) => {
+    "msg": 1
+}
+ok: [localhost] => (item=2) => {
+    "msg": 2
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=1) => {
+    "msg": 1
+}
+ok: [localhost] => (item=2) => {
+    "msg": 2
+}
+ok: [localhost] => (item=3) => {
+    "msg": 3
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=['a', 1]) => {
+    "msg": "a1"
+}
+ok: [localhost] => (item=['a', 2]) => {
+    "msg": "a2"
+}
+ok: [localhost] => (item=['b', 1]) => {
+    "msg": "b1"
+}
+ok: [localhost] => (item=['b', 2]) => {
+    "msg": "b2"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item={'key': 'k1', 'value': 'v1'}) => {
+    "msg": "k1=v1"
+}
+ok: [localhost] => (item={'key': 'k2', 'value': 'v2'}) => {
+    "msg": "k2=v2"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=1) => {
+    "msg": "1"
+}
+ok: [localhost] => (item=2) => {
+    "msg": "2"
+}
+ok: [localhost] => (item=3) => {
+    "msg": "3"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=[1, 'a']) => {
+    "msg": [
+        1,
+        "a"
+    ]
+}
+ok: [localhost] => (item=[2, 'b']) => {
+    "msg": [
+        2,
+        "b"
+    ]
+}
+
+TASK [debug] *******************************************************************
+skipping: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/lk/f.txt) => {
+    "msg": "f.txt"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "['changed', 'failed', 'msg', 'results'] ['ansible_loop_var', 'changed', 'failed', 'item', 'msg'] - i"
+}
+
+TASK [command] *****************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost] => (item=1)
+changed: [localhost] => (item=2)
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[False, True] True All items completed"
+}
+
+TASK [command] *****************************************************************
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/loops.yml:39:7
+
+37       changed_when: item == 2
+38     - debug: msg="{{ r3.results | map(attribute='changed') | list }} {{ r3.changed }} {{ r3.msg | default('-') }}"
+39     - command: "false"
+         ^ column 7
+
+failed: [localhost] (item=1) => {"ansible_loop_var": "item", "changed": true, "cmd": ["false"], "delta": "0:00:00.018554", "end": "2026-11-29 18:11:41.455396", "item": 1, "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "2026-11-29 18:11:41.436842", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+failed: [localhost] (item=2) => {"ansible_loop_var": "item", "changed": true, "cmd": ["false"], "delta": "0:00:00.005316", "end": "2026-11-29 18:11:41.714722", "item": 2, "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "2026-11-29 18:11:41.709406", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True One or more items failed [True, True]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=2    unreachable=0    failed=0    skipped=1    rescued=0    ignored=1   
+

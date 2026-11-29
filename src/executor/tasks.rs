@@ -218,6 +218,10 @@ impl Runner {
                 out.res.insert(loop_var.clone(), v.clone());
                 out.res
                     .insert("ansible_loop_var".into(), loop_var.clone().into());
+                if let Some(iv) = &index_var {
+                    out.res
+                        .insert("ansible_index_var".into(), iv.clone().into());
+                }
             }
             let label = it.as_ref().map(|v| {
                 let l = loop_ctl
@@ -323,17 +327,25 @@ impl Runner {
         }
         let agg: Map<String, Value> = if items.is_some() {
             let mut m = Map::new();
-            m.insert("results".into(), Value::Array(results.clone()));
             m.insert("changed".into(), any_changed.into());
             m.insert("failed".into(), any_failed.into());
-            m.insert(
-                "skipped".into(),
-                (all_skipped && !results.is_empty()).into(),
-            );
+            let msg = if any_failed {
+                "One or more items failed"
+            } else if all_skipped && !results.is_empty() {
+                "All items skipped"
+            } else {
+                "All items completed"
+            };
             if results.is_empty() {
                 m.insert("skipped".into(), true.into());
                 m.insert("skip_reason".into(), "No items in the list".into());
+            } else {
+                m.insert("msg".into(), msg.into());
+                if all_skipped {
+                    m.insert("skipped".into(), true.into());
+                }
             }
+            m.insert("results".into(), Value::Array(results.clone()));
             m
         } else {
             match results.pop() {

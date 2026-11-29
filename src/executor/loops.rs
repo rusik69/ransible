@@ -68,7 +68,13 @@ pub(super) fn with_transform(kind: &str, v: Value, t: &Task, play: &Play) -> Res
                 let full = if Path::new(&pat).is_absolute() {
                     PathBuf::from(&pat)
                 } else {
-                    t.dir.join("files").join(&pat)
+                    // `files/` next to the playbook first, then the playbook directory itself
+                    let in_files = t.dir.join("files").join(&pat);
+                    if in_files.parent().is_some_and(|p| p.is_dir()) {
+                        in_files
+                    } else {
+                        t.dir.join(&pat)
+                    }
                 };
                 let (dir, fp) = (
                     full.parent().unwrap_or(Path::new(".")).to_path_buf(),
@@ -151,7 +157,15 @@ pub(super) fn with_transform(kind: &str, v: Value, t: &Task, play: &Play) -> Res
             out
         }
         "sequence" => {
-            let o = v.as_object().cloned().unwrap_or_default();
+            // `with_sequence: start=1 end=3 stride=2` (k=v string) or a mapping
+            let o = match v {
+                Value::String(s) => s
+                    .split_whitespace()
+                    .filter_map(|kv| kv.split_once('='))
+                    .map(|(k, v)| (k.to_string(), Value::String(v.to_string())))
+                    .collect(),
+                other => other.as_object().cloned().unwrap_or_default(),
+            };
             let g = |k: &str| {
                 o.get(k).and_then(|x| {
                     x.as_i64()

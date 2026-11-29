@@ -284,6 +284,7 @@ impl ConsoleSink {
             _ => host.to_string(),
         };
         let no_log = obj.remove("_ansible_no_log").is_some();
+        obj.remove("ansible_index_var");
         // the callback prints diffs and tracebacks separately, never inside the result
         obj.remove("diff");
         obj.remove("exception");

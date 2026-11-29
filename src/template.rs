@@ -168,6 +168,12 @@ impl Templar {
         env.set_formatter(|out, state, value| {
             if value.is_none() {
                 Ok(())
+            } else if value.is_undefined() {
+                // printing an undefined value is an error, as in Ansible (chaining/defaults still work)
+                Err(Error::new(
+                    ErrorKind::UndefinedError,
+                    "ransible: undefined value in template output",
+                ))
             } else {
                 minijinja::escape_formatter(out, state, value)
             }
@@ -996,10 +1002,29 @@ impl Templar {
             }
             return Ok(to_json_val(&v));
         }
-        let out = self
-            .env
-            .render_str(s, Self::ctx_for(vars, s))
-            .map_err(|e| anyhow!("template error in '{s}': {e}"))?;
+        let out = match self.env.render_str(s, Self::ctx_for(vars, s)) {
+            Ok(o) => o,
+            Err(e) if e.kind() == ErrorKind::UndefinedError => {
+                // name the undefined variable like Ansible: evaluate each `{{ expr }}` on its own
+                let re = regex::Regex::new(r"\{\{-?\s*(.*?)\s*-?\}\}").unwrap();
+                for c in re.captures_iter(s) {
+                    let expr = c[1].to_string();
+                    if let Ok(ce) = self.env.compile_expression(&expr)
+                        && let Ok(v) = ce.eval(Self::ctx_for(vars, &expr))
+                        && v.is_undefined()
+                    {
+                        let name = expr
+                            .split(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+                            .find(|x| !x.is_empty())
+                            .unwrap_or(&expr)
+                            .to_string();
+                        return Err(anyhow!("'{name}' is undefined (in template '{s}')"));
+                    }
+                }
+                return Err(anyhow!("template error in '{s}': {e}"));
+            }
+            Err(e) => return Err(anyhow!("template error in '{s}': {e}")),
+        };
         Ok(Value::String(out))
     }
 
