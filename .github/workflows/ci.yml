@@ -74,8 +74,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Install ansible
-        run: pipx install ansible-core
+      - name: Install ansible and collections
+        run: |
+          pipx install ansible-core
+          ansible-galaxy collection install community.general ansible.posix
       - run: tests/tools/probe_drift.py
   e2e:
     # Differential tests against real ansible-playbook using podman containers.
