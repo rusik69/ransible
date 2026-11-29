@@ -1,0 +1,42 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - shell: "sleep 1; echo done"
+      async: 30
+      poll: 0
+      register: j1
+    - async_status: {jid: "{{ j1.ansible_job_id }}"}
+      register: s1
+      until: s1.finished
+      retries: 10
+      delay: 1
+    - shell: "echo fast"
+      async: 30
+      poll: 1
+      register: j2
+    - shell: "echo three"
+      async: 5
+      poll: 1
+      register: j3
+    - shell: "exit 3"
+      async: 10
+      poll: 1
+      register: j4
+      ignore_errors: true
+    - shell: "sleep 1; echo x"
+      async: 30
+      poll: 0
+      register: j5
+    - async_status: {jid: "{{ j5.ansible_job_id }}"}
+      register: s5a
+    - async_status: {jid: "{{ j5.ansible_job_id }}"}
+      register: s5b
+      until: s5b.finished
+      retries: 10
+      delay: 1
+    - async_status: {jid: "{{ j5.ansible_job_id }}", mode: cleanup}
+      register: s5c
+    - async_status: {jid: "nosuch.123"}
+      register: s6
+      ignore_errors: true
+    - debug: msg="{{ [j1.keys() | sort | list, s1.keys() | sort | list, j2.keys() | sort | list, j2.stdout, j3.msg | default('-'), j3.keys() | sort | list, j4.rc, j4.keys() | sort | list, s5a.finished, s5a.keys() | sort | list, s5b.keys() | sort | list, s5c.keys() | sort | list, s6.msg | default('-'), s6.keys() | sort | list, j1.started, j1.finished, s1.stdout] | to_json }}"

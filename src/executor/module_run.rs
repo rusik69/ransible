@@ -153,6 +153,28 @@ impl Runner {
             Ok(r) => r,
             Err(e) => return fail(format!("{e:#}"), false),
         };
+        // async with polling runs to completion here; Ansible still reports the job bookkeeping keys
+        if async_secs.is_some() && poll > 0 && matches!(t.module.as_str(), "command" | "shell") {
+            let jid = format!(
+                "j{}.{}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos() % 1_000_000_000_000)
+                    .unwrap_or(0),
+                std::process::id()
+            );
+            let home = conn
+                .exec("echo $HOME")
+                .map(|o| o.stdout.trim().to_string())
+                .unwrap_or_default();
+            res.insert("ansible_job_id".into(), jid.clone().into());
+            res.insert("started".into(), 1.into());
+            res.insert("finished".into(), 1.into());
+            res.insert(
+                "results_file".into(),
+                format!("{home}/.ansible_async/{jid}").into(),
+            );
+        }
         // unreachable detection
         if res.get("rc").and_then(|r| r.as_i64()) == Some(255) && !conn.local {
             let se = res.get("stderr").and_then(|s| s.as_str()).unwrap_or("");
