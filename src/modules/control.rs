@@ -27,10 +27,14 @@ pub(super) fn debug(a: &Args, ctx: &Ctx) -> Result<Res> {
     }
     if let Some(v) = st(a, "var") {
         let expr = format!("{{{{ {v} }}}}");
-        let val = ctx
-            .templar
-            .render_str(&expr, ctx.vars)
-            .unwrap_or_else(|_| Value::String("VARIABLE IS NOT DEFINED!".into()));
+        let val = ctx.templar.render_str(&expr, ctx.vars).unwrap_or_else(|_| {
+            Value::String(format!(
+                "<< error 1 - '{}' is undefined >>",
+                v.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .next()
+                    .unwrap_or(&v)
+            ))
+        });
         r.insert(v, val);
     } else {
         r.insert(

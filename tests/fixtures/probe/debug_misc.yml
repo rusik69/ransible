@@ -1,0 +1,38 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {lst: [1, 2], dd: {a: 1}, s: "str"}
+  tasks:
+    - debug:
+      register: d0
+    - debug: {msg: "hello"}
+      register: d1
+    - debug: {var: lst}
+      register: d2
+    - debug: {var: undefined_zz}
+      register: d3
+    - debug: {var: dd.a}
+      register: d4
+    - debug: {msg: ["a", "{{ s }}"]}
+      register: d5
+    - debug: {var: "s | upper"}
+      register: d6
+    - debug: {msg: x, verbosity: 1}
+      register: d7
+    - ping:
+      register: p1
+    - ping: {data: crash}
+      register: p2
+      ignore_errors: true
+    - add_host: {name: newh, groups: [g1, g2], foo: bar}
+      register: a1
+    - meta: noop
+      register: m1
+    - set_fact: {cacheable: true, cf: 1}
+      register: sf
+    - wait_for_connection: {timeout: 5}
+      register: w1
+    - debug: msg="{{ [d0.keys()|sort|list, d0.msg, d1.keys()|sort|list, d2.keys()|sort|list, d2.lst, d3.undefined_zz, d4.keys()|sort|list, d4['dd.a'], d5.msg, d6.keys()|sort|list, d6['s | upper'], d7.keys()|sort|list, p1, p2.msg|default('-'), a1, sf, w1.keys()|sort|list, groups.g1] | to_json }}"
+    - debug: {var: lst}
+    - debug: {var: undefined_zz}
+    - debug: {msg: ["a", "b"]}
+    - debug: {var: dd}

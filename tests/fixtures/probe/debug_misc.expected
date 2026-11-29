@@ -1,0 +1,128 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "Hello world!"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "hello"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "lst": [
+        1,
+        2
+    ]
+}
+
+TASK [debug] *******************************************************************
+[WARNING]: Encountered 1 template error.
+error 1 - 'undefined_zz' is undefined
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/debug_misc.yml:11:20
+
+ 9     - debug: {var: lst}
+10       register: d2
+11     - debug: {var: undefined_zz}
+                      ^ column 20
+
+ok: [localhost] => {
+    "undefined_zz": "<< error 1 - 'undefined_zz' is undefined >>"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "dd.a": 1
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "str"
+    ]
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "s | upper": "STR"
+}
+
+TASK [debug] *******************************************************************
+skipping: [localhost]
+
+TASK [ping] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
+
+TASK [ping] ********************************************************************
+[ERROR]: Task failed: Module failed: boom
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/debug_misc.yml:23:7
+
+21     - ping:
+22       register: p1
+23     - ping: {data: crash}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: boom"}
+...ignoring
+
+TASK [add_host] ****************************************************************
+changed: [localhost]
+
+TASK [meta] ********************************************************************
+
+TASK [set_fact] ****************************************************************
+ok: [localhost]
+
+TASK [wait_for_connection] *****************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[[\"changed\", \"failed\", \"msg\"], \"Hello world!\", [\"changed\", \"failed\", \"msg\"], [\"changed\", \"failed\", \"lst\"], [1, 2], \"<< error 1 - 'undefined_zz' is undefined >>\", [\"changed\", \"dd.a\", \"failed\"], 1, [\"a\", \"str\"], [\"changed\", \"failed\", \"s | upper\"], \"STR\", [\"changed\", \"failed\", \"skipped\", \"skipped_reason\"], {\"changed\": false, \"failed\": false, \"warnings\": [\"Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered.\"], \"ansible_facts\": {\"discovered_interpreter_python\": \"/opt/homebrew/bin/python3.14\"}, \"ping\": \"pong\"}, \"Task failed: Module failed: boom\", {\"changed\": true, \"failed\": false, \"add_host\": {\"host_name\": \"newh\", \"groups\": [\"g1\", \"g2\"], \"host_vars\": {\"foo\": \"bar\"}}}, {\"changed\": false, \"failed\": false, \"ansible_facts\": {\"cf\": 1}}, [\"changed\", \"elapsed\", \"failed\"], [\"newh\"]]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "lst": [
+        1,
+        2
+    ]
+}
+
+TASK [debug] *******************************************************************
+[WARNING]: Encountered 1 template error.
+error 1 - 'undefined_zz' is undefined
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/debug_misc.yml:36:20
+
+34     - debug: msg="{{ [d0.keys()|sort|list, d0.msg, d1.keys()|sort|list, d2.keys()|sort|list, d2.lst, d3.undefined_...
+35     - debug: {var: lst}
+36     - debug: {var: undefined_zz}
+                      ^ column 20
+
+ok: [localhost] => {
+    "undefined_zz": "<< error 1 - 'undefined_zz' is undefined >>"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "b"
+    ]
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "dd": {
+        "a": 1
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=17   changed=1    unreachable=0    failed=0    skipped=1    rescued=0    ignored=1   
+

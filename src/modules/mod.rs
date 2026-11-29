@@ -440,6 +440,9 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         "assert" => assert_mod(a, ctx),
         "ping" => {
+            if st(a, "data").as_deref() == Some("crash") {
+                return Ok(fail("Task failed: Module failed: boom"));
+            }
             let mut r = res(false);
             r.insert(
                 "ping".into(),
