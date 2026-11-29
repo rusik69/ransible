@@ -1,0 +1,21 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - script: scr/s.sh a "b c"
+      register: s1
+    - script: {cmd: scr/s.sh x, chdir: /tmp}
+      register: s2
+    - script: {cmd: scr/p.py 1 2, executable: python3}
+      register: s3
+    - script: {cmd: scr/s.sh, creates: /tmp}
+      register: s4
+    - script: {cmd: scr/s.sh, removes: /nonexistent}
+      register: s5
+    - script: scr/s.sh
+      environment: {EXIT: "3"}
+      register: s6
+      ignore_errors: true
+    - script: scr/nosuch.sh
+      register: s7
+      ignore_errors: true
+    - debug: msg="{{ [s1.keys()|sort|list, s1.stderr, s1.rc, s1.changed, s3.stdout, s4.keys()|sort|list, s4.msg|default('-'), s4.changed, s5.msg|default('-'), s6.rc, s6.msg, s6.failed, s7.msg|default('-')|truncate(30)] | to_json }}"

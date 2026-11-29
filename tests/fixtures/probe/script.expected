@@ -1,0 +1,66 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [script] ******************************************************************
+changed: [localhost]
+
+TASK [script] ******************************************************************
+changed: [localhost]
+
+TASK [script] ******************************************************************
+changed: [localhost]
+
+TASK [script] ******************************************************************
+skipping: [localhost]
+
+TASK [script] ******************************************************************
+skipping: [localhost]
+
+TASK [script] ******************************************************************
+[ERROR]: Task failed: Action failed: non-zero return code
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/script.yml:14:7
+
+12     - script: {cmd: scr/s.sh, removes: /nonexistent}
+13       register: s5
+14     - script: scr/s.sh
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": true, "msg": "non-zero return code", "rc": 3, "stderr": "err\n", "stderr_lines": ["err"], "stdout": "args: \npwd: dir\n", "stdout_lines": ["args: ", "pwd: dir"]}
+...ignoring
+
+TASK [script] ******************************************************************
+[ERROR]: Task failed: Could not find or access 'scr/nosuch.sh'
+Searched in:
+	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/files/scr/nosuch.sh
+	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/scr/nosuch.sh
+	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/files/scr/nosuch.sh
+	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/scr/nosuch.sh on the Ansible Controller.
+
+Task failed.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/script.yml:18:7
+
+16       register: s6
+17       ignore_errors: true
+18     - script: scr/nosuch.sh
+         ^ column 7
+
+<<< caused by >>>
+
+Could not find or access 'scr/nosuch.sh'
+Searched in:
+	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/files/scr/nosuch.sh
+	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/scr/nosuch.sh
+	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/files/scr/nosuch.sh
+	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/scr/nosuch.sh on the Ansible Controller.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not find or access 'scr/nosuch.sh'\nSearched in:\n\t/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/files/scr/nosuch.sh\n\t/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/scr/nosuch.sh\n\t/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/files/scr/nosuch.sh\n\t/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/scr/nosuch.sh on the Ansible Controller."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[[\"changed\", \"failed\", \"rc\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], \"err\\n\", 0, true, \"py ['1', '2']\\n\", [\"changed\", \"failed\", \"msg\", \"skipped\"], \"/tmp exists, matching creates option\", false, \"/nonexistent does not exist, matching removes option\", 3, \"non-zero return code\", true, \"Could not find or access...\"]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=4    unreachable=0    failed=0    skipped=2    rescued=0    ignored=2   
+

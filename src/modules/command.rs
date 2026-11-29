@@ -2,15 +2,6 @@
 #![allow(unused_imports)]
 use super::*;
 
-pub(super) fn out_to_res(
-    o: crate::conn::Output,
-    cmd: &str,
-    started: std::time::SystemTime,
-    as_list: bool,
-) -> Res {
-    out_to_res_ex(o, cmd, started, as_list, true, false)
-}
-
 /// `strip`: drop trailing CR/LF from stdout/stderr (command's `strip_empty_ends`);
 /// `empty_msg`: command/shell report `msg: ""` on success.
 pub(super) fn out_to_res_ex(
@@ -282,32 +273,80 @@ fn expand_vars(ctx: &Ctx, parts: &mut [String]) -> Result<()> {
 pub(super) fn script(a: &Args, ctx: &Ctx) -> Result<Res> {
     let raw = st_any(a, &["_raw_params", "cmd"]).ok_or_else(|| anyhow!("script: no path given"))?;
     let mut parts = split_args(&raw);
-    let file = parts.remove(0);
-    let path = find_src(ctx, "files", &file)?;
-    let data = std::fs::read(&path)?;
-    if ctx.check {
-        return Ok(res(false));
+    if parts.is_empty() {
+        return Ok(fail("script: no path given"));
     }
-    let interp = std::str::from_utf8(&data)
-        .ok()
-        .and_then(|t| t.lines().next())
-        .and_then(|l| l.strip_prefix("#!"))
-        .map(|l| l.trim().to_string())
-        .unwrap_or_else(|| "/bin/sh".into());
+    let file = parts.remove(0);
+    // creates/removes: skipped with Ansible's wording
+    if let Some(c) = st(a, "creates")
+        && ctx.conn.exec(&format!("test -e {}", q(&c)))?.rc == 0
+    {
+        let mut r = res(false);
+        r.insert(
+            "msg".into(),
+            format!("{c} exists, matching creates option").into(),
+        );
+        r.insert("skipped".into(), true.into());
+        return Ok(r);
+    }
+    if let Some(c) = st(a, "removes")
+        && ctx.conn.exec(&format!("test -e {}", q(&c)))?.rc != 0
+    {
+        let mut r = res(false);
+        r.insert(
+            "msg".into(),
+            format!("{c} does not exist, matching removes option").into(),
+        );
+        r.insert("skipped".into(), true.into());
+        return Ok(r);
+    }
+    let path = match find_src(ctx, "files", &file) {
+        Ok(p) => p,
+        Err(e) => {
+            // the controller-side lookup failure has no "Unexpected AnsibleActionFail" prefix here
+            let msg = format!("{e}").replacen("Unexpected AnsibleActionFail error: ", "", 1);
+            return Ok(fail(msg));
+        }
+    };
+    let data = crate::vault::read_file(&path)?;
+    if ctx.check {
+        let mut r = res(false);
+        r.insert("skipped".into(), true.into());
+        r.insert(
+            "msg".into(),
+            "Check mode is not supported for this task.".into(),
+        );
+        return Ok(r);
+    }
+    let interp = st(a, "executable").unwrap_or_else(|| {
+        std::str::from_utf8(&data)
+            .ok()
+            .and_then(|t| t.lines().next())
+            .and_then(|l| l.strip_prefix("#!"))
+            .map(|l| l.trim().to_string())
+            .unwrap_or_else(|| "/bin/sh".into())
+    });
     let args = parts.iter().map(|x| q(x)).collect::<Vec<_>>().join(" ");
-    let o = ctx.conn.exec_stdin(
-        &format!(
-            "{} {}",
-            if interp.contains("sh") {
-                format!("{interp} -s --")
-            } else {
-                format!("{interp} -")
-            },
-            args
-        ),
-        &data,
-    )?;
-    Ok(out_to_res(o, &raw, std::time::SystemTime::now(), false))
+    let cd = st(a, "chdir")
+        .map(|d| format!("cd {} && ", q(&d)))
+        .unwrap_or_default();
+    let run = if interp.contains("sh") {
+        format!("{cd}{interp} -s -- {args}")
+    } else {
+        format!("{cd}{interp} - {args}")
+    };
+    let o = ctx.conn.exec_stdin(&run, &data)?;
+    let mut r = res(true);
+    r.insert("rc".into(), o.rc.into());
+    r.insert("stdout".into(), o.stdout.clone().into());
+    r.insert("stderr".into(), o.stderr.clone().into());
+    r.insert("stdout_lines".into(), lines(&o.stdout));
+    r.insert("stderr_lines".into(), lines(&o.stderr));
+    if o.rc != 0 {
+        r.insert("failed".into(), true.into());
+        r.insert("msg".into(), "non-zero return code".into());
+    }
+    Ok(r)
 }
 
 // ---------- files ----------
