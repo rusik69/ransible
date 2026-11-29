@@ -1,0 +1,187 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+ok: [localhost]
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+ok: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+[ERROR]: Task failed: Module failed: Local modifications exist in the destination: /tmp/ransible-probe/git/c1 (force=no).
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/git.yml:29:7
+
+27       register: g6
+28     - copy: {dest: "{{ d }}/c1/f", content: "modified\n"}
+29     - git: {repo: "{{ d }}/src", dest: "{{ d }}/c1", version: main}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"before": "52a377457f93e6abc3a9619edcb97d379265964b", "changed": false, "msg": "Local modifications exist in the destination: /tmp/ransible-probe/git/c1 (force=no)."}
+...ignoring
+
+TASK [git] *********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+[ERROR]: Task failed: Module failed: Failed to checkout nonexist
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/git.yml:45:7
+
+43     - git: {repo: "{{ d }}/src", dest: "{{ d }}/c6", recursive: false}
+44       register: g13
+45     - git: {repo: "{{ d }}/src", dest: "{{ d }}/c7", version: "nonexist"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "/usr/bin/git checkout --force nonexist", "msg": "Failed to checkout nonexist", "rc": 1, "stderr": "error: pathspec 'nonexist' did not match any file(s) known to git\n", "stderr_lines": ["error: pathspec 'nonexist' did not match any file(s) known to git"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [git] *********************************************************************
+changed: [localhost]
+
+TASK [git] *********************************************************************
+[ERROR]: Task failed: Module failed: Failed to download remote objects and refs:  fatal: '/tmp/ransible-probe/git/other' does not appear to be a git repository
+fatal: Could not read from remote repository.
+
+Please make sure you have the correct access rights
+and the repository exists.
+
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/git.yml:51:7
+
+49       register: g15
+50       ignore_errors: true
+51     - git: {repo: "{{ d }}/other", dest: "{{ d }}/c1"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["/usr/bin/git", "fetch", "--tags", "origin"], "msg": "Failed to download remote objects and refs:  fatal: '/tmp/ransible-probe/git/other' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n"}
+...ignoring
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        true,
+        false,
+        true,
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+        false
+    ]
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed', 'submodules_changed'] | NoneFalse"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed', 'remote_url_changed'] | True"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed', 'remote_url_changed'] | False"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed', 'remote_url_changed'] | False"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed', 'remote_url_changed'] | False"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed'] | True"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "Local modifications exist in the destination: /tmp/ransible-probe/git/c1 (force=no). | ['before', 'changed', 'exception', 'failed', 'msg'] | False"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "Local modifications exist in the destination: /tmp/ransible-probe/git/c1 | ['after', 'before', 'changed', 'failed', 'msg', 'remote_url_changed'] | False"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed', 'submodules_changed'] | NoneFalse"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed'] | NoneFalse"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed'] | NoneFalse"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed'] | NoneFalse"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed'] | NoneFalse"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "Failed to checkout nonexist | ['changed', 'cmd', 'exception', 'failed', 'msg', 'rc', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] | -False"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "- | ['after', 'before', 'changed', 'failed', 'remote_url_changed'] | True"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "Failed to download remote objects and refs:  fatal: '/tmp/ransible-probe/git/other' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n | ['changed', 'cmd', 'exception', 'failed', 'msg'] | -False"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ls.stdout_lines": [
+        "1",
+        "1",
+        "0",
+        "f h sm "
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=25   changed=16   unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

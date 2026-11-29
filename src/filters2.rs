@@ -1033,6 +1033,44 @@ pub fn register(env: &mut Environment<'static>) {
             }
         },
     );
+    // Jinja2 truncate(s, length=255, killwords=False, end='...', leeway=5), positional or keyword
+    env.add_filter(
+        "truncate",
+        |s: String, rest: minijinja::value::Rest<MValue>, kw: Kwargs| -> Result<String, Error> {
+            let pos = |i: usize| rest.get(i).cloned();
+            let length = pos(0)
+                .and_then(|v| usize::try_from(v).ok())
+                .or_else(|| kw.get("length").ok())
+                .unwrap_or(255);
+            let killwords = pos(1)
+                .map(|v| v.is_true())
+                .or_else(|| kw.get("killwords").ok())
+                .unwrap_or(false);
+            let end: String = pos(2)
+                .map(|v| v.to_string())
+                .or_else(|| kw.get("end").ok())
+                .unwrap_or_else(|| "...".into());
+            let leeway = pos(3)
+                .and_then(|v| usize::try_from(v).ok())
+                .or_else(|| kw.get("leeway").ok())
+                .unwrap_or(5);
+            kw.assert_all_used()?;
+            let chars: Vec<char> = s.chars().collect();
+            if chars.len() <= length + leeway {
+                return Ok(s);
+            }
+            let cut = length.saturating_sub(end.chars().count());
+            let head: String = chars[..cut.min(chars.len())].iter().collect();
+            if killwords {
+                return Ok(head + &end);
+            }
+            let head = match head.rsplit_once(' ') {
+                Some((h, _)) => h.to_string(),
+                None => head,
+            };
+            Ok(head + &end)
+        },
+    );
     env.add_filter("shuffle", |v: MValue, kw: Kwargs| -> MValue {
         let seed: Option<MValue> = kw.get("seed").ok();
         let mut a = tj(&v).as_array().cloned().unwrap_or_default();

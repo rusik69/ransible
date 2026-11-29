@@ -1,0 +1,60 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/git}
+  environment: {GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: protocol.file.allow, GIT_CONFIG_VALUE_0: always}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - shell: |
+        set -e
+        cd {{ d }}; mkdir src; cd src; git init -q -b main; git config user.email a@b; git config user.name n
+        echo 1 > f; git add f; git commit -qm c1; git tag v1
+        git checkout -qb feat; echo 2 > g; git add g; git commit -qm c2; git checkout -q main
+        mkdir ../sub; cd ../sub; git init -q -b main; git config user.email a@b; git config user.name n; echo s > s; git add s; git commit -qm s
+        cd ../src; git -c protocol.file.allow=always submodule add -q ../sub sm; git commit -qm addsub
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c1"}
+      register: g1
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c1"}
+      register: g2
+    - shell: "cd {{ d }}/src; echo 3 > h; git add h; git commit -qm c3"
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c1"}
+      register: g3
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c1", version: v1}
+      register: g4
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c1", version: feat}
+      register: g5
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c1", version: main, update: false}
+      register: g6
+    - copy: {dest: "{{ d }}/c1/f", content: "modified\n"}
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c1", version: main}
+      register: g7
+      ignore_errors: true
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c1", version: main, force: true}
+      register: g8
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c2", depth: 1}
+      register: g9
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c3", bare: true}
+      register: g10
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c4", single_branch: true, version: feat}
+      register: g11
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c5", clone: false}
+      register: g12
+      ignore_errors: true
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c6", recursive: false}
+      register: g13
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c7", version: "nonexist"}
+      register: g14
+      ignore_errors: true
+    - git: {repo: "{{ d }}/src", dest: "{{ d }}/c1", archive: "{{ d }}/a.tgz"}
+      register: g15
+      ignore_errors: true
+    - git: {repo: "{{ d }}/other", dest: "{{ d }}/c1"}
+      register: g16
+      ignore_errors: true
+    - shell: "cd {{ d }}/c2 && git log --oneline | wc -l | tr -d ' '; ls {{ d }}/c3 | grep -c objects; ls {{ d }}/c6/sm | wc -l | tr -d ' '; ls {{ d }}/c7 | tr '\\n' ' '"
+      register: ls
+    - debug: msg="{{ [g1,g2,g3,g4,g5,g6,g7,g8,g9,g10,g11,g12,g13,g14,g15,g16] | map(attribute='changed') | list }}"
+    - debug: msg="{{ item.msg | default('-') }} | {{ item.keys() | sort | list }} | {{ item.before | default('-') | string | truncate(0,True,'') }}{{ (item.before | default('x')) == (item.after | default('y')) }}"
+      loop: "{{ [g1,g2,g3,g4,g5,g6,g7,g8,g9,g10,g11,g12,g13,g14,g15,g16] }}"
+      loop_control: {label: x}
+    - debug: var=ls.stdout_lines

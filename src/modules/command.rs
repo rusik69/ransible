@@ -59,13 +59,11 @@ pub(super) fn out_to_res(
     r.insert("stderr_lines".into(), lines(&o.stderr));
     if o.rc != 0 {
         r.insert("failed".into(), true.into());
-        r.insert("msg".into(), "non-zero return code".into());
-        if as_list {
-            r.insert(
-                "msg".into(),
-                "The command exited with a non-zero return code.".into(),
-            );
-        }
+        r.insert(
+            "msg".into(),
+            "The command exited with a non-zero return code.".into(),
+        );
+        let _ = as_list;
     }
     r
 }

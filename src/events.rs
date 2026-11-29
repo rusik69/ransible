@@ -207,6 +207,7 @@ impl JsonAcc {
                         "_ansible_no_log",
                         "failed",
                         "ansible_loop_var",
+                        "exception",
                     ] {
                         r.remove(k);
                     }
@@ -490,6 +491,7 @@ impl ConsoleSink {
             "ansible_loop_var",
             "failed",
             "invocation",
+            "exception",
         ] {
             obj.remove(k);
         }

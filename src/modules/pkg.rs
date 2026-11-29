@@ -438,6 +438,28 @@ pub(super) fn apt_key(a: &Args, ctx: &Ctx) -> Result<Res> {
 
 /// `apt` with Ansible's option set, result keys and idempotence rules.
 pub(super) fn apt(a: &Args, ctx: &Ctx) -> Result<Res> {
+    // policy_rc_d: temporary /usr/sbin/policy-rc.d so installs do not start services
+    let policy = st(a, "policy_rc_d").filter(|_| !ctx.check);
+    let had = ctx.conn.exec("test -e /usr/sbin/policy-rc.d")?.rc == 0;
+    if let Some(n) = &policy
+        && !had
+    {
+        ctx.conn.exec(&format!(
+            "printf '#!/bin/sh\\nexit {}\\n' > /usr/sbin/policy-rc.d && chmod 0755 /usr/sbin/policy-rc.d",
+            q(n)
+        ))?;
+    }
+    let r = apt_inner(a, ctx);
+    if policy.is_some() && !had {
+        let _ = ctx.conn.exec("rm -f /usr/sbin/policy-rc.d");
+    }
+    if bo(a, "clean", false) && !ctx.check {
+        let _ = ctx.conn.exec("apt-get clean");
+    }
+    r
+}
+
+fn apt_inner(a: &Args, ctx: &Ctx) -> Result<Res> {
     let state = st(a, "state").unwrap_or_else(|| "present".into());
     let names = if a.contains_key("name") {
         list(a, "name")
@@ -471,6 +493,15 @@ pub(super) fn apt(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         if bo(a, "force", false) {
             cmd += " --force-yes";
+        }
+        if bo(a, "allow_change_held_packages", false) {
+            cmd += " --allow-change-held-packages";
+        }
+        if let Some(t) = st(a, "lock_timeout") {
+            cmd += &format!(" -o DPkg::Lock::Timeout={}", q(&t));
+        }
+        if bo(a, "fail_on_autoremove", false) {
+            cmd += " --no-remove";
         }
         if let Some(r) = st(a, "default_release") {
             cmd += &format!(" -t {}", q(&r));

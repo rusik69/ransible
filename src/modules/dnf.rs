@@ -91,9 +91,36 @@ pub(super) fn dnf(a: &Args, ctx: &Ctx) -> Result<Res> {
     if let Some(r) = st(a, "releasever") {
         base += &format!(" --releasever={}", q(&r));
     }
-    if bo(a, "nobest", false) {
+    if bo(a, "nobest", false) || a.get("best").and_then(loose_bool) == Some(false) {
         base += " --nobest";
+    } else if a.get("best").and_then(loose_bool) == Some(true) {
+        base += " --best";
     }
+    if bo(a, "allowerasing", false) {
+        base += " --allowerasing";
+    }
+    if bo(a, "cacheonly", false) {
+        base += " -C";
+    }
+    if let Some(c) = st(a, "conf_file") {
+        base += &format!(" -c {}", q(&c));
+    }
+    for e in list(a, "disable_excludes") {
+        base += &format!(" --disableexcludes={}", q(&e));
+    }
+    for e in list(a, "disable_plugin") {
+        base += &format!(" --disableplugin={}", q(&e));
+    }
+    for e in list(a, "enable_plugin") {
+        base += &format!(" --enableplugin={}", q(&e));
+    }
+    if let Some(d) = st(a, "download_dir") {
+        base += &format!(" --downloaddir={}", q(&d));
+    }
+    if let Some(t) = st(a, "lock_timeout") {
+        base += &format!(" --setopt=lock_timeout={}", q(&t));
+    }
+    let _ = st(a, "use_backend");
     if bo(a, "skip_broken", false) {
         base += " --skip-broken";
     }

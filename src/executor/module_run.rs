@@ -202,6 +202,10 @@ impl Runner {
         }
         res.entry("changed").or_insert(false.into());
         let mut failed = res.get("failed").and_then(|f| f.as_bool()).unwrap_or(false);
+        if failed && !res.contains_key("exception") {
+            // Ansible adds this placeholder to every module failure
+            res.insert("exception".into(), "(traceback unavailable)".into());
+        }
         let skipped = res
             .get("skipped")
             .and_then(|f| f.as_bool())

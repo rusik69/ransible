@@ -3,61 +3,336 @@
 use super::*;
 
 pub(super) fn git(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let repo = st(a, "repo").ok_or_else(|| anyhow!("missing repo"))?;
-    let dest = st(a, "dest").ok_or_else(|| anyhow!("missing dest"))?;
-    let version = st(a, "version");
+    let repo =
+        st_any(a, &["repo", "name"]).ok_or_else(|| anyhow!("missing required arguments: repo"))?;
+    let dest = st(a, "dest");
+    let version = st(a, "version").unwrap_or_else(|| "HEAD".into());
+    let bare = bo(a, "bare", false);
+    let recursive = bo(a, "recursive", true);
+    let force = bo(a, "force", false);
+    if dest.is_none() && st(a, "archive").is_none() {
+        return Ok(fail("missing required arguments: dest"));
+    }
+    let Some(dest) = dest else {
+        return Ok(fail("dest is required"));
+    };
     let d = q(&dest);
-    let sh = |cmd: &str| -> Result<crate::conn::Output> { ctx.conn.exec(cmd) };
-    if sh(&format!("test -d {d}/.git"))?.rc != 0 {
+    // environment: ssh options, umask
+    let mut ssh = String::new();
+    if let Some(k) = st(a, "key_file") {
+        ssh += &format!(" -i {}", q(&k));
+    }
+    if let Some(o) = st(a, "ssh_opts") {
+        ssh += &format!(" {o}");
+    }
+    if bo(a, "accept_hostkey", false)
+        || st(a, "accept_newhostkey").is_some_and(|v| loose_bool(&Value::String(v)) == Some(true))
+    {
+        ssh += if bo(a, "accept_hostkey", false) {
+            " -o StrictHostKeyChecking=no"
+        } else {
+            " -o StrictHostKeyChecking=accept-new"
+        };
+    }
+    let mut env = String::from("GIT_TERMINAL_PROMPT=0 LC_ALL=C ");
+    if !ssh.is_empty() {
+        env += &format!("GIT_SSH_COMMAND={} ", q(&format!("ssh{ssh}")));
+    }
+    let umask = st(a, "umask")
+        .map(|u| format!("umask {u}; "))
+        .unwrap_or_default();
+    let git = |args: &str| -> Result<crate::conn::Output> {
+        ctx.conn.exec(&format!("{umask}{env}git {args}"))
+    };
+    let in_repo = |args: &str| -> Result<crate::conn::Output> {
+        let g = if bare {
+            format!("--git-dir={d}")
+        } else {
+            format!("-C {d}")
+        };
+        ctx.conn.exec(&format!("{umask}{env}git {g} {args}"))
+    };
+    let failed = |msg: &str, cmd: &str, o: &crate::conn::Output| -> Res {
+        let mut r = fail(msg.to_string());
+        r.insert("cmd".into(), cmd.into());
+        r.insert("rc".into(), o.rc.into());
+        r.insert("stdout".into(), o.stdout.clone().into());
+        r.insert("stderr".into(), o.stderr.clone().into());
+        r.insert(
+            "stdout_lines".into(),
+            Value::Array(o.stdout.lines().map(|l| l.into()).collect()),
+        );
+        r.insert(
+            "stderr_lines".into(),
+            Value::Array(o.stderr.lines().map(|l| l.into()).collect()),
+        );
+        r
+    };
+    let exists = if bare {
+        ctx.conn
+            .exec(&format!("test -f {d}/HEAD && test -d {d}/objects"))?
+            .rc
+            == 0
+    } else {
+        ctx.conn.exec(&format!("test -d {d}/.git"))?.rc == 0
+    };
+    let mut r;
+    let mut warnings: Vec<Value> = vec![];
+    if !exists {
         if !bo(a, "clone", true) {
-            return Ok(fail("repository does not exist and clone=no"));
+            let mut r = res(false);
+            let head = git(&format!("ls-remote {} {}", q(&repo), q(&version)))?;
+            let sha = head
+                .stdout
+                .split_whitespace()
+                .next()
+                .map_or(Value::Null, |s| s.to_string().into());
+            r.insert("before".into(), Value::Null);
+            r.insert("after".into(), sha);
+            return Ok(r);
         }
-        if !ctx.check {
-            let mut cmd = String::from("git clone");
-            if let Some(depth) = st(a, "depth") {
-                cmd += &format!(" --depth {depth}");
-            }
-            if let Some(v) = &version {
-                cmd += &format!(" -b {}", q(v));
-            }
-            let o = sh(&format!("{cmd} {} {d}", q(&repo)))?;
-            if o.rc != 0 {
-                return Ok(fail(format!("git clone failed: {}", o.stderr.trim())));
-            }
+        if ctx.check {
+            return Ok(res(true));
         }
-        return Ok(res(true));
-    }
-    if !bo(a, "update", true) {
-        return Ok(res(false));
-    }
-    let before = sh(&format!("git -C {d} rev-parse HEAD"))?
-        .stdout
-        .trim()
-        .to_string();
-    if ctx.check {
-        return Ok(res(false));
-    }
-    let o = sh(&format!("git -C {d} fetch --tags -q origin"))?;
-    if o.rc != 0 {
-        return Ok(fail(format!("git fetch failed: {}", o.stderr.trim())));
-    }
-    if let Some(v) = &version {
-        let force = if bo(a, "force", false) { "-f " } else { "" };
-        let o = sh(&format!("git -C {d} checkout -q {force}{}", q(v)))?;
+        let mut flags = String::new();
+        if bare {
+            flags += " --bare";
+        }
+        if let Some(depth) = st(a, "depth") {
+            flags += &format!(" --depth {depth}");
+        }
+        if bo(a, "single_branch", false) {
+            flags += " --single-branch";
+        }
+        if let Some(rf) = st(a, "reference") {
+            flags += &format!(" --reference {}", q(&rf));
+        }
+        if let Some(sg) = st(a, "separate_git_dir") {
+            flags += &format!(" --separate-git-dir {}", q(&sg));
+        }
+        if let Some(o) = st(a, "remote") {
+            flags += &format!(" -o {}", q(&o));
+        }
+        let is_sha = version.len() >= 7 && version.chars().all(|c| c.is_ascii_hexdigit());
+        let narrow = st(a, "depth").is_some() || bo(a, "single_branch", false);
+        let branch_arg = if version != "HEAD" && !is_sha && narrow {
+            format!(" -b {}", q(&version))
+        } else {
+            String::new()
+        };
+        // git ignores --depth for plain local paths; Ansible clones them through file://
+        let repo_arg = if st(a, "depth").is_some()
+            && repo.starts_with('/')
+            && ctx.conn.exec(&format!("test -e {}", q(&repo)))?.rc == 0
+        {
+            format!("file://{repo}")
+        } else {
+            repo.clone()
+        };
+        let cmd = format!("clone{flags}{branch_arg} {} {d}", q(&repo_arg));
+        let o = git(&cmd)?;
         if o.rc != 0 {
-            return Ok(fail(format!("git checkout failed: {}", o.stderr.trim())));
+            return Ok(failed(
+                &format!("Failed to clone: {}", o.stderr.trim()),
+                &format!("git {cmd}"),
+                &o,
+            ));
+        }
+        if version != "HEAD" && !bare && (is_sha || !narrow) {
+            let o = in_repo(&format!("checkout --force {}", q(&version)))?;
+            if o.rc != 0 {
+                return Ok(failed(
+                    &format!("Failed to checkout {version}"),
+                    &format!("git checkout --force {version}"),
+                    &o,
+                ));
+            }
+        }
+        let after = in_repo("rev-parse HEAD")?.stdout.trim().to_string();
+        r = res(true);
+        r.insert("before".into(), Value::Null);
+        r.insert("after".into(), after.into());
+        if recursive && !bare && ctx.conn.exec(&format!("test -f {d}/.gitmodules"))?.rc == 0 {
+            let o = in_repo("submodule update --init --recursive")?;
+            if o.rc != 0 {
+                return Ok(fail(format!(
+                    "Failed to init/update submodules: {}",
+                    o.stdout.trim()
+                )));
+            }
+            let changed = o.stdout.contains("registered") || o.stdout.contains("Cloning");
+            r.insert("submodules_changed".into(), changed.into());
+        }
+    } else {
+        // existing checkout: URL, local modifications, fetch, switch, merge
+        let before = in_repo("rev-parse HEAD")?.stdout.trim().to_string();
+        let cur_url = in_repo("config --get remote.origin.url")?
+            .stdout
+            .trim()
+            .to_string();
+        let mut url_changed = false;
+        if cur_url != repo && !st(a, "remote").is_some_and(|r| r != "origin") {
+            url_changed = true;
+            if !ctx.check {
+                in_repo(&format!("remote set-url origin {}", q(&repo)))?;
+            }
+        }
+        let mut dirty_msg = None;
+        if !bare && bo(a, "update", true) {
+            let dirty = in_repo("status --porcelain -uno")?.stdout;
+            if !dirty.trim().is_empty() && force {
+                dirty_msg = Some(format!(
+                    "Local modifications exist in the destination: {dest}"
+                ));
+            } else if !dirty.trim().is_empty() {
+                let mut f = fail(format!(
+                    "Local modifications exist in the destination: {dest} (force=no)."
+                ));
+                f.insert("before".into(), before.into());
+                return Ok(f);
+            }
+        }
+        if !bo(a, "update", true) {
+            r = res(false);
+            r.insert("before".into(), before.clone().into());
+            r.insert("after".into(), before.into());
+            return Ok(r);
+        }
+        if ctx.check {
+            r = res(url_changed);
+            return Ok(r);
+        }
+        let mut fetch = String::from("fetch --tags");
+        if let Some(depth) = st(a, "depth") {
+            fetch += &format!(" --depth={depth}");
+        }
+        fetch += " origin";
+        if let Some(rs) = st(a, "refspec") {
+            fetch += &format!(" {}", q(&rs));
+        }
+        let o = in_repo(&fetch)?;
+        if o.rc != 0 {
+            let mut f = failed(
+                &format!("Failed to download remote objects and refs:  {}", o.stderr),
+                &format!("git {fetch}"),
+                &o,
+            );
+            f.remove("rc");
+            f.remove("stdout");
+            f.remove("stderr");
+            f.remove("stdout_lines");
+            f.remove("stderr_lines");
+            return Ok(f);
+        }
+        if !bare {
+            let v = if version == "HEAD" {
+                // follow the remote HEAD branch
+                in_repo("rev-parse --abbrev-ref HEAD")?
+                    .stdout
+                    .trim()
+                    .to_string()
+            } else {
+                version.clone()
+            };
+            let ff = if force { "--force " } else { "" };
+            let o = in_repo(&format!("checkout {ff}{}", q(&v)))?;
+            if o.rc != 0 {
+                return Ok(failed(
+                    &format!("Failed to checkout {v}"),
+                    &format!("git checkout {ff}{v}"),
+                    &o,
+                ));
+            }
+            // branches: fast-forward to the remote branch
+            let is_branch =
+                in_repo(&format!("show-ref --verify --quiet refs/heads/{}", q(&v)))?.rc == 0;
+            if is_branch {
+                let m = if force {
+                    in_repo(&format!("reset --hard {}", q(&format!("origin/{v}"))))?
+                } else {
+                    in_repo(&format!("merge --ff-only {}", q(&format!("origin/{v}"))))?
+                };
+                if m.rc != 0 {
+                    return Ok(failed(
+                        &format!("Failed to merge origin/{v}"),
+                        "git merge",
+                        &m,
+                    ));
+                }
+            }
+        }
+        let after = in_repo("rev-parse HEAD")?.stdout.trim().to_string();
+        r = res(before != after);
+        r.insert("before".into(), before.clone().into());
+        r.insert("after".into(), after.clone().into());
+        r.insert("remote_url_changed".into(), url_changed.into());
+        if let Some(m) = dirty_msg {
+            r.insert("msg".into(), m.into());
+        }
+        if recursive && !bare && ctx.conn.exec(&format!("test -f {d}/.gitmodules"))?.rc == 0 {
+            let sub = if bo(a, "track_submodules", false) {
+                "submodule update --init --recursive --remote"
+            } else {
+                "submodule update --init --recursive"
+            };
+            let o = in_repo(sub)?;
+            if o.rc == 0 && (o.stdout.contains("checked out") || o.stdout.contains("Cloning")) {
+                r.insert("changed".into(), true.into());
+                r.insert("submodules_changed".into(), true.into());
+            }
+        }
+        if url_changed {
+            r.insert("changed".into(), true.into());
         }
     }
-    let _ = sh(&format!(
-        "git -C {d} merge --ff-only -q '@{{u}}' 2>/dev/null"
-    ));
-    let after = sh(&format!("git -C {d} rev-parse HEAD"))?
-        .stdout
-        .trim()
-        .to_string();
-    let mut r = res(before != after);
-    r.insert("before".into(), before.into());
-    r.insert("after".into(), after.into());
+    if bo(a, "verify_commit", false) && !bare {
+        let o = in_repo(&format!("verify-commit {}", q(&version)))?;
+        let o2 = if o.rc != 0 {
+            in_repo(&format!("verify-tag {}", q(&version)))?
+        } else {
+            o
+        };
+        if o2.rc != 0 {
+            return Ok(fail(format!(
+                "Failed to verify GPG signature of commit/tag \"{version}\""
+            )));
+        }
+    }
+    if let Some(arch) = st(a, "archive") {
+        let fmt = [
+            ("tar.gz", "tar.gz"),
+            ("tgz", "tar.gz"),
+            ("tar.bz2", "tar"),
+            ("zip", "zip"),
+            ("tar", "tar"),
+        ]
+        .iter()
+        .find(|(ext, _)| arch.ends_with(ext))
+        .map(|(_, f)| *f);
+        let Some(fmt) = fmt else {
+            return Ok(fail(
+                "unable to archive: format not supported (use .tar, .tar.gz, .tgz or .zip)",
+            ));
+        };
+        let prefix = st(a, "archive_prefix")
+            .map(|p| format!(" --prefix={}", q(&p)))
+            .unwrap_or_default();
+        let o = in_repo(&format!(
+            "archive --format={fmt}{prefix} -o {} {}",
+            q(&arch),
+            q(&version)
+        ))?;
+        if o.rc != 0 {
+            return Ok(fail(format!("Failed to archive: {}", o.stderr.trim())));
+        }
+        r.insert("changed".into(), true.into());
+    }
+    if !warnings.is_empty() {
+        r.insert(
+            "warnings".into(),
+            Value::Array(std::mem::take(&mut warnings)),
+        );
+    }
     Ok(r)
 }
 
