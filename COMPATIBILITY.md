@@ -95,3 +95,13 @@ All 71 `ansible.builtin` modules are supported (import_*/include_* are handled b
 - Unknown `ansible.builtin.*`/`ansible.legacy.*` module names abort before the run (`couldn't resolve module/action`).
 - Not covered: Windows modules, `deb822_repository`/`package_facts` e2e (the stock container lacks python3-debian/python3-apt,
   so real Ansible cannot run them there), interface/network facts, LVM/devices detail.
+
+### Round 4, part 2
+- Probe fixtures now also cover: assemble, assert/fail, async/async_status, debug/ping/set_stats/group_by, environment, filters
+  (160+ expressions), lookups, loops (`loop_control`, `with_*`), script, engine flow (block/rescue/no_log/throttle/delegate/until),
+  ini_file, regex (look-around/back-references), include_vars, check mode.
+- Behaviour fixes found that way: registered results of `no_log` tasks stay complete; printing an undefined value is an error;
+  `with_sequence k=v`; loop results carry `msg`/`ansible_index_var`; `assert` prints its result (and fails with the expanded
+  `fatal`); `async_status` job bookkeeping/cleanup; `csvfile`/`url` lookups, `subelements`, `combine(list_merge=...)`,
+  `human_readable(unit=...)`, ~20 missing builtin filters/tests; `ansible_version` is 2.21.1.
+- e2e additions: `accounts-cron` (user aging, authorized_key, cron), `systemd-results`, `net-facts`, `facts-keys`, `pkg-misc`.

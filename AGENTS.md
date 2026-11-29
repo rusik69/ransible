@@ -11,6 +11,7 @@ automation runner in Rust. Goal: run existing Ansible inventories/playbooks/role
 - `src/executor/` run engine: `mod.rs` types/helpers, `vars.rs` variable layers + connections, `tasks.rs` per-host task execution/loops, `module_run.rs` one module call (connection/become/async), `loops.rs` `with_*` constructs, `flow.rs` blocks/includes/roles/handlers, `play.rs` plays/batches/strategy/recap.
 - `src/modules/` built-in modules: `mod.rs` helpers + dispatch (`run`), grouped by area in `command.rs`, `files.rs`, `pkg.rs`, `system.rs`, `net.rs`, `control.rs`; `extra2.rs`, `dnf.rs`, `storage.rs`, `containers.rs`, `postgres.rs`, `supported.rs` (module registry + docs), `src/modules_extra/` (ini/sysctl/archive/language packages/repos), `mysql.rs` for more; `filters2.rs` extra Jinja filters.
 - `src/events.rs` structured run events + console/JSON sinks. `src/server/` (feature `server`): axum REST API, SQLite, job runner; `web/` embedded SPA; `src/server/remote.rs` + `src/worker.rs` remote execution, `oidc.rs`/`ldap.rs` logins, `smart.rs` smart inventories.
+- `src/modules/specs.rs` option specs generated from `ansible-doc` (`tests/tools/genspec.py`): unknown/required/choices validation with Ansible's wording. `src/modules/facts.rs` is the `setup` module, `src/pyre.rs` Python-flavoured regex (fancy-regex fallback).
 - `src/conn.rs` local/ssh connection (shells out to `ssh`; `become` via sudo).
 - `tests/integration.rs` fast offline tests; `tests/e2e/` differential tests vs real Ansible.
 
@@ -20,6 +21,12 @@ automation runner in Rust. Goal: run existing Ansible inventories/playbooks/role
   podman containers and compare recap, remote state and idempotence. Needs `podman` and `ansible-playbook`.
 - `make ui-smoke` jsdom smoke test of the embedded UI (needs node; `npm install` in `tests/ui`).
 - `make security` cargo-audit + cargo-deny.
+
+## Probe fixtures (differential tests without containers)
+`tests/fixtures/probe/NAME.yml` (+ optional `NAME.args`, e.g. `--check`) are run through real `ansible-playbook`
+by `tests/tools/freeze.sh NAME` which writes `NAME.expected`; `probe_fixtures_match_ansible` replays them with ransible and
+compares every printed `"..."` result line. Keep probes deterministic (no absolute host paths, no interpreter-discovery
+warnings, no timing races). `tests/tools/optaudit.baseline` must stay empty-or-shrinking (see `documented_options_*` test).
 
 ## Conventions
 - Compatibility is measured, not assumed: any behaviour change should be justified by an e2e case or a test.
