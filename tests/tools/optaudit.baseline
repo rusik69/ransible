@@ -19,6 +19,7 @@ debconf unseen
 file access_time_format
 file modification_time_format
 find read_whole_file
+get_url decompress
 get_url force_basic_auth
 get_url tmp_dest
 get_url unredirected_headers
@@ -76,6 +77,7 @@ sysvinit daemonize
 sysvinit runlevels
 template output_encoding
 unarchive include
+uri decompress
 uri force_basic_auth
 uri unredirected_headers
 user authorization

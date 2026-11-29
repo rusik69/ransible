@@ -1,0 +1,45 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/http}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}/www", state: directory}
+    - copy: {dest: "{{ d }}/www/j.json", content: "{\"a\": 1}\n"}
+    - copy: {dest: "{{ d }}/www/t.txt", content: "hello\n"}
+    - command: {cmd: "python3 -m http.server 18766 --bind 127.0.0.1 --directory {{ d }}/www"}
+      async: 60
+      poll: 0
+    - wait_for: {host: 127.0.0.1, port: 18766, timeout: 15}
+    - uri: {url: "http://127.0.0.1:18766/j.json", return_content: true}
+      register: r1
+    - uri: {url: "http://127.0.0.1:18766/t.txt", return_content: true}
+      register: r2
+    - uri: {url: "http://127.0.0.1:18766/nope", status_code: [200, 404]}
+      register: r3
+    - uri: {url: "http://127.0.0.1:18766/nope"}
+      register: r4
+      ignore_errors: true
+    - uri: {url: "http://127.0.0.1:18766/t.txt", method: HEAD}
+      register: r5
+    - uri: {url: "http://127.0.0.1:1/x", timeout: 2}
+      register: r6
+      ignore_errors: true
+    - uri: {url: "http://127.0.0.1:18766/t.txt", dest: /tmp/ransible-probe/http/ur.out}
+      register: r7
+    - uri: {url: "http://127.0.0.1:18766/t.txt", creates: /tmp/ransible-probe/http/ur.out}
+      register: r8
+    - get_url: {url: "http://127.0.0.1:18766/t.txt", dest: /tmp/ransible-probe/http/gu.out}
+      register: g1
+    - get_url: {url: "http://127.0.0.1:18766/t.txt", dest: /tmp/ransible-probe/http/gu.out}
+      register: g2
+    - get_url: {url: "http://127.0.0.1:18766/t.txt", dest: /tmp/ransible-probe/http/gu.out, checksum: "sha256:0000"}
+      register: g3
+      ignore_errors: true
+    - get_url: {url: "http://127.0.0.1:18766/nope", dest: /tmp/ransible-probe/http/gu2.out}
+      register: g4
+      ignore_errors: true
+    - command: pkill -f "http.server 18766"
+      ignore_errors: true
+    - debug: msg="{{ item.keys() | sort | list }} {{ item.status | default('-') }} {{ item.msg | default('-') | truncate(20) }} {{ item.changed }}"
+      loop: "{{ [r1,r2,r3,r4,r5,r6,r7,r8,g1,g2,g3,g4] }}"
+      loop_control: {label: x}

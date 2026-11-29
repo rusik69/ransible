@@ -538,17 +538,30 @@ pub(super) fn get_url(a: &Args, ctx: &Ctx) -> Result<Res> {
     };
     let sum_dest = if exists { sha1_of(&dest) } else { None };
     let mut base = curl_base(a, "GET", "10");
-    if !bo(a, "decompress", true) {
-        base += "";
+    if exists && !force && st(a, "checksum").is_none_or(|c| c.is_empty()) {
+        // conditional request: an unchanged remote file answers 304
+        base += &format!(" -z {d}");
     }
     let tmp = format!("/tmp/ransible_get_url.{}", std::process::id());
-    let t0 = std::time::Instant::now();
     let h = http_exchange(ctx, &base, "", &url, None, Some(&tmp))?;
-    let _ = t0;
     let mut r = res(false);
     r.insert("url".into(), url.clone().into());
     r.insert("dest".into(), dest.clone().into());
     r.insert("elapsed".into(), h.elapsed.into());
+    if h.status == 304 {
+        let ac = if ctx.check {
+            false
+        } else {
+            apply_attrs(a, ctx, &dest)?
+        };
+        r.insert("changed".into(), ac.into());
+        r.insert("msg".into(), "HTTP Error 304: Not Modified".into());
+        r.insert("status_code".into(), 304.into());
+        add_file_facts(ctx, &mut r, &dest);
+        r.remove("path");
+        let _ = ctx.conn.exec(&format!("rm -f {}", q(&tmp)));
+        return Ok(r);
+    }
     if h.err.is_some() || h.status >= 400 || h.status < 200 {
         r.insert("failed".into(), true.into());
         r.insert("msg".into(), "Request failed".into());
@@ -609,6 +622,10 @@ pub(super) fn get_url(a: &Args, ctx: &Ctx) -> Result<Res> {
                 format!("The checksum for {tmp} did not match {want}; it was {got}.").into(),
             );
             r.remove("status_code");
+            if exists {
+                add_file_facts(ctx, &mut r, &dest);
+                r.remove("path");
+            }
             let _ = ctx.conn.exec(&format!("rm -f {}", q(&tmp)));
             return Ok(r);
         }
@@ -872,9 +889,7 @@ pub(super) fn uri(a: &Args, ctx: &Ctx) -> Result<Res> {
             "msg".into(),
             format!("Status code was {} and not {:?}: {msg}", h.status, ok_codes).into(),
         );
-        if let Some(Value::String(m)) = r.get("msg").cloned() {
-            r.insert("msg".into(), m.into());
-        }
+        r.remove("body");
         let _ = ctx.conn.exec(&format!("rm -f {}", q(&tmpdest)));
         return Ok(r);
     }
