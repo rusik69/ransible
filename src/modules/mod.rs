@@ -460,13 +460,44 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         "wait_for" => wait_for(a, ctx),
         "wait_for_connection" => {
-            for _ in 0..60 {
-                if ctx.conn.exec("true").map(|o| o.rc == 0).unwrap_or(false) {
-                    return Ok(res(false));
-                }
-                std::thread::sleep(std::time::Duration::from_secs(5));
+            let timeout = a
+                .get("timeout")
+                .and_then(|v| {
+                    v.as_f64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(600.0);
+            let delay = a
+                .get("delay")
+                .and_then(|v| {
+                    v.as_f64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(0.0);
+            let sleep = a
+                .get("sleep")
+                .and_then(|v| {
+                    v.as_f64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(1.0);
+            let start = std::time::Instant::now();
+            if delay > 0.0 {
+                std::thread::sleep(std::time::Duration::from_secs_f64(delay));
             }
-            Ok(fail("timeout waiting for connection"))
+            loop {
+                if ctx.conn.exec("true").map(|o| o.rc == 0).unwrap_or(false) {
+                    let mut r = res(false);
+                    r.insert("elapsed".into(), (start.elapsed().as_secs() as i64).into());
+                    return Ok(r);
+                }
+                if start.elapsed().as_secs_f64() >= timeout {
+                    let mut f = fail("timed out waiting for ping module test: ");
+                    f.insert("elapsed".into(), (start.elapsed().as_secs() as i64).into());
+                    return Ok(f);
+                }
+                std::thread::sleep(std::time::Duration::from_secs_f64(sleep));
+            }
         }
         "meta" | "gather_facts" | "noop" => Ok(res(false)),
         "setup" => setup(a, ctx),
