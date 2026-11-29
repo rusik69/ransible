@@ -989,7 +989,9 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                             d.insert(k.into(), v.clone());
                         }
                     }
-                    d.insert("alias".into(), dev.into());
+                    if key == "default_ipv4" {
+                        d.insert("alias".into(), dev.into());
+                    }
                     if let Some(Value::Object(a4)) = m.get(fam_key) {
                         for (k, v) in a4 {
                             d.insert(k.clone(), v.clone());
