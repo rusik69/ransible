@@ -69,8 +69,20 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
       - run: cargo build --locked --target ${{ matrix.target }}
   probe-drift:
-    # Frozen probe fixtures must be reproducible by the Ansible on a different platform (Linux CI).
+    # Frozen probe fixtures (ansible-core 2.21.1) must be reproducible on another platform (Linux CI).
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ansible and collections
+        run: |
+          pipx install ansible-core==2.21.1
+          ansible-galaxy collection install community.general ansible.posix
+      - run: tests/tools/probe_drift.py
+  probe-drift-latest:
+    # Informational: how the newest ansible-core differs from the frozen expectations.
+    runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
