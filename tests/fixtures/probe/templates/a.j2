@@ -1,0 +1,12 @@
+{# comment #}
+{% for i in [1,2] %}
+  item {{ i }}
+{% endfor %}
+{% if true %}
+yes
+{% endif %}
+    {% if true %}
+indented
+    {% endif %}
+managed: {{ ansible_managed }}
+{{ "tpl" ~ template_path | basename }}

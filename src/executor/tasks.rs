@@ -349,6 +349,7 @@ impl Runner {
         };
         if let Some(reg) = t.kw.get("register").and_then(|r| r.as_str()) {
             h.dynv.insert(reg.into(), Value::Object(agg.clone()));
+            h.unsafe_keys.insert(reg.into());
             run.touched.push(reg.into());
         }
         if let Some(Value::Object(f)) = agg.get("ansible_facts") {

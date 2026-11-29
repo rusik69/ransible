@@ -48,11 +48,12 @@ pub struct Stats {
 #[derive(Clone)]
 pub struct Host {
     pub name: String,
-    base: Vars,   // role defaults < inventory vars
-    facts: Vars,  // gathered facts (setup, package_facts, ...)
-    layer: Vars,  // play vars < vars_files < role vars
-    params: Vars, // role params / include_role vars (above set_fact)
-    dynv: Vars,   // set_fact / register / include_vars
+    base: Vars,                    // role defaults < inventory vars
+    facts: Vars,                   // gathered facts (setup, package_facts, ...)
+    layer: Vars,                   // play vars < vars_files < role vars
+    params: Vars,                  // role params / include_role vars (above set_fact)
+    dynv: Vars,                    // set_fact / register / include_vars
+    unsafe_keys: BTreeSet<String>, // registered names: their values are never re-templated
     failed: bool,
     ended: bool,
     notified: BTreeSet<String>,

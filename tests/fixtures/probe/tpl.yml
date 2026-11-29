@@ -1,0 +1,34 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/template, name: nm}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - template: {src: a.j2, dest: "{{ d }}/a"}
+      register: r1
+    - template: {src: a.j2, dest: "{{ d }}/a"}
+      register: r2
+    - template: {src: b.j2, dest: "{{ d }}/b"}
+      register: r3
+    - template: {src: c.j2, dest: "{{ d }}/c", variable_start_string: "<<", variable_end_string: ">>", block_start_string: "<%", block_end_string: "%>"}
+      vars: {literal: "{{ x }}"}
+      register: r4
+    - template: {src: d.j2, dest: "{{ d }}/d", newline_sequence: "\r\n"}
+      register: r5
+    - template: {src: a.j2, dest: "{{ d }}/e", mode: "0600", backup: true}
+      register: r6
+    - template: {src: nonexistent.j2, dest: "{{ d }}/f"}
+      register: r7
+      ignore_errors: true
+    - template: {src: d.j2, dest: "{{ d }}/g", validate: "grep -q line1 %s"}
+      register: r8
+    - template: {src: d.j2, dest: "{{ d }}/h", force: false}
+      register: r9
+    - template: {src: d.j2, dest: "{{ d }}/h", force: false}
+      register: r10
+    - shell: "cd {{ d }}; for f in a b c d e g h; do echo \"== $f\"; cat -et $f; done"
+      register: out
+    - debug: msg="{{ item.keys() | sort | list }} {{ item.changed }} {{ item.msg | default('-') | truncate(60) }} {{ item.mode | default('-') }}"
+      loop: "{{ [r1,r2,r3,r4,r5,r6,r7,r8,r9,r10] }}"
+      loop_control: {label: x}
+    - debug: var=out.stdout_lines

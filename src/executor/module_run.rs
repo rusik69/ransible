@@ -18,6 +18,9 @@ impl Runner {
                 r.insert("unreachable".into(), true.into());
             }
             r.insert("msg".into(), msg.into());
+            if !unreachable {
+                r.insert("exception".into(), "(traceback unavailable)".into());
+            }
             ItemOut {
                 res: r,
                 kind: if unreachable {
@@ -295,6 +298,7 @@ impl Runner {
                 if is_fact_mod {
                     h.facts.insert(k, v);
                 } else {
+                    h.unsafe_keys.remove(&k);
                     h.dynv.insert(k, v);
                 }
             }

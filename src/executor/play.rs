@@ -285,6 +285,7 @@ impl Runner {
                 layer: Map::new(),
                 params: Map::new(),
                 dynv: Map::new(),
+                unsafe_keys: Default::default(),
                 failed: false,
                 ended: false,
                 notified: BTreeSet::new(),

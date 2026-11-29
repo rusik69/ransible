@@ -6,11 +6,13 @@ impl Runner {
     // ---------- variable assembly ----------
 
     /// Resolve templated variable values, dependencies first (approximates Ansible's lazy evaluation).
-    pub(super) fn resolve_vars(&self, v: &mut Vars) {
+    pub(super) fn resolve_vars(&self, v: &mut Vars, unsafe_keys: &BTreeSet<String>) {
         const SKIP: &[&str] = &["hostvars", "groups", "ansible_facts", "vars"];
         let mut pending: Vec<String> = v
             .iter()
-            .filter(|(k, val)| !SKIP.contains(&k.as_str()) && tpl(val))
+            .filter(|(k, val)| {
+                !SKIP.contains(&k.as_str()) && !unsafe_keys.contains(k.as_str()) && tpl(val)
+            })
             .map(|(k, _)| k.clone())
             .collect();
         if pending.is_empty() {
@@ -250,7 +252,7 @@ impl Runner {
                 Value::Array(vec![r.clone().into()]),
             );
         }
-        self.resolve_vars(&mut v);
+        self.resolve_vars(&mut v, &h.unsafe_keys);
         v
     }
 
@@ -273,7 +275,7 @@ impl Runner {
             };
             let mut v = self.host_ctx(h, &env);
             v.remove("groups");
-            self.resolve_vars(&mut v);
+            self.resolve_vars(&mut v, &h.unsafe_keys);
             out.insert(h.name.clone(), Value::Object(v));
         }
         Value::Object(out)

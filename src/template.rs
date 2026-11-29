@@ -970,14 +970,6 @@ impl Templar {
         }
     }
 
-    /// Always renders to text (used for template files).
-    pub fn render_text(&self, s: &str, vars: &Vars) -> Result<String> {
-        let _guard = VarsGuard::new(vars);
-        self.env
-            .render_str(s, Self::ctx_for(vars, s))
-            .map_err(|e| anyhow!("template error: {e:#}"))
-    }
-
     /// Renders a template *file* honouring the `template` module's syntax options
     /// (`variable_start_string`, `trim_blocks`, `newline_sequence`, ...) and a leading
     /// `#jinja2: key: value, ...` header line.
@@ -1010,27 +1002,11 @@ impl Templar {
             Some(Value::String(t)) => parse_bool_str(t).unwrap_or(d),
             _ => d,
         };
-        let custom = [
-            "block_start_string",
-            "block_end_string",
-            "variable_start_string",
-            "variable_end_string",
-            "comment_start_string",
-            "comment_end_string",
-            "trim_blocks",
-            "lstrip_blocks",
-            "newline_sequence",
-        ]
-        .iter()
-        .any(|k| o.contains_key(*k));
-        if !custom && body.len() == s.len() {
-            return self.render_text(s, vars);
-        }
         let mut env = self.env.clone();
         let mut b = minijinja::syntax::SyntaxConfig::builder();
         b.trim_blocks(flag("trim_blocks", true))
             .lstrip_blocks(flag("lstrip_blocks", false))
-            .keep_trailing_newline(true);
+            .keep_trailing_newline(false);
         b.block_delimiters(
             get("block_start_string").unwrap_or_else(|| "{%".into()),
             get("block_end_string").unwrap_or_else(|| "%}".into()),
@@ -1049,10 +1025,27 @@ impl Templar {
         );
         let _guard = VarsGuard::new(vars);
         let out = env
-            .render_str(body, Self::ctx(vars))
+            .render_str(body, Self::ctx_for(vars, body))
             .map_err(|e| anyhow!("template error: {e:#}"))?;
-        Ok(match get("newline_sequence").as_deref() {
-            Some(nl) if nl != "\n" => out.replace('\n', nl),
+        // Ansible renders without Jinja's trailing newline and re-appends the difference
+        let newlines = |t: &str| t.len() - t.trim_end_matches('\n').len();
+        let mut out = out;
+        let (dn, rn) = (newlines(body), newlines(&out));
+        if dn > rn {
+            out.push_str(&"\n".repeat(dn - rn));
+        }
+        let nl = get("newline_sequence").map(|n| match n.as_str() {
+            "\\n" => "\n".to_string(),
+            "\\r" => "\r".to_string(),
+            "\\r\\n" => "\r\n".to_string(),
+            _ => n,
+        });
+        // like Ansible, text without any template markers is written untouched
+        let has_markers = body.contains("{{") || body.contains("{%") || body.contains("{#");
+        Ok(match nl.as_deref() {
+            Some(nl) if nl != "\n" && (has_markers || custom_markers(&o, body)) => {
+                out.replace('\n', nl)
+            }
             _ => out,
         })
     }
@@ -1100,6 +1093,18 @@ impl Templar {
             other => truthy(&other),
         })
     }
+}
+
+/// Does `body` contain markers of the custom delimiters given in `o`?
+fn custom_markers(o: &Map<String, Value>, body: &str) -> bool {
+    [
+        "variable_start_string",
+        "block_start_string",
+        "comment_start_string",
+    ]
+    .iter()
+    .filter_map(|k| o.get(*k).and_then(Value::as_str))
+    .any(|d| body.contains(d))
 }
 
 pub fn shell_quote(s: &str) -> String {

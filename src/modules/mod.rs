@@ -138,9 +138,24 @@ pub fn find_src(ctx: &Ctx, kind: &str, name: &str) -> Result<PathBuf> {
         PathBuf::from(name),
     ];
     cands.iter().find(|c| c.exists()).cloned().ok_or_else(|| {
+        let canon = |p: &PathBuf| {
+            std::fs::canonicalize(p.parent().unwrap_or(Path::new(".")))
+                .map(|d| d.join(p.file_name().unwrap_or_default()))
+                .unwrap_or_else(|_| p.clone())
+        };
+        let searched: Vec<String> = cands[..4]
+            .iter()
+            .map(|p| format!("\n\t{}", canon(p).display()))
+            .collect();
+        // copy-like actions wrap the error, template reports it as is
+        let prefix = if kind == "files" {
+            "Unexpected AnsibleActionFail error: "
+        } else {
+            ""
+        };
         anyhow!(
-            "could not find or access '{name}' (looked in {})",
-            ctx.dir.join(kind).display()
+            "{prefix}Could not find or access '{name}'\nSearched in:{} on the Ansible Controller.",
+            searched.concat()
         )
     })
 }
