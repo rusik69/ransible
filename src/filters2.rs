@@ -984,8 +984,444 @@ fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     x.len().cmp(&y.len())
 }
 
+/// Remaining ansible.builtin filters and tests.
+fn register_builtin_rest(env: &mut Environment<'static>) {
+    use std::path::{Path, PathBuf};
+    fn norm(p: &str) -> String {
+        let abs = p.starts_with('/');
+        let mut out: Vec<&str> = vec![];
+        for c in p.split('/') {
+            match c {
+                "" | "." => {}
+                ".." => {
+                    if out.last().is_some_and(|l| *l != "..") {
+                        out.pop();
+                    } else if !abs {
+                        out.push("..");
+                    }
+                }
+                x => out.push(x),
+            }
+        }
+        let j = out.join("/");
+        match (abs, j.is_empty()) {
+            (true, _) => format!("/{j}"),
+            (false, true) => ".".into(),
+            _ => j,
+        }
+    }
+    env.add_filter("normpath", |p: String| norm(&p));
+    env.add_filter("relpath", |p: String, start: Option<String>| -> String {
+        let start = start.unwrap_or_else(|| {
+            std::env::current_dir()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default()
+        });
+        let (a, b) = (norm(&p), norm(&start));
+        let av: Vec<&str> = a.split('/').filter(|x| !x.is_empty()).collect();
+        let bv: Vec<&str> = b.split('/').filter(|x| !x.is_empty()).collect();
+        let common = av.iter().zip(bv.iter()).take_while(|(x, y)| x == y).count();
+        let mut parts: Vec<String> = vec!["..".into(); bv.len() - common];
+        parts.extend(av[common..].iter().map(|s| s.to_string()));
+        if parts.is_empty() {
+            ".".into()
+        } else {
+            parts.join("/")
+        }
+    });
+    env.add_filter("commonpath", |v: MValue| -> Result<String, Error> {
+        let paths: Vec<String> = tj(&v)
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(norm)).collect())
+            .unwrap_or_default();
+        let Some(first) = paths.first() else {
+            return Err(err("commonpath() arg is an empty sequence"));
+        };
+        let mut common: Vec<&str> = first.split('/').collect();
+        for p in &paths[1..] {
+            let pv: Vec<&str> = p.split('/').collect();
+            let n = common
+                .iter()
+                .zip(pv.iter())
+                .take_while(|(a, b)| a == b)
+                .count();
+            common.truncate(n);
+        }
+        Ok(if common == [""] {
+            "/".to_string()
+        } else {
+            common.join("/")
+        })
+    });
+    env.add_filter("expandvars", |s: String| -> String {
+        let re = regex::Regex::new(r"\$(\w+)|\$\{([^}]+)\}").unwrap();
+        re.replace_all(&s, |c: &regex::Captures| {
+            let n = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
+            std::env::var(n).unwrap_or_else(|_| c[0].to_string())
+        })
+        .into_owned()
+    });
+    env.add_filter("fileglob", |pat: String| -> Vec<String> {
+        let p = Path::new(&pat);
+        let dir = p
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let name = p
+            .file_name()
+            .map(|f| f.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let re = regex::Regex::new(&format!(
+            "^{}$",
+            regex::escape(&name)
+                .replace("\\*", ".*")
+                .replace("\\?", ".")
+        ));
+        let mut hits: Vec<String> = vec![];
+        if let (Ok(re), Ok(rd)) = (re, std::fs::read_dir(dir)) {
+            for e in rd.flatten() {
+                if e.path().is_file() && re.is_match(&e.file_name().to_string_lossy()) {
+                    hits.push(e.path().display().to_string());
+                }
+            }
+        }
+        hits.sort();
+        hits
+    });
+    env.add_filter("forceescape", |s: String| -> String {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&#34;")
+            .replace('\'', "&#39;")
+    });
+    env.add_filter("urldecode", |s: String| -> String {
+        let b = s.as_bytes();
+        let mut out = Vec::with_capacity(b.len());
+        let mut i = 0;
+        while i < b.len() {
+            match b[i] {
+                b'%' if i + 2 < b.len() + 0 && i + 2 <= b.len() - 1 + 0 => {
+                    if let Ok(h) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                        out.push(h);
+                        i += 3;
+                        continue;
+                    }
+                    out.push(b'%');
+                    i += 1;
+                }
+                b'+' => {
+                    out.push(b' ');
+                    i += 1;
+                }
+                c => {
+                    out.push(c);
+                    i += 1;
+                }
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    });
+    env.add_filter("sha1", |s: String| -> String {
+        hex::encode(sha1::Sha1::digest(s.as_bytes()))
+    });
+    env.add_filter("to_uuid", |s: String| -> String {
+        // uuid5 in Ansible's namespace
+        let ns = hex::decode("361E6D51FAEC444A9079341386DA8E2E").unwrap_or_default();
+        let mut h = sha1::Sha1::new();
+        h.update(&ns);
+        h.update(s.as_bytes());
+        let d = h.finalize();
+        let mut b = [0u8; 16];
+        b.copy_from_slice(&d[..16]);
+        b[6] = (b[6] & 0x0f) | 0x50;
+        b[8] = (b[8] & 0x3f) | 0x80;
+        let x = hex::encode(b);
+        format!(
+            "{}-{}-{}-{}-{}",
+            &x[0..8],
+            &x[8..12],
+            &x[12..16],
+            &x[16..20],
+            &x[20..32]
+        )
+    });
+    env.add_filter("from_yaml_all", |s: String| -> Result<MValue, Error> {
+        use serde::Deserialize;
+        let mut out = vec![];
+        for doc in serde_yaml::Deserializer::from_str(&s) {
+            let v = Value::deserialize(doc).map_err(|e| err(e.to_string()))?;
+            if !v.is_null() {
+                out.push(v);
+            }
+        }
+        Ok(fj(&Value::Array(out)))
+    });
+    env.add_filter(
+        "subelements",
+        |v: MValue, key: String, skip_missing: Option<bool>| -> Result<MValue, Error> {
+            let items = tj(&v);
+            let mut out = vec![];
+            for it in items.as_array().cloned().unwrap_or_default() {
+                let sub = it.get(&key).cloned();
+                match sub {
+                    None if skip_missing.unwrap_or(false) => continue,
+                    None => {
+                        return Err(err(format!("could not find '{key}' key in iterated item")));
+                    }
+                    Some(s) => {
+                        // the filter keeps the whole item (unlike the lookup)
+                        for e in s.as_array().cloned().unwrap_or_default() {
+                            out.push(Value::Array(vec![it.clone(), e]));
+                        }
+                    }
+                }
+            }
+            Ok(fj(&Value::Array(out)))
+        },
+    );
+    env.add_filter(
+        "rekey_on_member",
+        |v: MValue, key: String, duplicates: Option<String>| -> Result<MValue, Error> {
+            let data = tj(&v);
+            let mut out = serde_json::Map::new();
+            let items: Vec<Value> = match &data {
+                Value::Array(a) => a.clone(),
+                Value::Object(o) => o.values().cloned().collect(),
+                _ => return Err(err("Type is not a valid list, set, or dict")),
+            };
+            for it in items {
+                let Some(k) = it.get(&key).map(|k| {
+                    k.as_str()
+                        .map(String::from)
+                        .unwrap_or_else(|| k.to_string())
+                }) else {
+                    return Err(err(format!("Key {key} was not found")));
+                };
+                if out.contains_key(&k) && duplicates.as_deref().unwrap_or("error") == "error" {
+                    return Err(err(format!(
+                        "Key {k} is not unique, cannot correctly turn into dict"
+                    )));
+                }
+                if !(out.contains_key(&k) && duplicates.as_deref() == Some("ignore")) {
+                    out.insert(k, it);
+                }
+            }
+            Ok(fj(&Value::Object(out)))
+        },
+    );
+    env.add_filter("xmlattr", |v: MValue, autospace: Option<bool>| -> String {
+        let mut out = String::new();
+        if let Value::Object(o) = tj(&v) {
+            for (k, val) in o {
+                if val.is_null() {
+                    continue;
+                }
+                let s = val
+                    .as_str()
+                    .map(String::from)
+                    .unwrap_or_else(|| val.to_string());
+                out += &format!(
+                    " {k}=\"{}\"",
+                    s.replace('&', "&amp;")
+                        .replace('<', "&lt;")
+                        .replace('>', "&gt;")
+                        .replace('"', "&#34;")
+                );
+            }
+        }
+        if autospace.unwrap_or(true) {
+            out
+        } else {
+            out.trim_start().to_string()
+        }
+    });
+    env.add_filter("urlize", |s: String| -> String { s });
+    env.add_filter("win_basename", |s: String| -> String {
+        s.rsplit(['\\', '/']).next().unwrap_or("").to_string()
+    });
+    env.add_filter("win_dirname", |s: String| -> String {
+        match s.rfind(['\\', '/']) {
+            Some(i) => s[..i].to_string(),
+            None => String::new(),
+        }
+    });
+    env.add_filter("win_splitdrive", |s: String| -> Vec<String> {
+        if s.len() >= 2 && s.as_bytes()[1] == b':' {
+            vec![s[..2].to_string(), s[2..].to_string()]
+        } else {
+            vec![String::new(), s]
+        }
+    });
+    env.add_filter(
+        "unvault",
+        |s: String, secret: String| -> Result<String, Error> {
+            let b = crate::vault::decrypt(&s, &secret).map_err(|e| err(e.to_string()))?;
+            Ok(String::from_utf8_lossy(&b).into_owned())
+        },
+    );
+    env.add_filter(
+        "vault",
+        |s: String, secret: String, vaultid: Option<String>| -> Result<String, Error> {
+            crate::vault::encrypt(
+                s.as_bytes(),
+                &secret,
+                Some(vaultid.as_deref().unwrap_or("filter_default")),
+            )
+            .map_err(|e| err(e.to_string()))
+        },
+    );
+
+    // ---- tests
+    let exists = |p: String| Path::new(&p).exists();
+    env.add_test("exists", exists);
+    env.add_test("exist", exists);
+    env.add_test("link_exists", |p: String| {
+        std::fs::symlink_metadata(&p).is_ok()
+    });
+    for n in ["link", "is_link"] {
+        env.add_test(n, |p: String| Path::new(&p).is_symlink());
+    }
+    for n in ["is_dir"] {
+        env.add_test(n, |p: String| Path::new(&p).is_dir());
+    }
+    env.add_test("is_file", |p: String| Path::new(&p).is_file());
+    for n in ["abs", "is_abs"] {
+        env.add_test(n, |p: String| p.starts_with('/'));
+    }
+    for n in ["mount", "is_mount"] {
+        env.add_test(n, |p: String| -> bool {
+            use std::os::unix::fs::MetadataExt;
+            let Ok(m) = std::fs::metadata(&p) else {
+                return false;
+            };
+            let parent: PathBuf = Path::new(&p)
+                .parent()
+                .map(|x| x.to_path_buf())
+                .unwrap_or_else(|| PathBuf::from("/"));
+            match std::fs::metadata(&parent) {
+                Ok(pm) => pm.dev() != m.dev() || pm.ino() == m.ino(),
+                Err(_) => false,
+            }
+        });
+    }
+    for n in ["same_file", "is_same_file"] {
+        env.add_test(n, |a: String, b: String| -> bool {
+            use std::os::unix::fs::MetadataExt;
+            match (std::fs::metadata(a), std::fs::metadata(b)) {
+                (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+                _ => false,
+            }
+        });
+    }
+    for n in ["nan", "isnan"] {
+        env.add_test(n, |v: f64| v.is_nan());
+    }
+    env.add_test("all", |v: MValue| {
+        tj(&v).as_array().is_some_and(|a| {
+            a.iter().all(|x| {
+                !matches!(x, Value::Null | Value::Bool(false))
+                    && x != &Value::from(0)
+                    && x != &Value::from("")
+            })
+        })
+    });
+    env.add_test("any", |v: MValue| {
+        tj(&v).as_array().is_some_and(|a| {
+            a.iter().any(|x| {
+                !matches!(x, Value::Null | Value::Bool(false))
+                    && x != &Value::from(0)
+                    && x != &Value::from("")
+            })
+        })
+    });
+    env.add_test("callable", |_v: MValue| false);
+    env.add_test("contains", |seq: MValue, item: MValue| -> bool {
+        match (tj(&seq), tj(&item)) {
+            (Value::Array(a), i) => a.contains(&i),
+            (Value::Object(o), Value::String(k)) => o.contains_key(&k),
+            (Value::String(s), Value::String(i)) => s.contains(&i),
+            _ => false,
+        }
+    });
+    let subset = |a: MValue, b: MValue| -> bool {
+        match (tj(&a), tj(&b)) {
+            (Value::Array(x), Value::Array(y)) => x.iter().all(|i| y.contains(i)),
+            _ => false,
+        }
+    };
+    env.add_test("subset", subset);
+    env.add_test("issubset", subset);
+    let superset = |a: MValue, b: MValue| -> bool {
+        match (tj(&a), tj(&b)) {
+            (Value::Array(x), Value::Array(y)) => y.iter().all(|i| x.contains(i)),
+            _ => false,
+        }
+    };
+    env.add_test("superset", superset);
+    env.add_test("issuperset", superset);
+    let flag = |k: &'static str, want: bool| {
+        move |v: MValue| -> bool { v.get_attr(k).map(|x| x.is_true()).unwrap_or(false) == want }
+    };
+    env.add_test("successful", flag("failed", false));
+    env.add_test("change", flag("changed", true));
+    env.add_test("skip", flag("skipped", true));
+    env.add_test("unreachable", flag("unreachable", true));
+    env.add_test("reachable", flag("unreachable", false));
+    env.add_test("timedout", |v: MValue| {
+        v.get_attr("timedout").map(|x| x.is_true()).unwrap_or(false)
+    });
+    env.add_test("finished", |v: MValue| {
+        v.get_attr("finished").map(|x| x.is_true()).unwrap_or(true)
+    });
+    env.add_test("started", |v: MValue| {
+        v.get_attr("started").map(|x| x.is_true()).unwrap_or(true)
+    });
+    env.add_test("uri", |s: String, schemes: Option<MValue>| -> bool {
+        let Some((scheme, rest)) = s.split_once(':') else {
+            return false;
+        };
+        if scheme.is_empty()
+            || !scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+            || rest.is_empty()
+        {
+            return false;
+        }
+        match schemes.map(|m| tj(&m)) {
+            Some(Value::Array(a)) => a.iter().any(|x| x.as_str() == Some(scheme)),
+            _ => true,
+        }
+    });
+    env.add_test("url", |s: String, schemes: Option<MValue>| -> bool {
+        let Some((scheme, rest)) = s.split_once("://") else {
+            return false;
+        };
+        if rest.is_empty() {
+            return false;
+        }
+        match schemes.map(|m| tj(&m)) {
+            Some(Value::Array(a)) => a.iter().any(|x| x.as_str() == Some(scheme)),
+            _ => true,
+        }
+    });
+    env.add_test("urn", |s: String| {
+        s.to_lowercase().starts_with("urn:") && s.len() > 4
+    });
+    env.add_test("vault_encrypted", |s: String| {
+        crate::vault::is_vault(s.as_bytes())
+    });
+    env.add_test("vaulted_file", |p: String| {
+        std::fs::read(&p)
+            .map(|b| crate::vault::is_vault(&b))
+            .unwrap_or(false)
+    });
+}
+
 pub fn register(env: &mut Environment<'static>) {
     register_ip(env);
+    register_builtin_rest(env);
     env.add_filter(
         "password_hash",
         |pw: String,
@@ -1267,8 +1703,9 @@ pub fn register(env: &mut Environment<'static>) {
     env.add_filter(
         "combine",
         |base: MValue, rest: minijinja::value::Rest<MValue>, kw: Kwargs| -> Result<MValue, Error> {
-            let recursive: bool = kw.get("recursive").unwrap_or(false);
             let lm: String = kw.get("list_merge").unwrap_or_else(|_| "replace".into());
+            // a non-default list_merge implies the recursive merge (as in Ansible)
+            let recursive: bool = kw.get("recursive").unwrap_or(false) || lm != "replace";
             let mut acc = tj(&base);
             for r in rest.iter() {
                 let rv = tj(r);

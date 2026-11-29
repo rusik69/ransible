@@ -107,19 +107,39 @@ fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     x.cmp(&y)
 }
 
-fn merge(a: &Value, b: &Value, recursive: bool) -> Value {
+/// `combine` merge with Ansible's `list_merge` strategies for lists met while recursing.
+fn merge_lm(a: &Value, b: &Value, recursive: bool, lm: &str) -> Value {
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
             let mut out = x.clone();
             for (k, v) in y {
                 let nv = match (out.get(k), recursive) {
-                    (Some(old), true) => merge(old, v, true),
+                    (Some(old), true) => merge_lm(old, v, true, lm),
                     _ => v.clone(),
                 };
                 out.insert(k.clone(), nv);
             }
             Value::Object(out)
         }
+        (Value::Array(x), Value::Array(y)) if recursive => match lm {
+            "keep" => a.clone(),
+            "append" => Value::Array(x.iter().chain(y.iter()).cloned().collect()),
+            "prepend" => Value::Array(y.iter().chain(x.iter()).cloned().collect()),
+            "append_rp" => Value::Array(
+                x.iter()
+                    .filter(|z| !y.contains(z))
+                    .chain(y.iter())
+                    .cloned()
+                    .collect(),
+            ),
+            "prepend_rp" => Value::Array(
+                y.iter()
+                    .chain(x.iter().filter(|z| !y.contains(z)))
+                    .cloned()
+                    .collect(),
+            ),
+            _ => b.clone(),
+        },
         _ => b.clone(),
     }
 }
@@ -277,10 +297,12 @@ impl Templar {
         env.add_filter(
             "combine",
             |v: MValue, rest: minijinja::value::Rest<MValue>, kw: Kwargs| {
-                let rec: bool = kw.get("recursive").unwrap_or(false);
+                let lm: String = kw.get("list_merge").unwrap_or_else(|_| "replace".into());
+                // any non-default list_merge implies the recursive merge (as in Ansible)
+                let rec: bool = kw.get("recursive").unwrap_or(false) || lm != "replace";
                 let mut acc = to_json_val(&v);
                 for r in rest.iter() {
-                    acc = merge(&acc, &to_json_val(r), rec);
+                    acc = merge_lm(&acc, &to_json_val(r), rec, &lm);
                 }
                 from_json_val(&acc)
             },
@@ -469,15 +491,34 @@ impl Templar {
             .to_string()
         });
         env.add_filter("human_readable", |n: f64, kw: Kwargs| {
-            let unit: String = kw.get("unit").unwrap_or_else(|_| "B".into());
-            let mut v = n;
-            for p in ["", "K", "M", "G", "T", "P"] {
+            let bits: bool = kw.get("isbits").unwrap_or(false);
+            let unit: Option<String> = kw.get("unit").ok();
+            let suffix = if bits { "b" } else { "B" };
+            let prefixes = ["", "K", "M", "G", "T", "P", "E", "Z", "Y"];
+            let mut v = if bits { n } else { n };
+            // an explicit unit ("M", "MB", "Mb") converts to exactly that unit
+            if let Some(u) = unit.as_deref().filter(|u| !u.is_empty()) {
+                let letter = u
+                    .chars()
+                    .next()
+                    .unwrap_or('B')
+                    .to_ascii_uppercase()
+                    .to_string();
+                let idx = if letter == "B" {
+                    0
+                } else {
+                    prefixes.iter().position(|p| *p == letter).unwrap_or(0)
+                };
+                v /= 1024f64.powi(idx as i32);
+                return format!("{v:.2} {}{suffix}", prefixes[idx]);
+            }
+            for p in prefixes {
                 if v.abs() < 1024.0 {
-                    return format!("{v:.2} {p}{unit}");
+                    return format!("{v:.2} {p}{suffix}");
                 }
                 v /= 1024.0;
             }
-            format!("{v:.2} E{unit}")
+            format!("{v:.2} Y{suffix}")
         });
         env.add_filter("human_to_bytes", |s: String| -> Result<i64, Error> {
             let t = s.trim().to_uppercase();
