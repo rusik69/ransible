@@ -380,6 +380,18 @@ fn curl_base(a: &Args, method: &str, default_timeout: &str) -> String {
     if bo(a, "force_basic_auth", false) {
         cmd += " --basic";
     }
+    // use_netrc (default yes): credentials from ~/.netrc when none are given
+    if bo(a, "use_netrc", true) {
+        cmd += " --netrc-optional";
+    }
+    // use_gssapi: Kerberos/SPNEGO negotiation with the ambient ticket
+    if bo(a, "use_gssapi", false) {
+        cmd += " --negotiate -u :";
+    }
+    let ciphers = list(a, "ciphers");
+    if !ciphers.is_empty() {
+        cmd += &format!(" --ciphers {}", q(&ciphers.join(":")));
+    }
     if bo(a, "decompress", true) {
         cmd += " --compressed";
     }

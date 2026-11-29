@@ -213,16 +213,9 @@ const OPEN_ARGS: &[&str] = &["set_fact", "add_host", "include_vars", "set_stats"
 /// display-only switches).
 #[allow(dead_code)]
 pub const NOOP_OPTS: &[&str] = &[
-    "unsafe_writes",
-    "seuser",
-    "serole",
-    "selevel",
     "auto_install_module_deps",
     "install_python_apt",
     "install_python_debian",
-    "use_gssapi",
-    "ciphers",
-    "use_netrc",
     "expand_argument_vars",
     "armor",
     "authorization",

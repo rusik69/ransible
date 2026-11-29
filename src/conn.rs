@@ -343,6 +343,31 @@ impl Conn {
     }
 
     /// Write a remote file atomically-ish.
+    /// Like [`put`], but with `unsafe_writes` an in-place write is the fallback when the atomic
+    /// rename fails (bind-mounted single files, immutable directories).
+    pub fn put_unsafe_ok(
+        &self,
+        path: &str,
+        data: &[u8],
+        mode: Option<&str>,
+        unsafe_writes: bool,
+    ) -> Result<()> {
+        match self.put(path, data, mode) {
+            Ok(()) => Ok(()),
+            Err(_) if unsafe_writes => {
+                let o = self.run(&format!("cat > {}", shell_quote(path)), Some(data), true)?;
+                if o.rc != 0 {
+                    return Err(anyhow!("failed to write {path}: {}", o.stderr.trim()));
+                }
+                if let Some(m) = mode {
+                    let _ = self.run(&format!("chmod {m} {}", shell_quote(path)), None, true);
+                }
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn put(&self, path: &str, data: &[u8], mode: Option<&str>) -> Result<()> {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let tmp = format!(

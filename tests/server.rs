@@ -65,8 +65,9 @@ fn start_with_env(tag: &str, extra: &[&str], envs: &[(&str, String)]) -> Server 
         base: format!("http://127.0.0.1:{port}"),
         dir,
     };
+    // generous: debug builds start slowly while the whole test suite hammers the machine
     let t = Instant::now();
-    while t.elapsed() < Duration::from_secs(15) {
+    while t.elapsed() < Duration::from_secs(60) {
         if curl(&s, "GET", "/api/v2/ping/", None, None).0 == 200 {
             return s;
         }

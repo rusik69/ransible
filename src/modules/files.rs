@@ -46,8 +46,14 @@ pub(crate) fn apply_attrs(a: &Args, ctx: &Ctx, path: &str) -> Result<bool> {
         .filter(|m| m != "preserve");
     let owner = st(a, "owner");
     let grp = st(a, "group");
-    if mode.is_none() && owner.is_none() && grp.is_none() {
+    let selinux_args = ["seuser", "serole", "setype", "selevel"]
+        .iter()
+        .any(|k| st(a, k).is_some());
+    if mode.is_none() && owner.is_none() && grp.is_none() && !selinux_args {
         return Ok(false);
+    }
+    if mode.is_none() && owner.is_none() && grp.is_none() {
+        return apply_selinux(a, ctx, path);
     }
     if bo(a, "recurse", false) {
         // compare a before/after snapshot of the whole tree to report `changed` accurately
@@ -140,7 +146,53 @@ pub(crate) fn apply_attrs(a: &Args, ctx: &Ctx, path: &str) -> Result<bool> {
             }
         }
     }
+    if selinux_args {
+        changed |= apply_selinux(a, ctx, path)?;
+    }
     Ok(changed)
+}
+
+/// SELinux labels (`seuser/serole/setype/selevel`) via `chcon`; a no-op on hosts without SELinux.
+pub(crate) fn apply_selinux(a: &Args, ctx: &Ctx, path: &str) -> Result<bool> {
+    let want = [
+        ("-u", st(a, "seuser")),
+        ("-r", st(a, "serole")),
+        ("-t", st(a, "setype")),
+        ("-l", st(a, "selevel")),
+    ];
+    if want.iter().all(|(_, v)| v.is_none()) {
+        return Ok(false);
+    }
+    if ctx.conn.exec("selinuxenabled")?.rc != 0 {
+        return Ok(false);
+    }
+    let p = q(path);
+    let cur = ctx
+        .conn
+        .exec(&format!("stat -c %C {p}"))?
+        .stdout
+        .trim()
+        .to_string();
+    // user:role:type:level (the level itself may contain ':')
+    let mut f: Vec<String> = cur.splitn(4, ':').map(String::from).collect();
+    f.resize(4, String::new());
+    let mut flags = String::new();
+    let mut differs = false;
+    for (i, (flag, v)) in want.iter().enumerate() {
+        if let Some(v) = v
+            && f[i] != *v
+        {
+            differs = true;
+            flags += &format!(" {flag} {}", q(v));
+        }
+    }
+    if differs && !ctx.check {
+        let o = ctx.conn.exec(&format!("chcon{flags} {p}"))?;
+        if o.rc != 0 {
+            bail!("chcon failed: {}", o.stderr.trim());
+        }
+    }
+    Ok(differs)
 }
 
 pub(crate) fn dir_of(p: &str) -> String {
@@ -357,7 +409,8 @@ pub(crate) fn put_content_ex(
                 f.insert("diff".into(), diff_list(None));
                 return Ok(f);
             }
-            ctx.conn.put(dest, data, None)?;
+            ctx.conn
+                .put_unsafe_ok(dest, data, None, bo(a, "unsafe_writes", false))?;
         }
     }
     let ac = apply_attrs(a, ctx, dest)?;
@@ -858,7 +911,8 @@ pub(crate) fn write_text(
                     r.insert("backup_file".into(), b.into());
                 }
             }
-            ctx.conn.put(path, new.as_bytes(), None)?;
+            ctx.conn
+                .put_unsafe_ok(path, new.as_bytes(), None, bo(a, "unsafe_writes", false))?;
         }
     }
     let before_attrs = attrs(ctx.conn, path);
