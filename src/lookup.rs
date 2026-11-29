@@ -515,7 +515,7 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
             Ok(out.into_iter().map(Value::String).collect())
         }
         "random_string" => {
-            use rand::Rng;
+            use rand::RngExt;
             let n = kw.get("length").and_then(|v| v.as_u64()).unwrap_or(8) as usize;
             let b = |k: &str, d: bool| kw.get(k).and_then(|v| v.as_bool()).unwrap_or(d);
             let mut set = String::new();
@@ -541,14 +541,16 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
             if chars.is_empty() {
                 return Err("random_string: empty character set".into());
             }
-            let mut r = rand::thread_rng();
+            let mut r = rand::rng();
             Ok(vec![Value::String(
-                (0..n).map(|_| chars[r.gen_range(0..chars.len())]).collect(),
+                (0..n)
+                    .map(|_| chars[r.random_range(0..chars.len())])
+                    .collect(),
             )])
         }
         "password" => {
             // lookup('password', '/path length=20 chars=ascii_letters,digits'): persisted in the file
-            use rand::Rng;
+            use rand::RngExt;
             let spec = first();
             let mut parts = spec.split_whitespace();
             let path = parts.next().unwrap_or("").to_string();
@@ -605,8 +607,10 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
             if cs.is_empty() {
                 return Err("password: empty character set".into());
             }
-            let mut r = rand::thread_rng();
-            let pw: String = (0..length).map(|_| cs[r.gen_range(0..cs.len())]).collect();
+            let mut r = rand::rng();
+            let pw: String = (0..length)
+                .map(|_| cs[r.random_range(0..cs.len())])
+                .collect();
             if path != "/dev/null" {
                 if let Some(d) = p.parent() {
                     let _ = std::fs::create_dir_all(d);

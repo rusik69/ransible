@@ -1,7 +1,7 @@
 //! Ansible Vault (format 1.1 / 1.2, AES256) encryption and decryption.
 use aes::cipher::{KeyIvInit, StreamCipher};
 use anyhow::{Result, anyhow, bail};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use std::sync::OnceLock;
 
@@ -88,7 +88,7 @@ pub fn decrypt(text: &str, password: &str) -> Result<Vec<u8>> {
     };
     let (salt, mac, ct) = (hex::decode(salt)?, hex::decode(mac)?, hex::decode(ct)?);
     let (k1, k2, iv) = derive(password.as_bytes(), &salt);
-    let mut h = <Hmac<Sha256> as Mac>::new_from_slice(&k2).unwrap();
+    let mut h = <Hmac<Sha256> as KeyInit>::new_from_slice(&k2).unwrap();
     h.update(&ct);
     h.verify_slice(&mac).map_err(|_| {
         anyhow!("Decryption failed (no vault secrets were found that could decrypt)")
@@ -104,15 +104,15 @@ pub fn decrypt(text: &str, password: &str) -> Result<Vec<u8>> {
 }
 
 pub fn encrypt(data: &[u8], password: &str, label: Option<&str>) -> Result<String> {
-    use rand::RngCore;
+    use rand::Rng;
     let mut salt = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut salt);
+    rand::rng().fill_bytes(&mut salt);
     let (k1, k2, iv) = derive(password.as_bytes(), &salt);
     let pad = 16 - data.len() % 16;
     let mut buf = data.to_vec();
     buf.extend(std::iter::repeat_n(pad as u8, pad));
     Aes256Ctr::new(&k1.into(), &iv.into()).apply_keystream(&mut buf);
-    let mut h = <Hmac<Sha256> as Mac>::new_from_slice(&k2).unwrap();
+    let mut h = <Hmac<Sha256> as KeyInit>::new_from_slice(&k2).unwrap();
     h.update(&buf);
     let mac = h.finalize().into_bytes();
     let inner = format!(

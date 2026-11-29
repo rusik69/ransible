@@ -308,9 +308,9 @@ pub fn delete(c: &Connection, table: &str, id: i64) -> Result<bool> {
 const ITER: u32 = 120_000;
 
 pub fn hash_password(pw: &str) -> String {
-    use rand::RngCore;
+    use rand::Rng;
     let mut salt = [0u8; 16];
-    rand::thread_rng().fill_bytes(&mut salt);
+    rand::rng().fill_bytes(&mut salt);
     let mut out = [0u8; 32];
     pbkdf2::pbkdf2_hmac::<Sha256>(pw.as_bytes(), &salt, ITER, &mut out);
     format!(
@@ -339,9 +339,9 @@ pub fn verify_password(pw: &str, stored: &str) -> bool {
 }
 
 pub fn new_token() -> String {
-    use rand::RngCore;
+    use rand::Rng;
     let mut b = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut b);
+    rand::rng().fill_bytes(&mut b);
     hex::encode(b)
 }
 

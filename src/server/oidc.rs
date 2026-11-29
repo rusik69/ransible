@@ -34,9 +34,9 @@ fn b64url(b: &[u8]) -> String {
 }
 
 fn rand_token(n: usize) -> String {
-    use rand::RngCore;
+    use rand::Rng;
     let mut b = vec![0u8; n];
-    rand::thread_rng().fill_bytes(&mut b);
+    rand::rng().fill_bytes(&mut b);
     b64url(&b)
 }
 

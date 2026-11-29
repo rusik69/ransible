@@ -1777,7 +1777,7 @@ fn curl_post_h(s: &Server, path: &str, headers: &[(&str, String)], body: &str) -
 
 #[test]
 fn webhooks_metrics_config_and_stdout_formats() {
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     if !curl_ok() {
         return;
     }

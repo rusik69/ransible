@@ -1842,7 +1842,7 @@ async fn webhook_github(
     headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> R<(StatusCode, Json<Value>)> {
-    use hmac::{Hmac, Mac};
+    use hmac::{Hmac, KeyInit, Mac};
     let (service, key) = {
         let c = st.db.lock().unwrap();
         let t = db::get(&c, "job_templates", id)?.ok_or_else(not_found)?;

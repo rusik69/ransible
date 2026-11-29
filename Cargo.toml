@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-aes = "0.8"
+aes = "0.9"
 anyhow = "1.0.105"
 axum = { version = "0.8.9", optional = true }
 base64 = "0.23.1"
@@ -13,17 +13,17 @@ bcrypt = "0.17"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 clap_complete = "4"
 clap_mangen = "0.2"
-ctr = "0.9"
+ctr = "0.10"
 futures-util = { version = "0.3.34", optional = true }
 hex = "0.4"
-hmac = "0.12"
+hmac = "0.13"
 indexmap = "2"
 jmespath = "0.3"
-md-5 = "0.10"
+md-5 = "0.11"
 minijinja = { version = "3.1.0", features = ["json", "loop_controls", "preserve_order", "serde", "unicode"] }
 minijinja-contrib = { version = "3.1.0", features = ["html_entities", "pycompat", "rand", "wordcount", "wordwrap"] }
-pbkdf2 = "0.12"
-rand = "0.8"
+pbkdf2 = "0.13"
+rand = "0.10"
 regex = "1.13.2"
 rpassword = "7"
 rusqlite = { version = "0.43.0", features = ["bundled"], optional = true }
@@ -32,8 +32,8 @@ rustls = { version = "0.23.46", default-features = false, features = ["ring", "s
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 serde_yaml = "0.9.34"
-sha1 = "0.10"
-sha2 = "0.10"
+sha1 = "0.11"
+sha2 = "0.11"
 toml = "0.8"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "process", "io-util", "time", "fs", "signal"], optional = true }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"], optional = true }

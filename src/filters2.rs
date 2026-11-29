@@ -463,10 +463,10 @@ fn crypt_b64(mut v: u32, n: usize, out: &mut String) {
 }
 
 fn random_salt(n: usize) -> String {
-    use rand::Rng;
-    let mut r = rand::thread_rng();
+    use rand::RngExt;
+    let mut r = rand::rng();
     (0..n)
-        .map(|_| CRYPT_B64[r.gen_range(0..64)] as char)
+        .map(|_| CRYPT_B64[r.random_range(0..64)] as char)
         .collect()
 }
 
@@ -690,7 +690,7 @@ pub fn password_hash(
             &salt.map(String::from).unwrap_or_else(|| random_salt(8)),
         )),
         "bcrypt" | "blowfish" => {
-            use rand::RngCore;
+            use rand::Rng;
             let mut s = [0u8; 16];
             match salt {
                 Some(sv) => {
@@ -700,7 +700,7 @@ pub fn password_hash(
                         *b = raw.get(i).copied().unwrap_or(0);
                     }
                 }
-                None => rand::thread_rng().fill_bytes(&mut s),
+                None => rand::rng().fill_bytes(&mut s),
             }
             let cost = rounds.unwrap_or(12);
             bcrypt::hash_with_salt(pw, cost, s)
@@ -1458,8 +1458,8 @@ pub fn register(env: &mut Environment<'static>) {
                 match rng.as_mut() {
                     Some(r) => r.randbelow(n),
                     None => {
-                        use rand::Rng;
-                        rand::thread_rng().gen_range(0..n.max(1))
+                        use rand::RngExt;
+                        rand::rng().random_range(0..n.max(1))
                     }
                 }
             };
@@ -1525,7 +1525,7 @@ pub fn register(env: &mut Environment<'static>) {
             Some(s) => seeded(&s).shuffle(&mut a),
             None => {
                 use rand::seq::SliceRandom;
-                a.shuffle(&mut rand::thread_rng());
+                a.shuffle(&mut rand::rng());
             }
         }
         fj(&Value::Array(a))
