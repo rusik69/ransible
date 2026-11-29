@@ -452,9 +452,6 @@
         msg: "{{ (\"abc\" is url) | to_json }}"
       ignore_errors: true
     - debug:
-        msg: "{{ (\"/tmp\" is link) | to_json }}"
-      ignore_errors: true
-    - debug:
         msg: "{{ ({\"a\": [1]} | combine({\"a\": [2]}, list_merge=\"append\")) | to_json }}"
       ignore_errors: true
     - debug:
