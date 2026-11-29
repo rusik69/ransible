@@ -100,7 +100,8 @@ fn subset_of(key: &str) -> &'static str {
         | "processor_vcpus"
         | "uptime_seconds"
         | "lvm"
-        | "device_links" => "hardware",
+        | "device_links"
+        | "flags" => "hardware",
         "virtualization_role"
         | "virtualization_type"
         | "virtualization_tech_guest"
@@ -184,6 +185,18 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
     put(
         "userspace_bits",
         if ug(2).contains("64") { "64" } else { "32" }.into(),
+    );
+    if ug(2) == "x86_64" {
+        put("userspace_architecture", "x86_64".into());
+    }
+    // CPE name as published in os-release (newer Ansible always reports the key, null when absent)
+    put(
+        "distribution_cpe_name",
+        osr.iter()
+            .find(|(k, _)| k == "CPE_NAME")
+            .map(|(_, v)| Value::from(v.clone()))
+            .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+            .unwrap_or(Value::Null),
     );
     put("hostname", host.clone().into());
     put("nodename", ug(4).into());
@@ -347,10 +360,14 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             }
         };
         let mut seen = false;
+        let mut cpu_flags: Option<Vec<Value>> = None;
         for l in &cpu {
             if let Some((k, v)) = l.split_once(':') {
                 let (k, v) = (k.trim(), v.trim());
                 match k {
+                    "flags" => {
+                        cpu_flags = Some(v.split_whitespace().map(Value::from).collect());
+                    }
                     "processor" => {
                         if seen {
                             flush(&mut procs, &mut idx, &vendor, &model);
@@ -387,6 +404,9 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             "processor",
             Value::Array(procs.into_iter().map(Value::from).collect()),
         );
+        if let Some(fl) = cpu_flags {
+            put("flags", Value::Array(fl));
+        }
         put("processor_count", count.into());
         put("processor_cores", cores.into());
         put("processor_threads_per_core", threads.into());

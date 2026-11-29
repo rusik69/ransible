@@ -5,7 +5,7 @@
   tasks:
     - copy:
         dest: /tmp/factkeys
-        content: "{{ ansible_facts.keys() | sort | join('\n') }}\n"
+        content: "{{ ansible_facts.keys() | reject('equalto', 'distribution_cpe_name') | sort | join('\n') }}\n"
     - copy:
         dest: /tmp/factvals
         content: |
