@@ -341,7 +341,7 @@ pub fn async_start(module: &str, a: &Args, ctx: &Ctx, secs: u64) -> Result<Res> 
         return Ok(res(false));
     }
     let script = format!(
-        "mkdir -p {dir} && F={dir}/{jid} && (nohup sh -c {inner} >/dev/null 2>&1 &) ; echo started",
+        "mkdir -p {dir} && F={dir}/{jid} && : >$F.started && (nohup sh -c {inner} >/dev/null 2>&1 &) ; echo started",
         inner = q(&format!(
             // portable timeout (no coreutils `timeout` on macOS/BSD): run, arm a watchdog, wait, record rc
             "O=$HOME/.ansible_async/{jid}; S=$(date +%s); SD=$(date '+%Y-%m-%d %H:%M:%S.000000'); sh -c {c} >$O.out 2>$O.err & p=$!; (sleep {secs}; kill $p 2>/dev/null) & w=$!; wait $p; rc=$?; kill $w 2>/dev/null; E=$(date +%s); ED=$(date '+%Y-%m-%d %H:%M:%S.000000'); printf '%s\\n%s\\n%s\\n%s\\n%s\\n' \"$SD\" \"$ED\" \"$((E-S))\" {module} {c} >$O.meta; echo $rc >$O.rc",
@@ -369,9 +369,13 @@ pub(super) fn async_status(a: &Args, ctx: &Ctx) -> Result<Res> {
     let jid = st(a, "jid").ok_or_else(|| anyhow!("missing required arguments: jid"))?;
     let home = ctx.conn.exec("echo $HOME")?.stdout.trim().to_string();
     let base = format!("{home}/.ansible_async/{jid}");
+    // the .started marker is written synchronously when the job is launched
     let known = ctx
         .conn
-        .exec(&format!("ls {b}.out {b}.rc >/dev/null 2>&1", b = q(&base)))?
+        .exec(&format!(
+            "test -e {b}.started || test -e {b}.out || test -e {b}.rc",
+            b = q(&base)
+        ))?
         .rc
         == 0;
     let mut r = res(false);
@@ -380,7 +384,7 @@ pub(super) fn async_status(a: &Args, ctx: &Ctx) -> Result<Res> {
         if ctx
             .conn
             .exec(&format!(
-                "rm -f {b}.out {b}.err {b}.rc {b}.meta",
+                "rm -f {b}.out {b}.err {b}.rc {b}.meta {b}.started",
                 b = q(&base)
             ))?
             .rc
@@ -397,7 +401,7 @@ pub(super) fn async_status(a: &Args, ctx: &Ctx) -> Result<Res> {
         r.insert("stderr_lines".into(), Value::Array(vec![]));
         return Ok(r);
     }
-    let running = ctx.conn.exec(&format!("test -e {b}.out", b = q(&base)))?.rc == 0;
+    let running = known;
     r.insert("results_file".into(), base.clone().into());
     r.insert("started".into(), true.into());
     for k in ["stdout", "stderr"] {
