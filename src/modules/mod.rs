@@ -141,12 +141,39 @@ pub fn find_src(ctx: &Ctx, kind: &str, name: &str) -> Result<PathBuf> {
         PathBuf::from(name),
     ];
     cands.iter().find(|c| c.exists()).cloned().ok_or_else(|| {
+        // absolute form: canonicalise the deepest existing ancestor, keep the rest as written
         let canon = |p: &PathBuf| {
-            std::fs::canonicalize(p.parent().unwrap_or(Path::new(".")))
-                .map(|d| d.join(p.file_name().unwrap_or_default()))
-                .unwrap_or_else(|_| p.clone())
+            let abs = std::path::absolute(p).unwrap_or_else(|_| p.clone());
+            let mut tail = PathBuf::new();
+            let mut cur = abs.clone();
+            loop {
+                if let Ok(c) = std::fs::canonicalize(&cur) {
+                    return if tail.as_os_str().is_empty() {
+                        c
+                    } else {
+                        c.join(tail)
+                    };
+                }
+                match (cur.file_name().map(|n| n.to_os_string()), cur.parent()) {
+                    (Some(n), Some(par)) => {
+                        tail = if tail.as_os_str().is_empty() {
+                            PathBuf::from(&n)
+                        } else {
+                            Path::new(&n).join(&tail)
+                        };
+                        cur = par.to_path_buf();
+                    }
+                    _ => return abs,
+                }
+            }
         };
-        let searched: Vec<String> = cands[..4]
+        // variable files are looked up as written (no `vars/` sub-directory in the message)
+        let shown: Vec<&PathBuf> = if kind == "vars" {
+            vec![&cands[1], &cands[3]]
+        } else {
+            cands[..4].iter().collect()
+        };
+        let searched: Vec<String> = shown
             .iter()
             .map(|p| format!("\n\t{}", canon(p).display()))
             .collect();
@@ -400,9 +427,17 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
             Ok(r)
         }
         "include_vars" => include_vars(a, ctx),
-        "fail" => Ok(fail(
-            st(a, "msg").unwrap_or_else(|| "Failed as requested from task".into()),
-        )),
+        "fail" => {
+            // msg keeps its type (a list stays a list)
+            let mut r = fail("");
+            r.insert(
+                "msg".into(),
+                a.get("msg")
+                    .cloned()
+                    .unwrap_or_else(|| "Failed as requested from task".into()),
+            );
+            Ok(r)
+        }
         "assert" => assert_mod(a, ctx),
         "ping" => {
             let mut r = res(false);

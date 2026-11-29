@@ -1,0 +1,101 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [assert] ******************************************************************
+[ERROR]: Task failed: Action failed: custom
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/assert.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - assert: {that: [false], fail_msg: "custom"}
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {
+    "assertion": false,
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "custom"
+}
+...ignoring
+
+TASK [assert] ******************************************************************
+[ERROR]: Task failed: Action failed: custom2
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/assert.yml:6:7
+
+4     - assert: {that: [false], fail_msg: "custom"}
+5       ignore_errors: true
+6     - assert: {that: [false], msg: "custom2"}
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {
+    "assertion": false,
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "custom2"
+}
+...ignoring
+
+TASK [assert] ******************************************************************
+[ERROR]: Task failed: Action failed: Assertion failed
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/assert.yml:8:7
+
+6     - assert: {that: [false], msg: "custom2"}
+7       ignore_errors: true
+8     - assert: {that: [false]}
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {
+    "assertion": false,
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "Assertion failed"
+}
+...ignoring
+
+TASK [assert] ******************************************************************
+[ERROR]: Task failed: Action failed: ['l1', 'l2']
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/assert.yml:10:7
+
+ 8     - assert: {that: [false]}
+ 9       ignore_errors: true
+10     - assert: {that: [false], fail_msg: ["l1", "l2"]}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {
+    "assertion": false,
+    "changed": false,
+    "evaluated_to": false,
+    "msg": [
+        "l1",
+        "l2"
+    ]
+}
+...ignoring
+
+TASK [assert] ******************************************************************
+[ERROR]: Task failed: Error while evaluating conditional: 'undefined_var_zz' is undefined
+
+Task failed.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/assert.yml:12:7
+
+10     - assert: {that: [false], fail_msg: ["l1", "l2"]}
+11       ignore_errors: true
+12     - assert: {that: ["undefined_var_zz"], fail_msg: "custom3"}
+         ^ column 7
+
+<<< caused by >>>
+
+Error while evaluating conditional: 'undefined_var_zz' is undefined
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/assert.yml:12:23
+
+10     - assert: {that: [false], fail_msg: ["l1", "l2"]}
+11       ignore_errors: true
+12     - assert: {that: ["undefined_var_zz"], fail_msg: "custom3"}
+                         ^ column 23
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error while evaluating conditional: 'undefined_var_zz' is undefined"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

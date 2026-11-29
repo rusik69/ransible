@@ -1,0 +1,82 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [include_vars] ************************************************************
+ok: [localhost]
+
+TASK [include_vars] ************************************************************
+ok: [localhost]
+
+TASK [include_vars] ************************************************************
+ok: [localhost]
+
+TASK [include_vars] ************************************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/misc.yml:12:7
+
+10       register: i3
+11       ignore_errors: true
+12     - include_vars: {file: vars/nosuch.yml}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "Could not find or access 'vars/nosuch.yml'\nSearched in:\n\t/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/vars/nosuch.yml\n\t/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/vars/nosuch.yml on the Ansible Controller.", "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+TASK [set_fact] ****************************************************************
+ok: [localhost]
+
+TASK [assert] ******************************************************************
+ok: [localhost] => {
+    "changed": false,
+    "msg": "ok-msg"
+}
+
+TASK [assert] ******************************************************************
+[ERROR]: Task failed: Action failed: bad-msg
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/misc.yml:19:7
+
+17     - assert: {that: ["sf == 1"], success_msg: "ok-msg"}
+18       register: as1
+19     - assert: {that: ["sf == 2"], fail_msg: "bad-msg"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {
+    "assertion": "sf == 2",
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "bad-msg"
+}
+...ignoring
+
+TASK [assert] ******************************************************************
+[ERROR]: Task failed: Action failed: Assertion failed
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/misc.yml:22:7
+
+20       register: as2
+21       ignore_errors: true
+22     - assert: {that: ["sf == 2", "sf == 3"], quiet: true}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"assertion": "sf == 2", "changed": false, "evaluated_to": false, "msg": "Assertion failed"}
+...ignoring
+
+TASK [fail] ********************************************************************
+[ERROR]: Task failed: Action failed: ['a', 'b']
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/misc.yml:25:7
+
+23       register: as3
+24       ignore_errors: true
+25     - fail: {msg: ["a", "b"]}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": ["a", "b"]}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[[\"ansible_facts\", \"ansible_included_var_files\", \"changed\", \"failed\"], {\"va\": 1, \"vb\": {\"x\": 1}}, [\"a.yml\"], [\"ansible_facts\", \"ansible_included_var_files\", \"changed\", \"failed\"], [\"va\", \"vb\", \"vc\"], [\"ansible_facts\", \"ansible_included_var_files\", \"changed\", \"failed\"], \"Task failed: Action failed: Unknown error.\", [\"ansible_facts\", \"changed\", \"failed\"], [\"changed\", \"failed\", \"msg\"], \"ok-msg\", \"-\", \"bad-msg\", \"sf == 2\", false, \"Assertion failed\", [\"assertion\", \"changed\", \"evaluated_to\", \"exception\", \"failed\", \"msg\"], [\"a\", \"b\"]]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

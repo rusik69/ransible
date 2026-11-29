@@ -348,7 +348,9 @@ impl Runner {
             }
         };
         if let Some(reg) = t.kw.get("register").and_then(|r| r.as_str()) {
-            h.dynv.insert(reg.into(), Value::Object(agg.clone()));
+            let mut stored = agg.clone();
+            stored.shift_remove("_ansible_verbose_always");
+            h.dynv.insert(reg.into(), Value::Object(stored));
             h.unsafe_keys.insert(reg.into());
             run.touched.push(reg.into());
         }

@@ -46,28 +46,68 @@ pub(super) fn debug(a: &Args, ctx: &Ctx) -> Result<Res> {
 pub(super) fn assert_mod(a: &Args, ctx: &Ctx) -> Result<Res> {
     let conds: Vec<String> = match a.get("that") {
         Some(Value::String(s)) => vec![s.clone()],
+        Some(Value::Bool(b)) => vec![b.to_string()],
         Some(Value::Array(v)) => v
             .iter()
-            .filter_map(|x| x.as_str().map(String::from))
+            .filter_map(|x| match x {
+                Value::String(s) => Some(s.clone()),
+                Value::Bool(b) => Some(b.to_string()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
             .collect(),
         _ => bail!("assert requires 'that'"),
     };
     for c in &conds {
-        if !ctx.templar.eval_bool(c, ctx.vars)? {
-            let mut r =
-                fail(st_any(a, &["fail_msg", "msg"]).unwrap_or_else(|| "Assertion failed".into()));
-            r.insert("assertion".into(), c.clone().into());
+        let ok = match ctx.templar.eval_bool(c, ctx.vars) {
+            Ok(b) => b,
+            Err(e) if format!("{e}").contains("undefined variable") => {
+                return Ok(fail(format!(
+                    "Task failed: Error while evaluating conditional: '{c}' is undefined"
+                )));
+            }
+            Err(e) => return Err(e),
+        };
+        if !ok {
+            let mut r = fail("");
+            r.insert(
+                "msg".into(),
+                a.get("fail_msg")
+                    .or_else(|| a.get("msg"))
+                    .cloned()
+                    .unwrap_or_else(|| "Assertion failed".into()),
+            );
+            // Ansible reports the failing condition as written (a bare `false` stays a boolean)
+            let orig = match c.as_str() {
+                "true" if matches!(a.get("that"), Some(Value::Bool(_)) | Some(Value::Array(_))) => {
+                    Value::Bool(true)
+                }
+                "false"
+                    if matches!(a.get("that"), Some(Value::Bool(_)) | Some(Value::Array(_))) =>
+                {
+                    Value::Bool(false)
+                }
+                _ => Value::String(c.clone()),
+            };
+            r.insert("assertion".into(), orig);
             r.insert("evaluated_to".into(), false.into());
+            if !bo(a, "quiet", false) {
+                r.insert("_ansible_verbose_always".into(), true.into());
+            }
             return Ok(r);
         }
     }
     let mut r = res(false);
-    r.insert(
-        "msg".into(),
-        st_any(a, &["success_msg", "msg"])
-            .unwrap_or_else(|| "All assertions passed".into())
-            .into(),
-    );
+    // `quiet: true` leaves the result without a message (and the callback silent)
+    if !bo(a, "quiet", false) {
+        r.insert("_ansible_verbose_always".into(), true.into());
+        r.insert(
+            "msg".into(),
+            st_any(a, &["success_msg", "msg"])
+                .unwrap_or_else(|| "All assertions passed".into())
+                .into(),
+        );
+    }
     Ok(r)
 }
 

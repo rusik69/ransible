@@ -341,6 +341,20 @@ impl ConsoleSink {
                     } else {
                         format!("{head} => {}", pretty4(&Value::Object(r)))
                     }
+                } else if module == "assert"
+                    && !no_log
+                    && obj.contains_key("_ansible_verbose_always")
+                {
+                    // assert prints its whole result (changed, msg, loop item) unless quiet
+                    let mut r = obj.clone();
+                    for k in ["failed", "changed_when_result", "_ansible_verbose_always"] {
+                        r.remove(k);
+                    }
+                    if yaml {
+                        format!("{head} => {}", compact(&r))
+                    } else {
+                        format!("{head} => {}", pretty4(&Value::Object(r)))
+                    }
                 } else if self.verbose > 0 && !no_log {
                     // `failed: false` is internal bookkeeping; Ansible's callback does not print it
                     let mut shown = obj.clone();
@@ -392,15 +406,19 @@ impl ConsoleSink {
             _ => {
                 let mut r = obj;
                 r.remove("failed");
+                // modules that always show their result (assert without `quiet`) print it expanded
+                let verbose = r.remove("_ansible_verbose_always").is_some();
                 if let Some(l) = &item_lbl {
                     // loop item failure: `failed: [h] (item=x) => {...}`; "...ignoring" follows the last item
                     return self.paint("31", &format!("failed: [{host}] {l} => {}", compact(&r)));
                 }
                 r.remove("ansible_loop_var");
-                let s = self.paint(
-                    "31",
-                    &format!("fatal: [{host}]: FAILED! => {}", compact(&r)),
-                );
+                let shown = if verbose && !yaml {
+                    pretty4(&Value::Object(r.clone()))
+                } else {
+                    compact(&r)
+                };
+                let s = self.paint("31", &format!("fatal: [{host}]: FAILED! => {shown}"));
                 if ignore {
                     format!("{s}\n{}", self.paint("36", "...ignoring"))
                 } else {

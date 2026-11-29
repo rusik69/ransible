@@ -1405,11 +1405,32 @@ pub(super) fn slurp(a: &Args, ctx: &Ctx) -> Result<Res> {
 pub(super) fn include_vars(a: &Args, ctx: &Ctx) -> Result<Res> {
     let f = st_any(a, &["file", "_raw_params"]);
     let mut out = Map::new();
+    let mut included: Vec<String> = vec![];
+    let abs = |p: &Path| {
+        std::fs::canonicalize(p)
+            .unwrap_or_else(|_| p.to_path_buf())
+            .display()
+            .to_string()
+    };
+    let not_found = |e: anyhow::Error| -> Res {
+        let mut r = fail("Task failed: Action failed: Unknown error.");
+        r.insert("ansible_facts".into(), json!({}));
+        r.insert("ansible_included_var_files".into(), json!([]));
+        r.insert("message".into(), format!("{e}").into());
+        r
+    };
     if let Some(f) = f {
-        let p = find_src(ctx, "vars", &f)?;
+        let p = match find_src(ctx, "vars", &f) {
+            Ok(p) => p,
+            Err(e) => return Ok(not_found(e)),
+        };
         crate::inventory::try_load_vars_file(&p, &mut out)?;
+        included.push(abs(&p));
     } else if let Some(d) = st(a, "dir") {
-        let p = find_src(ctx, "vars", &d)?;
+        let p = match find_src(ctx, "vars", &d) {
+            Ok(p) => p,
+            Err(e) => return Ok(not_found(e)),
+        };
         let exts: Vec<String> = {
             let e = list(a, "extensions");
             if e.is_empty() {
@@ -1469,6 +1490,7 @@ pub(super) fn include_vars(a: &Args, ctx: &Ctx) -> Result<Res> {
         fs.sort();
         for f in fs {
             crate::inventory::try_load_vars_file(&f, &mut out)?;
+            included.push(abs(&f));
         }
     }
     let out = match st(a, "name") {
@@ -1477,6 +1499,10 @@ pub(super) fn include_vars(a: &Args, ctx: &Ctx) -> Result<Res> {
     };
     let mut r = res(false);
     r.insert("ansible_facts".into(), Value::Object(out));
+    r.insert(
+        "ansible_included_var_files".into(),
+        Value::Array(included.into_iter().map(Value::from).collect()),
+    );
     Ok(r)
 }
 

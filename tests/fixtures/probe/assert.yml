@@ -1,0 +1,13 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - assert: {that: [false], fail_msg: "custom"}
+      ignore_errors: true
+    - assert: {that: [false], msg: "custom2"}
+      ignore_errors: true
+    - assert: {that: [false]}
+      ignore_errors: true
+    - assert: {that: [false], fail_msg: ["l1", "l2"]}
+      ignore_errors: true
+    - assert: {that: ["undefined_var_zz"], fail_msg: "custom3"}
+      ignore_errors: true

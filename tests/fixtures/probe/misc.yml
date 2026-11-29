@@ -1,0 +1,28 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {vb: {z: 0}}
+  tasks:
+    - include_vars: {file: vars/a.yml}
+      register: i1
+    - include_vars: {dir: vars, name: dd}
+      register: i2
+    - include_vars: {file: vars/b.json, hash_behaviour: merge}
+      register: i3
+      ignore_errors: true
+    - include_vars: {file: vars/nosuch.yml}
+      register: i4
+      ignore_errors: true
+    - set_fact: {sf: 1}
+      register: f1
+    - assert: {that: ["sf == 1"], success_msg: "ok-msg"}
+      register: as1
+    - assert: {that: ["sf == 2"], fail_msg: "bad-msg"}
+      register: as2
+      ignore_errors: true
+    - assert: {that: ["sf == 2", "sf == 3"], quiet: true}
+      register: as3
+      ignore_errors: true
+    - fail: {msg: ["a", "b"]}
+      register: fl
+      ignore_errors: true
+    - debug: {msg: "{{ [i1.keys()|sort|list, i1.ansible_facts, i1.ansible_included_var_files|map('basename')|list, i2.keys()|sort|list, i2.ansible_facts.dd.keys()|sort|list, i3.keys()|sort|list, i4.msg|default('-')|truncate(40), f1.keys()|sort|list, as1.keys()|sort|list, as1.msg, as1.evaluated_to|default('-'), as2.msg, as2.assertion, as2.evaluated_to, as3.msg, as3.keys()|sort|list, fl.msg] | to_json }}"}
