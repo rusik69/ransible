@@ -1,0 +1,102 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost] => (item={'n': 'pe', 'p': True, 'a': False, 'ia': 'EOF'})
+changed: [localhost] => (item={'n': 'ae', 'p': False, 'a': True, 'ia': 'EOF'})
+changed: [localhost] => (item={'n': 'be', 'p': True, 'a': True, 'ia': 'EOF'})
+changed: [localhost] => (item={'n': 'pm', 'p': True, 'a': False, 'ia': 'one'})
+changed: [localhost] => (item={'n': 'am', 'p': False, 'a': True, 'ia': 'one'})
+changed: [localhost] => (item={'n': 'bm', 'p': True, 'a': True, 'ia': 'one'})
+changed: [localhost] => (item={'n': 'bof', 'p': True, 'a': True, 'ia': 'BOF'})
+
+TASK [blockinfile] *************************************************************
+changed: [localhost] => (item={'n': 'pe', 'p': True, 'a': False, 'ia': 'EOF'})
+changed: [localhost] => (item={'n': 'ae', 'p': False, 'a': True, 'ia': 'EOF'})
+changed: [localhost] => (item={'n': 'be', 'p': True, 'a': True, 'ia': 'EOF'})
+changed: [localhost] => (item={'n': 'pm', 'p': True, 'a': False, 'ia': 'one'})
+changed: [localhost] => (item={'n': 'am', 'p': False, 'a': True, 'ia': 'one'})
+changed: [localhost] => (item={'n': 'bm', 'p': True, 'a': True, 'ia': 'one'})
+changed: [localhost] => (item={'n': 'bof', 'p': True, 'a': True, 'ia': 'BOF'})
+
+TASK [blockinfile] *************************************************************
+changed: [localhost] => (item={'n': 'pe', 'p': True, 'a': False, 'ia': 'EOF'})
+changed: [localhost] => (item={'n': 'ae', 'p': False, 'a': True, 'ia': 'EOF'})
+changed: [localhost] => (item={'n': 'be', 'p': True, 'a': True, 'ia': 'EOF'})
+changed: [localhost] => (item={'n': 'pm', 'p': True, 'a': False, 'ia': 'one'})
+changed: [localhost] => (item={'n': 'am', 'p': False, 'a': True, 'ia': 'one'})
+changed: [localhost] => (item={'n': 'bm', 'p': True, 'a': True, 'ia': 'one'})
+changed: [localhost] => (item={'n': 'bof', 'p': True, 'a': True, 'ia': 'BOF'})
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "out.stdout_lines": [
+        "== /tmp/ransible-probe/blockinfile2/ae",
+        "one$",
+        "two$",
+        "three$",
+        "# BEGIN ANSIBLE MANAGED BLOCK$",
+        "B2$",
+        "# END ANSIBLE MANAGED BLOCK$",
+        "== /tmp/ransible-probe/blockinfile2/am",
+        "one$",
+        "# BEGIN ANSIBLE MANAGED BLOCK$",
+        "B2$",
+        "# END ANSIBLE MANAGED BLOCK$",
+        "$",
+        "two$",
+        "three== /tmp/ransible-probe/blockinfile2/be",
+        "one$",
+        "two$",
+        "three$",
+        "$",
+        "# BEGIN ANSIBLE MANAGED BLOCK$",
+        "B2$",
+        "# END ANSIBLE MANAGED BLOCK$",
+        "== /tmp/ransible-probe/blockinfile2/bm",
+        "one$",
+        "$",
+        "# BEGIN ANSIBLE MANAGED BLOCK$",
+        "B2$",
+        "# END ANSIBLE MANAGED BLOCK$",
+        "$",
+        "two$",
+        "three== /tmp/ransible-probe/blockinfile2/bof",
+        "# BEGIN ANSIBLE MANAGED BLOCK$",
+        "B2$",
+        "# END ANSIBLE MANAGED BLOCK$",
+        "$",
+        "one$",
+        "two$",
+        "three== /tmp/ransible-probe/blockinfile2/pe",
+        "one$",
+        "two$",
+        "three$",
+        "$",
+        "# BEGIN ANSIBLE MANAGED BLOCK$",
+        "B2$",
+        "# END ANSIBLE MANAGED BLOCK$",
+        "== /tmp/ransible-probe/blockinfile2/pm",
+        "one$",
+        "$",
+        "# BEGIN ANSIBLE MANAGED BLOCK$",
+        "B2$",
+        "# END ANSIBLE MANAGED BLOCK$",
+        "two$",
+        "three"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

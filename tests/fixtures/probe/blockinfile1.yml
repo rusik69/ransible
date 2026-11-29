@@ -1,0 +1,31 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/blockinfile1}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy: {dest: "{{ d }}/a", content: "one\ntwo\nthree\nfour\n"}
+    - blockinfile: {path: "{{ d }}/a", block: "X\nY", insertafter: "two"}
+      register: r1
+    - blockinfile: {path: "{{ d }}/a", block: "X\nY", insertafter: "two"}
+      register: r2
+    - blockinfile: {path: "{{ d }}/a", block: "Z", marker: "# {mark} B2", insertbefore: "^four"}
+      register: r3
+    - blockinfile: {path: "{{ d }}/a", block: "", marker: "# {mark} B2"}
+      register: r4
+    - blockinfile: {path: "{{ d }}/a", block: "W", marker: "# {mark} B3", insertafter: "EOF", prepend_newline: true, append_newline: true}
+      register: r5
+    - blockinfile: {path: "{{ d }}/a", block: "V", marker: "// {mark} B4", marker_begin: "START", marker_end: "STOP", insertbefore: BOF}
+      register: r6
+    - blockinfile: {path: "{{ d }}/a", block: "nomatch", marker: "# {mark} B5", insertafter: "zzz"}
+      register: r7
+    - blockinfile: {path: "{{ d }}/b", block: "new", create: true}
+      register: r8
+    - blockinfile: {path: "{{ d }}/a", marker: "# {mark} B3", state: absent}
+      register: r9
+    - blockinfile: {path: "{{ d }}/a", block: "multi\nline\n", marker: "# {mark} B6"}
+      register: r10
+    - shell: "cat -et {{ d }}/a; echo ---; cat -et {{ d }}/b"
+      register: out
+    - debug: msg="{{ [r1,r2,r3,r4,r5,r6,r7,r8,r9,r10] | map(attribute='msg') | list }} {{ [r1,r2,r3,r4,r5,r6,r7,r8,r9,r10] | map(attribute='changed') | list }}"
+    - debug: var=out.stdout_lines

@@ -1,0 +1,22 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/blockinfile2}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy: {dest: "{{ d }}/{{ item.n }}", content: "one\ntwo\nthree"}
+      loop: &L
+        - {n: pe, p: true, a: false, ia: EOF}
+        - {n: ae, p: false, a: true, ia: EOF}
+        - {n: be, p: true, a: true, ia: EOF}
+        - {n: pm, p: true, a: false, ia: one}
+        - {n: am, p: false, a: true, ia: one}
+        - {n: bm, p: true, a: true, ia: one}
+        - {n: bof, p: true, a: true, ia: BOF}
+    - blockinfile: {path: "{{ d }}/{{ item.n }}", block: "B", prepend_newline: "{{ item.p }}", append_newline: "{{ item.a }}", insertafter: "{{ item.ia if item.ia != 'BOF' else omit }}", insertbefore: "{{ 'BOF' if item.ia == 'BOF' else omit }}"}
+      loop: *L
+    - blockinfile: {path: "{{ d }}/{{ item.n }}", block: "B2", prepend_newline: "{{ item.p }}", append_newline: "{{ item.a }}", insertafter: "{{ item.ia if item.ia != 'BOF' else omit }}", insertbefore: "{{ 'BOF' if item.ia == 'BOF' else omit }}"}
+      loop: *L
+    - shell: "for f in {{ d }}/*; do echo \"== $f\"; cat -et $f; done"
+      register: out
+    - debug: var=out.stdout_lines

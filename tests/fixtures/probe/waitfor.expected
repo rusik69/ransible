@@ -1,0 +1,269 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [wait_for] ****************************************************************
+ok: [localhost]
+
+TASK [wait_for] ****************************************************************
+ok: [localhost]
+
+TASK [wait_for] ****************************************************************
+ok: [localhost]
+
+TASK [wait_for] ****************************************************************
+[ERROR]: Task failed: Module failed: Timeout when waiting for file /tmp/ransible-probe/waitfor/nope
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/waitfor.yml:14:7
+
+12     - wait_for: {path: "{{ d }}/f", search_regex: "(?P<w>line) (?P<n>\\w+)"}
+13       register: r3
+14     - wait_for: {path: "{{ d }}/nope", timeout: 2}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 2, "msg": "Timeout when waiting for file /tmp/ransible-probe/waitfor/nope"}
+...ignoring
+
+TASK [wait_for] ****************************************************************
+ok: [localhost]
+
+TASK [wait_for] ****************************************************************
+[ERROR]: Task failed: Module failed: Timeout when waiting for /tmp/ransible-probe/waitfor/f to be absent.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/waitfor.yml:19:7
+
+17     - wait_for: {path: "{{ d }}/nope", state: absent}
+18       register: r5
+19     - wait_for: {path: "{{ d }}/f", state: absent, timeout: 2}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 2, "msg": "Timeout when waiting for /tmp/ransible-probe/waitfor/f to be absent."}
+...ignoring
+
+TASK [wait_for] ****************************************************************
+[ERROR]: Task failed: Module failed: Timeout when waiting for search string zzz in /tmp/ransible-probe/waitfor/f
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/waitfor.yml:22:7
+
+20       register: r6
+21       ignore_errors: true
+22     - wait_for: {path: "{{ d }}/f", search_regex: "zzz", timeout: 2}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 2, "msg": "Timeout when waiting for search string zzz in /tmp/ransible-probe/waitfor/f"}
+...ignoring
+
+TASK [wait_for] ****************************************************************
+[ERROR]: Task failed: Module failed: Timeout when waiting for 127.0.0.1:1
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/waitfor.yml:25:7
+
+23       register: r7
+24       ignore_errors: true
+25     - wait_for: {port: 1, host: 127.0.0.1, timeout: 2}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 2, "msg": "Timeout when waiting for 127.0.0.1:1"}
+...ignoring
+
+TASK [wait_for] ****************************************************************
+ok: [localhost]
+
+TASK [wait_for] ****************************************************************
+ok: [localhost]
+
+TASK [wait_for] ****************************************************************
+[ERROR]: Task failed: Module failed: Timeout when waiting for /tmp/ransible-probe/waitfor/f to be absent.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/waitfor.yml:32:7
+
+30     - wait_for: {timeout: 1}
+31       register: r10
+32     - wait_for: {path: "{{ d }}/f", search_regex: "alpha", state: absent, timeout: 2}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 2, "msg": "Timeout when waiting for /tmp/ransible-probe/waitfor/f to be absent."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=x) => {
+    "msg": [
+        false,
+        "-",
+        "file",
+        [],
+        {},
+        "/tmp/ransible-probe/waitfor/f",
+        null,
+        null,
+        true,
+        "0644",
+        24
+    ]
+}
+ok: [localhost] => (item=x) => {
+    "msg": [
+        false,
+        "-",
+        "file",
+        [
+            "123"
+        ],
+        {},
+        "/tmp/ransible-probe/waitfor/f",
+        null,
+        "beta (\\d+)",
+        true,
+        "0644",
+        24
+    ]
+}
+ok: [localhost] => (item=x) => {
+    "msg": [
+        false,
+        "-",
+        "file",
+        [
+            "line",
+            "two"
+        ],
+        {
+            "n": "two",
+            "w": "line"
+        },
+        "/tmp/ransible-probe/waitfor/f",
+        null,
+        "(?P<w>line) (?P<n>\\w+)",
+        true,
+        "0644",
+        24
+    ]
+}
+ok: [localhost] => (item=x) => {
+    "msg": [
+        true,
+        "Timeout when waiting for file /tmp/ransible-probe/waitfor/nope",
+        "-",
+        "-",
+        "-",
+        "-",
+        "-",
+        "-",
+        true,
+        "-",
+        "-"
+    ]
+}
+ok: [localhost] => (item=x) => {
+    "msg": [
+        false,
+        "-",
+        "absent",
+        [],
+        {},
+        "/tmp/ransible-probe/waitfor/nope",
+        null,
+        null,
+        true,
+        "-",
+        "-"
+    ]
+}
+ok: [localhost] => (item=x) => {
+    "msg": [
+        true,
+        "Timeout when waiting for /tmp/ransible-probe/waitfor/f to be absent.",
+        "-",
+        "-",
+        "-",
+        "-",
+        "-",
+        "-",
+        true,
+        "-",
+        "-"
+    ]
+}
+ok: [localhost] => (item=x) => {
+    "msg": [
+        true,
+        "Timeout when waiting for search string zzz in /tmp/ransible-probe/waitfor/f",
+        "-",
+        "-",
+        "-",
+        "-",
+        "-",
+        "-",
+        true,
+        "-",
+        "-"
+    ]
+}
+ok: [localhost] => (item=x) => {
+    "msg": [
+        true,
+        "Timeout when waiting for 127.0.0.1:1",
+        "-",
+        "-",
+        "-",
+        "-",
+        "-",
+        "-",
+        true,
+        "-",
+        "-"
+    ]
+}
+ok: [localhost] => (item=x) => {
+    "msg": [
+        false,
+        "-",
+        "stopped",
+        [],
+        {},
+        null,
+        1,
+        null,
+        true,
+        "-",
+        "-"
+    ]
+}
+ok: [localhost] => (item=x) => {
+    "msg": [
+        false,
+        "-",
+        "started",
+        [],
+        {},
+        null,
+        null,
+        null,
+        true,
+        "-",
+        "-"
+    ]
+}
+ok: [localhost] => (item=x) => {
+    "msg": [
+        true,
+        "Timeout when waiting for /tmp/ransible-probe/waitfor/f to be absent.",
+        "-",
+        "-",
+        "-",
+        "-",
+        "-",
+        "-",
+        true,
+        "-",
+        "-"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

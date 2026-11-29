@@ -650,9 +650,25 @@ pub(super) fn fetch(a: &Args, ctx: &Ctx) -> Result<Res> {
     } else {
         local
     };
+    if ctx.conn.exec(&format!("test -d {}", q(&src)))?.rc == 0 {
+        let mut r = fail("remote file is a directory, fetch cannot work on directories");
+        r.insert("changed".into(), false.into());
+        return Ok(r);
+    }
     let Some(data) = ctx.conn.get_bytes(&src)? else {
-        return Ok(fail(format!("remote file does not exist: {src}")));
+        let msg = "the remote file does not exist, not transferring, ignored";
+        if bo(a, "fail_on_missing", true) {
+            return Ok(fail(msg));
+        }
+        let mut r = res(false);
+        r.insert("file".into(), src.into());
+        r.insert("msg".into(), msg.into());
+        return Ok(r);
     };
+    use md5::{Digest as _, Md5};
+    use sha1::Sha1;
+    let sum = hex::encode(Sha1::digest(&data));
+    let md5 = hex::encode(Md5::digest(&data));
     let changed = std::fs::read(&local).ok().as_deref() != Some(&data[..]);
     if changed && !ctx.check {
         if let Some(p) = Path::new(&local).parent() {
@@ -661,7 +677,16 @@ pub(super) fn fetch(a: &Args, ctx: &Ctx) -> Result<Res> {
         std::fs::write(&local, &data)?;
     }
     let mut r = res(changed);
+    r.insert("checksum".into(), sum.clone().into());
     r.insert("dest".into(), local.into());
+    r.insert("file".into(), src.into());
+    r.insert("md5sum".into(), md5.into());
+    if changed {
+        if bo(a, "validate_checksum", true) {
+            r.insert("remote_checksum".into(), sum.into());
+        }
+        r.insert("remote_md5sum".into(), Value::Null);
+    }
     Ok(r)
 }
 

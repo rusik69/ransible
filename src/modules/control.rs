@@ -72,60 +72,200 @@ pub(super) fn assert_mod(a: &Args, ctx: &Ctx) -> Result<Res> {
 }
 
 pub(super) fn wait_for(a: &Args, ctx: &Ctx) -> Result<Res> {
-    use std::net::{TcpStream, ToSocketAddrs};
     use std::time::{Duration, Instant};
-    let timeout = a.get("timeout").and_then(|v| v.as_f64()).unwrap_or(300.0);
-    if let Some(d) = a.get("delay").and_then(|v| v.as_f64()) {
-        std::thread::sleep(Duration::from_secs_f64(d));
+    let num = |k: &str, d: f64| {
+        a.get(k)
+            .and_then(|v| {
+                v.as_f64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            })
+            .unwrap_or(d)
+    };
+    let timeout = num("timeout", 300.0);
+    let start = Instant::now();
+    let delay = num("delay", 0.0);
+    if delay > 0.0 {
+        std::thread::sleep(Duration::from_secs_f64(delay));
     }
     let state = st(a, "state").unwrap_or_else(|| "started".into());
-    let start = Instant::now();
-    let sleep = Duration::from_secs_f64(a.get("sleep").and_then(|v| v.as_f64()).unwrap_or(1.0));
-    loop {
-        let ok = if let Some(port) = a.get("port").and_then(|p| {
-            p.as_u64()
-                .or_else(|| p.as_str().and_then(|s| s.parse().ok()))
-        }) {
-            let host = st(a, "host").unwrap_or_else(|| {
-                if ctx.conn.local {
-                    "127.0.0.1".into()
-                } else {
-                    ctx.conn.host.clone()
+    let sleep = Duration::from_secs_f64(num("sleep", 1.0));
+    let connect_timeout = num("connect_timeout", 5.0).max(1.0) as u64;
+    let host = st(a, "host").unwrap_or_else(|| "127.0.0.1".into());
+    let port = a.get("port").and_then(|p| {
+        p.as_u64()
+            .or_else(|| p.as_str().and_then(|s| s.parse().ok()))
+    });
+    let path = st(a, "path");
+    let search = st(a, "search_regex");
+    let re = search
+        .as_deref()
+        .map(|r| {
+            regex::RegexBuilder::new(r)
+                .multi_line(true)
+                .dot_matches_new_line(true)
+                .build()
+        })
+        .transpose()
+        .map_err(|e| anyhow!("bad search_regex: {e}"))?;
+    let mut groups: Vec<Value> = vec![];
+    let mut groupdict = Map::new();
+    let mut found_mode = false;
+    // one probe; returns whether the awaited condition holds
+    let probe = |groups: &mut Vec<Value>, groupdict: &mut Map<String, Value>| -> Result<bool> {
+        if let Some(port) = port {
+            let (connected, banner) = if ctx.conn.local {
+                use std::io::Read;
+                use std::net::{TcpStream, ToSocketAddrs};
+                match format!("{host}:{port}")
+                    .to_socket_addrs()
+                    .ok()
+                    .and_then(|mut it| it.next())
+                    .and_then(|ad| {
+                        TcpStream::connect_timeout(&ad, Duration::from_secs(connect_timeout)).ok()
+                    }) {
+                    Some(mut sock) => {
+                        let mut buf = String::new();
+                        if re.is_some() {
+                            let _ = sock.set_read_timeout(Some(Duration::from_secs(1)));
+                            let mut b = [0u8; 4096];
+                            if let Ok(n) = sock.read(&mut b) {
+                                buf = String::from_utf8_lossy(&b[..n]).into_owned();
+                            }
+                        }
+                        (true, buf)
+                    }
+                    None => (false, String::new()),
                 }
-            });
-            let open = format!("{host}:{port}")
-                .to_socket_addrs()
-                .ok()
-                .and_then(|mut it| it.next())
-                .map(|ad| TcpStream::connect_timeout(&ad, Duration::from_secs(2)).is_ok())
-                .unwrap_or(false);
-            if state == "stopped" || state == "drained" {
-                !open
             } else {
-                open
+                let o = ctx.conn.exec(&format!(
+                    "timeout {connect_timeout} bash -c 'exec 3<>/dev/tcp/{host}/{port} && timeout 1 cat <&3' 2>/dev/null; echo \"__rc=$?\""
+                ))?;
+                // rc 124: connected, banner read timed out
+                let ok = o.stdout.contains("__rc=0") || o.stdout.contains("__rc=124");
+                (ok, o.stdout.split("__rc=").next().unwrap_or("").to_string())
+            };
+            if state == "stopped" || state == "absent" {
+                return Ok(!connected);
             }
-        } else if let Some(p) = st(a, "path") {
-            let ex = ctx.conn.exec(&format!("test -e {}", q(&p)))?.rc == 0;
-            if state == "absent" { !ex } else { ex }
-        } else {
-            std::thread::sleep(Duration::from_secs_f64(
-                a.get("timeout")
-                    .and_then(|v| v.as_f64())
-                    .unwrap_or(0.0)
-                    .min(timeout),
-            ));
-            true
+            if state == "drained" {
+                return Ok(!connected);
+            }
+            if !connected {
+                return Ok(false);
+            }
+            if let Some(re) = &re {
+                return Ok(match_into(re, &banner, groups, groupdict));
+            }
+            return Ok(true);
+        }
+        if let Some(p) = &path {
+            let ex = ctx.conn.exec(&format!("test -e {}", q(p)))?.rc == 0;
+            if state == "absent" {
+                return Ok(!ex);
+            }
+            if !ex {
+                return Ok(false);
+            }
+            if let Some(re) = &re {
+                let data = ctx.conn.exec(&format!("cat {}", q(p)))?.stdout;
+                return Ok(match_into(re, &data, groups, groupdict));
+            }
+            return Ok(true);
+        }
+        Ok(true)
+    };
+    fn match_into(
+        re: &regex::Regex,
+        data: &str,
+        groups: &mut Vec<Value>,
+        groupdict: &mut Map<String, Value>,
+    ) -> bool {
+        let Some(c) = re.captures(data) else {
+            return false;
         };
-        if ok {
+        *groups = c
+            .iter()
+            .skip(1)
+            .map(|m| m.map_or(Value::Null, |m| m.as_str().into()))
+            .collect();
+        for n in re.capture_names().flatten() {
+            groupdict.insert(
+                n.to_string(),
+                c.name(n).map_or(Value::Null, |m| m.as_str().into()),
+            );
+        }
+        true
+    }
+    if port.is_none() && path.is_none() {
+        // plain pause
+        std::thread::sleep(Duration::from_secs_f64(timeout.max(0.0)));
+        found_mode = true;
+    }
+    loop {
+        if found_mode || probe(&mut groups, &mut groupdict)? {
             let mut r = res(false);
+            r.insert(
+                "state".into(),
+                match (&path, state.as_str()) {
+                    (Some(_), "started" | "present") => "file".into(),
+                    _ => state.clone().into(),
+                },
+            );
+            r.insert("port".into(), port.map_or(Value::Null, |p| p.into()));
+            r.insert(
+                "search_regex".into(),
+                search.clone().map_or(Value::Null, Into::into),
+            );
+            r.insert("match_groups".into(), Value::Array(groups));
+            r.insert("match_groupdict".into(), Value::Object(groupdict));
+            r.insert("path".into(), path.clone().map_or(Value::Null, Into::into));
             r.insert("elapsed".into(), (start.elapsed().as_secs() as i64).into());
+            if let Some(p) = &path
+                && state != "absent"
+                && let Ok(o) = ctx.conn.exec(&format!(
+                    "stat -c '%u %g %U %G %a %s' {} 2>/dev/null || stat -f '%u %g %Su %Sg %Lp %z' {}",
+                    q(p),
+                    q(p)
+                ))
+            {
+                let f: Vec<&str> = o.stdout.split_whitespace().collect();
+                if f.len() == 6 {
+                    r.insert("uid".into(), f[0].parse::<i64>().unwrap_or(0).into());
+                    r.insert("gid".into(), f[1].parse::<i64>().unwrap_or(0).into());
+                    r.insert("owner".into(), f[2].into());
+                    r.insert("group".into(), f[3].into());
+                    r.insert("mode".into(), format!("{:0>4}", f[4]).into());
+                    r.insert("size".into(), f[5].parse::<i64>().unwrap_or(0).into());
+                }
+            }
             return Ok(r);
         }
-        if start.elapsed().as_secs_f64() > timeout {
-            return Ok(fail(format!(
-                "Timeout when waiting for {}",
-                st_any(a, &["path", "port"]).unwrap_or_default()
-            )));
+        if start.elapsed().as_secs_f64() >= timeout {
+            let msg = match (&path, port) {
+                (Some(p), _) if state == "absent" => {
+                    format!("Timeout when waiting for {p} to be absent.")
+                }
+                (Some(p), _) if search.is_some() => format!(
+                    "Timeout when waiting for search string {} in {p}",
+                    search.as_deref().unwrap_or("")
+                ),
+                (Some(p), _) => format!("Timeout when waiting for file {p}"),
+                (None, Some(port)) if state == "stopped" || state == "absent" => {
+                    format!("Timeout when waiting for {host}:{port} to stop.")
+                }
+                (None, Some(port)) if state == "drained" => {
+                    format!("Timeout when waiting for {host}:{port} to drain")
+                }
+                (None, Some(port)) if search.is_some() => format!(
+                    "Timeout when waiting for search string {} in {host}:{port}",
+                    search.as_deref().unwrap_or("")
+                ),
+                (None, Some(port)) => format!("Timeout when waiting for {host}:{port}"),
+                _ => "Timeout".into(),
+            };
+            let mut r = fail(msg);
+            r.insert("elapsed".into(), (start.elapsed().as_secs() as i64).into());
+            return Ok(r);
         }
         std::thread::sleep(sleep);
     }

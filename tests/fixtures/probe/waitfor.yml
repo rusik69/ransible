@@ -1,0 +1,38 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/waitfor}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy: {dest: "{{ d }}/f", content: "alpha beta 123\nline two\n"}
+    - wait_for: {path: "{{ d }}/f"}
+      register: r1
+    - wait_for: {path: "{{ d }}/f", search_regex: "beta (\\d+)"}
+      register: r2
+    - wait_for: {path: "{{ d }}/f", search_regex: "(?P<w>line) (?P<n>\\w+)"}
+      register: r3
+    - wait_for: {path: "{{ d }}/nope", timeout: 2}
+      register: r4
+      ignore_errors: true
+    - wait_for: {path: "{{ d }}/nope", state: absent}
+      register: r5
+    - wait_for: {path: "{{ d }}/f", state: absent, timeout: 2}
+      register: r6
+      ignore_errors: true
+    - wait_for: {path: "{{ d }}/f", search_regex: "zzz", timeout: 2}
+      register: r7
+      ignore_errors: true
+    - wait_for: {port: 1, host: 127.0.0.1, timeout: 2}
+      register: r8
+      ignore_errors: true
+    - wait_for: {port: 1, host: 127.0.0.1, state: stopped}
+      register: r9
+    - wait_for: {timeout: 1}
+      register: r10
+    - wait_for: {path: "{{ d }}/f", search_regex: "alpha", state: absent, timeout: 2}
+      register: r11
+      ignore_errors: true
+    - debug:
+        msg: "{{ [item.failed, item.msg | default('-'), item.state | default('-'), item.match_groups | default('-'), item.match_groupdict | default('-'), item.path | default('-'), item.port | default('-'), item.search_regex | default('-'), item.elapsed is defined, item.mode | default('-'), item.size | default('-')] }}"
+      loop: [ "{{ r1 }}", "{{ r2 }}", "{{ r3 }}", "{{ r4 }}", "{{ r5 }}", "{{ r6 }}", "{{ r7 }}", "{{ r8 }}", "{{ r9 }}", "{{ r10 }}", "{{ r11 }}" ]
+      loop_control: {label: x}

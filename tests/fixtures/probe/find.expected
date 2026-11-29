@@ -1,0 +1,81 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "['/tmp/ransible-probe/find/a.txt', '/tmp/ransible-probe/find/sub/c.txt'] 2 6 {} ['atime', 'blocks', 'ctime', 'dev', 'disk_usage_bytes', 'gid', 'gr_name', 'inode', 'isblk', 'ischr', 'isdir', 'isfifo', 'isgid', 'islnk', 'isreg', 'issock', 'isuid', 'mode', 'mtime', 'nlink', 'path', 'pw_name', 'rgrp', 'roth', 'rusr', 'size', 'uid', 'wgrp', 'woth', 'wusr', 'xgrp', 'xoth', 'xusr']"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "['/tmp/ransible-probe/find/b.log'] 1 4"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "['/tmp/ransible-probe/find/a.txt', '/tmp/ransible-probe/find/b.log', '/tmp/ransible-probe/find/sub/c.txt'] 3"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "3 3 4 Limit of matches reached"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "['/tmp/ransible-probe/find/a.txt', '/tmp/ransible-probe/find/sub/c.txt'] 2"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "['/tmp/ransible-probe/find/lnk'] True -"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "f572d396fae9206628714fb2ce00f72e94f2258f ['atime', 'blocks', 'checksum', 'ctime', 'dev', 'disk_usage_bytes', 'gid', 'gr_name', 'inode', 'isblk', 'ischr', 'isdir', 'isfifo', 'isgid', 'islnk', 'isreg', 'issock', 'isuid', 'mode', 'mtime', 'nlink', 'path', 'pw_name', 'rgrp', 'roth', 'rusr', 'size', 'uid', 'wgrp', 'woth', 'wusr', 'xgrp', 'xoth', 'xusr']"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=20   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

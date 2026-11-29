@@ -9,6 +9,7 @@ mod legacy;
 mod net;
 mod pkg;
 mod postgres;
+mod specs;
 mod storage;
 pub mod supported;
 mod system;
@@ -144,6 +145,160 @@ pub fn find_src(ctx: &Ctx, kind: &str, name: &str) -> Result<PathBuf> {
     })
 }
 
+/// One documented module option (generated from ansible-doc, see `specs.rs`).
+pub struct SpecOpt {
+    pub n: &'static str,
+    pub aliases: &'static [&'static str],
+    pub required: bool,
+    pub choices: &'static [&'static str],
+}
+
+/// Documented option set of an `ansible.builtin` module.
+pub struct Spec {
+    pub module: &'static str,
+    pub free_form: bool,
+    pub opts: &'static [SpecOpt],
+}
+
+/// Modules that take arbitrary keyword arguments.
+const OPEN_ARGS: &[&str] = &["set_fact", "add_host", "include_vars", "set_stats", "meta"];
+
+/// Documented options that are accepted but intentionally have no effect here
+/// (SELinux labels, python-dependency bootstrapping, TLS/auth knobs that curl handles itself,
+/// display-only switches).
+#[allow(dead_code)]
+pub const NOOP_OPTS: &[&str] = &[
+    "unsafe_writes",
+    "seuser",
+    "serole",
+    "selevel",
+    "auto_install_module_deps",
+    "install_python_apt",
+    "install_python_debian",
+    "use_gssapi",
+    "ciphers",
+    "use_netrc",
+    "expand_argument_vars",
+    "armor",
+    "hash_behaviour",
+    "ignore_unknown_extensions",
+    "parallel",
+    "io_buffer_size",
+    "quiet",
+    "echo",
+];
+
+/// Internal keys Ansible always allows.
+const INTERNAL_ARGS: &[&str] = &[
+    "_raw_params",
+    "_uses_shell",
+    "_diff_peek",
+    "_original_basename",
+    "cacheable",
+];
+
+/// Ansible-style argument validation (unknown options, required options, choices).
+/// Returns the failure message, or None when the arguments are fine.
+pub fn validate_args(module: &str, a: &Args) -> Option<String> {
+    let short = module.rsplit('.').next().unwrap_or(module);
+    if OPEN_ARGS.contains(&short) {
+        return None;
+    }
+    let spec = specs::SPECS.iter().find(|s| s.module == short)?;
+    let norm = |s: &str| s.replace('-', "_");
+    let find = |k: &str| {
+        let k = norm(k);
+        spec.opts
+            .iter()
+            .find(|o| o.n == k || o.aliases.iter().any(|al| norm(al) == k))
+    };
+    let mut unknown: Vec<&str> = a
+        .keys()
+        .map(|k| k.as_str())
+        .filter(|k| !k.starts_with("_ansible_") && !INTERNAL_ARGS.contains(k) && find(k).is_none())
+        .collect();
+    if !unknown.is_empty() {
+        unknown.sort();
+        let mut sup: Vec<String> = Vec::new();
+        if spec.free_form {
+            sup.push("_raw_params".into());
+            if matches!(short, "command" | "shell") {
+                sup.push("_uses_shell".into());
+            }
+        }
+        if spec.opts.iter().any(|o| o.n == "mode") {
+            sup.push("_diff_peek".into());
+            sup.push("_original_basename".into());
+        }
+        let mut al: Vec<&str> = Vec::new();
+        for o in spec.opts {
+            sup.push(o.n.to_string());
+            al.extend(o.aliases.iter().copied());
+        }
+        sup.sort();
+        al.sort();
+        let label = if matches!(short, "command" | "shell" | "script" | "raw") {
+            format!("ansible.legacy.{short}")
+        } else {
+            short.to_string()
+        };
+        let mut m = format!(
+            "Unsupported parameters for ({label}) module: {}. Supported parameters include: {}",
+            unknown.join(", "),
+            sup.join(", ")
+        );
+        if !al.is_empty() {
+            m += &format!(" ({})", al.join(", "));
+        }
+        m.push('.');
+        return Some(m);
+    }
+    let present = |o: &SpecOpt| {
+        a.contains_key(o.n)
+            || o.aliases
+                .iter()
+                .any(|al| a.contains_key(*al) || a.contains_key(&norm(al)))
+    };
+    let mut missing: Vec<&str> = spec
+        .opts
+        .iter()
+        .filter(|o| o.required && !present(o))
+        .map(|o| o.n)
+        .collect();
+    if spec.free_form && a.contains_key("_raw_params") {
+        missing.clear();
+    }
+    if !missing.is_empty() {
+        missing.sort();
+        return Some(format!(
+            "missing required arguments: {}",
+            missing.join(", ")
+        ));
+    }
+    for o in spec.opts {
+        if o.choices.is_empty() {
+            continue;
+        }
+        let v = std::iter::once(o.n)
+            .chain(o.aliases.iter().copied())
+            .find_map(|k| a.get(k).or_else(|| a.get(&norm(k))));
+        if let Some(Value::String(v)) = v
+            && !v.contains("{{")
+            && !o.choices.contains(&v.as_str())
+        {
+            let mut c: Vec<&str> = o.choices.to_vec();
+            c.sort();
+            return Some(format!(
+                "value of {} must be one of: {}, got: {}",
+                o.n,
+                c.join(", "),
+                v
+            ));
+        }
+    }
+    None
+}
+
 pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     // module arguments use underscores; hyphenated spellings (e.g. `daemon-reload`) are aliases
     let normalized;
@@ -156,6 +311,9 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     } else {
         a
     };
+    if let Some(m) = validate_args(module, a) {
+        return Ok(fail(m));
+    }
     match module {
         "command" | "shell" | "raw" => command(module, a, ctx),
         "script" => script(a, ctx),
@@ -358,6 +516,77 @@ pub(crate) fn split_args(s: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use crate::conn::{Conn, Output};
+
+    fn all_sources(dir: &Path, out: &mut String) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "server") {
+                    all_sources(&p, out);
+                }
+            } else if p.extension().is_some_and(|x| x == "rs")
+                && p.file_name().is_some_and(|n| n != "specs.rs")
+            {
+                out.push_str(&std::fs::read_to_string(&p).unwrap());
+            }
+        }
+    }
+
+    /// Every documented option must be handled in code, or be listed in the audit baseline
+    /// (`tests/tools/optaudit.baseline`, the backlog of options still ignored).
+    #[test]
+    fn documented_options_are_implemented_or_baselined() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut src = String::new();
+        all_sources(&root.join("src"), &mut src);
+        let base = std::fs::read_to_string(root.join("tests/tools/optaudit.baseline")).unwrap();
+        let base: std::collections::BTreeSet<&str> =
+            base.lines().filter(|l| !l.is_empty()).collect();
+        let mut missing = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for sp in specs::SPECS {
+            for o in sp.opts {
+                let key = format!("{} {}", sp.module, o.n);
+                if src.contains(&format!("\"{}\"", o.n)) {
+                    continue;
+                }
+                seen.insert(key.clone());
+                if !base.contains(key.as_str()) {
+                    missing.push(key);
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "unimplemented documented options: {missing:?}"
+        );
+        let stale: Vec<_> = base.iter().filter(|k| !seen.contains(**k)).collect();
+        assert!(
+            stale.is_empty(),
+            "implemented; remove from baseline: {stale:?}"
+        );
+    }
+
+    #[test]
+    fn argument_validation_matches_ansible_wording() {
+        let mk = |v: Value| v.as_object().unwrap().clone();
+        let m = validate_args("file", &mk(json!({"path": "/x", "bogus": 1}))).unwrap();
+        assert!(m.starts_with(
+            "Unsupported parameters for (file) module: bogus. Supported parameters include: "
+        ));
+        assert!(m.ends_with("(attr, dest, name)."));
+        assert_eq!(
+            validate_args("file", &mk(json!({"state": "touch"}))).unwrap(),
+            "missing required arguments: path"
+        );
+        assert_eq!(
+            validate_args("file", &mk(json!({"path": "/x", "state": "weird"}))).unwrap(),
+            "value of state must be one of: absent, directory, file, hard, link, touch, got: weird"
+        );
+        assert!(validate_args("file", &mk(json!({"dest": "/x", "state": "touch"}))).is_none());
+        assert!(validate_args("set_fact", &mk(json!({"anything": 1}))).is_none());
+    }
+
     use std::sync::{Arc, Mutex};
 
     fn out(rc: i32, so: &str) -> Output {

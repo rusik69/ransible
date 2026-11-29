@@ -835,38 +835,88 @@ pub(super) fn blockinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
         "{mark}",
         &st(a, "marker_end").unwrap_or_else(|| "END".into()),
     );
-    let mut ls: Vec<String> = text.lines().map(String::from).collect();
-    let bi = ls.iter().position(|l| *l == begin);
-    let ei = bi.and_then(|b| ls.iter().skip(b).position(|l| *l == end).map(|e| e + b));
-    let absent = st(a, "state").as_deref() == Some("absent");
+    let (m0, m1) = (format!("{begin}\n"), format!("{end}\n"));
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
     let block = st(a, "block").unwrap_or_default();
-    let mut newblock: Vec<String> = vec![begin.clone()];
-    newblock.extend(block.lines().map(String::from));
-    newblock.push(end);
-    match (bi, ei) {
-        (Some(b), Some(e)) => {
-            ls.splice(b..=e, if absent { vec![] } else { newblock });
+    let absent = st(a, "state").as_deref() == Some("absent") || block.is_empty();
+    // insertion anchor: regex (last match), BOF, or EOF (default)
+    let (ib, ia) = (st(a, "insertbefore"), st(a, "insertafter"));
+    let anchor = match (&ib, &ia) {
+        (Some(b), _) if b != "BOF" => Some((b.clone(), false)),
+        (None, Some(x)) if x != "EOF" => Some((x.clone(), true)),
+        _ => None,
+    };
+    let anchor_re = anchor
+        .as_ref()
+        .map(|(r, _)| regex::Regex::new(r))
+        .transpose()
+        .map_err(|e| anyhow!("bad insert regexp: {e}"))?;
+    let (mut n0, mut n1) = (None, None);
+    for (i, l) in lines.iter().enumerate() {
+        if *l == m0 {
+            n0 = Some(i);
         }
-        _ if absent => {}
-        _ => {
-            let pos = match st(a, "insertbefore").as_deref() {
-                Some("BOF") => 0,
-                _ => ls.len(),
-            };
-            ls.splice(pos..pos, newblock);
+        if *l == m1 {
+            n1 = Some(i);
         }
     }
-    let mut new = ls.join("\n");
-    if !ls.is_empty() {
-        new.push('\n');
+    let existing = n0.is_some() && n1.is_some();
+    let mut start = n0.unwrap_or(0);
+    let mut stop = n1.map(|e| e + 1).unwrap_or(0);
+    if !existing {
+        start = match (&anchor_re, &anchor) {
+            (Some(re), Some((_, after))) => {
+                match lines
+                    .iter()
+                    .rposition(|l| re.is_match(l.trim_end_matches('\n')))
+                {
+                    Some(i) => i + usize::from(*after),
+                    None => lines.len(),
+                }
+            }
+            _ if ib.as_deref() == Some("BOF") => 0,
+            _ => lines.len(),
+        };
+        stop = start;
     }
+    let mut changed_msg = "";
+    if absent {
+        if existing {
+            lines.drain(start..stop);
+            changed_msg = "Block removed";
+        }
+    } else {
+        let mut body: Vec<String> = vec![m0.clone()];
+        let mut b = block.clone();
+        if !b.ends_with('\n') {
+            b.push('\n');
+        }
+        body.extend(b.split_inclusive('\n').map(String::from));
+        body.push(m1.clone());
+        if start > 0 && !lines[start - 1].ends_with('\n') {
+            lines[start - 1].push('\n');
+        }
+        lines.splice(start..stop, body.clone());
+        let mut first = start;
+        let mut last = start + body.len();
+        if bo(a, "prepend_newline", false) && first > 0 && lines[first - 1] != "\n" {
+            lines.insert(first, "\n".into());
+            first += 1;
+            last += 1;
+        }
+        let _ = first;
+        if bo(a, "append_newline", false) && last < lines.len() && lines[last] != "\n" {
+            lines.insert(last, "\n".into());
+        }
+    }
+    let new = lines.concat();
     let mut r0 = res(false);
     let msg = if old.is_none() {
         "File created"
     } else if old.as_deref() == Some(new.as_str()) {
         ""
     } else if absent {
-        "Block removed"
+        changed_msg
     } else {
         "Block inserted"
     };
@@ -1418,7 +1468,8 @@ pub(super) fn find(a: &Args, ctx: &Ctx) -> Result<Res> {
             );
             continue;
         }
-        let mut base = format!("find {} -mindepth 1", q(p));
+        let follow = if bo(a, "follow", false) { "-L " } else { "" };
+        let mut base = format!("find {follow}{} -mindepth 1", q(p));
         match (depth, bo(a, "recurse", false)) {
             (Some(d), _) => base += &format!(" -maxdepth {d}"),
             (None, false) => base += " -maxdepth 1",
@@ -1472,12 +1523,17 @@ pub(super) fn find(a: &Args, ctx: &Ctx) -> Result<Res> {
                     "w" => 604800,
                     _ => 1,
                 };
-            c += &format!(" -newermt '-{secs} seconds'").replace(
-                " -newermt '-",
-                if neg {
-                    " -newermt '-"
+            let stamp = match st(a, "age_stamp").as_deref() {
+                Some("atime") => "a",
+                Some("ctime") => "c",
+                _ => "m",
+            };
+            c += &format!(" -newer{stamp}t '-{secs} seconds'").replace(
+                &format!(" -newer{stamp}t '-"),
+                &if neg {
+                    format!(" -newer{stamp}t '-")
                 } else {
-                    " ! -newermt '-"
+                    format!(" ! -newer{stamp}t '-")
                 },
             );
         }
@@ -1489,7 +1545,7 @@ pub(super) fn find(a: &Args, ctx: &Ctx) -> Result<Res> {
     } else {
         ctx.conn.exec(&cmd)?
     };
-    let examined = if all_cmd.is_empty() {
+    let mut examined = if all_cmd.is_empty() {
         0
     } else {
         ctx.conn
@@ -1516,15 +1572,19 @@ pub(super) fn find(a: &Args, ctx: &Ctx) -> Result<Res> {
     let excl: Vec<regex::Regex> = list(a, "excludes")
         .iter()
         .filter_map(|p| {
-            regex::Regex::new(&format!(
-                "^{}$",
-                regex::escape(p).replace("\\*", ".*").replace("\\?", ".")
-            ))
-            .ok()
+            let pat = if use_regex {
+                p.clone()
+            } else {
+                format!(
+                    "^{}$",
+                    regex::escape(p).replace("\\*", ".*").replace("\\?", ".")
+                )
+            };
+            regex::Regex::new(&pat).ok()
         })
         .collect();
     let hidden = bo(a, "hidden", false);
-    let mut files = vec![];
+    let mut cands: Vec<&str> = Vec::new();
     for p in o.stdout.split('\0').filter(|x| !x.is_empty()) {
         let base = p.rsplit('/').next().unwrap_or(p);
         if !hidden && base.starts_with('.') {
@@ -1550,17 +1610,141 @@ pub(super) fn find(a: &Args, ctx: &Ctx) -> Result<Res> {
         {
             continue;
         }
-        let info = attrs(ctx.conn, p);
-        files.push(json!({"path": p, "mode": info.as_ref().map(|i| format!("{:0>4}", i.0)), "pw_name": info.as_ref().map(|i| i.1.clone()), "gr_name": info.as_ref().map(|i| i.2.clone()), "isdir": ftype == "directory"}));
+        cands.push(p);
     }
-    files.sort_by(|x, y| x["path"].as_str().cmp(&y["path"].as_str()));
+    cands.sort();
+    // one batched stat for every candidate
+    let mut entries: Vec<Map<String, Value>> = Vec::new();
+    if !cands.is_empty() {
+        let l = if bo(a, "follow", false) { "-L " } else { "" };
+        let list_arg = cands.iter().map(|p| q(p)).collect::<Vec<_>>().join(" ");
+        let o = ctx.conn.exec(&format!(
+            "stat {l}-c '%n\t%a\t%u\t%g\t%U\t%G\t%s\t%.9X\t%.9Y\t%.9Z\t%i\t%d\t%h\t%b\t%F\t%A' {list_arg} 2>/dev/null || stat {l}-f '%N\t%Lp\t%u\t%g\t%Su\t%Sg\t%z\t%a\t%m\t%c\t%i\t%d\t%l\t%b\t%HT\t%Sp' {list_arg}"
+        ))?;
+        for line in o.stdout.lines() {
+            let f: Vec<&str> = line.split('\t').collect();
+            if f.len() < 16 {
+                continue;
+            }
+            let int = |i: usize| Value::from(f[i].parse::<i64>().unwrap_or(0));
+            let flt = |i: usize| Value::from(f[i].parse::<f64>().unwrap_or(0.0));
+            let perms: Vec<char> = f[15].chars().collect();
+            let pb =
+                |i: usize, set: &[char]| Value::Bool(perms.get(i).is_some_and(|c| set.contains(c)));
+            let ft = f[14].to_lowercase();
+            let ft = ft.as_str();
+            let mut m = Map::new();
+            m.insert("path".into(), f[0].into());
+            m.insert("mode".into(), format!("{:0>4}", f[1]).into());
+            m.insert("isdir".into(), (ft == "directory").into());
+            m.insert("ischr".into(), ft.starts_with("character special").into());
+            m.insert("isblk".into(), ft.starts_with("block special").into());
+            m.insert("isreg".into(), ft.contains("regular").into());
+            m.insert("isfifo".into(), (ft == "fifo").into());
+            m.insert("islnk".into(), ft.contains("symbolic").into());
+            m.insert("issock".into(), (ft == "socket").into());
+            m.insert("uid".into(), int(2));
+            m.insert("gid".into(), int(3));
+            m.insert("size".into(), int(6));
+            m.insert("inode".into(), int(10));
+            m.insert("dev".into(), int(11));
+            m.insert("nlink".into(), int(12));
+            m.insert("atime".into(), flt(7));
+            m.insert("mtime".into(), flt(8));
+            m.insert("ctime".into(), flt(9));
+            m.insert("gr_name".into(), f[5].into());
+            m.insert("pw_name".into(), f[4].into());
+            m.insert("wusr".into(), pb(2, &['w']));
+            m.insert("rusr".into(), pb(1, &['r']));
+            m.insert("xusr".into(), pb(3, &['x', 's']));
+            m.insert("wgrp".into(), pb(5, &['w']));
+            m.insert("rgrp".into(), pb(4, &['r']));
+            m.insert("xgrp".into(), pb(6, &['x', 's']));
+            m.insert("woth".into(), pb(8, &['w']));
+            m.insert("roth".into(), pb(7, &['r']));
+            m.insert("xoth".into(), pb(9, &['x', 't']));
+            m.insert("isuid".into(), pb(3, &['s', 'S']));
+            m.insert("isgid".into(), pb(6, &['s', 'S']));
+            m.insert("blocks".into(), int(13));
+            m.insert(
+                "disk_usage_bytes".into(),
+                (f[13].parse::<i64>().unwrap_or(0) * 512).into(),
+            );
+            entries.push(m);
+        }
+    }
+    // permission filter: exact by default, otherwise any shared bit
+    if let Some(mv) = a.get("mode").filter(|v| !v.is_null()) {
+        let want = match mv {
+            Value::String(s) => i64::from_str_radix(s.trim_start_matches("0o"), 8).ok(),
+            Value::Number(n) => n
+                .as_i64()
+                .map(|d| i64::from_str_radix(&d.to_string(), 8).unwrap_or(d)),
+            _ => None,
+        };
+        if let Some(want) = want {
+            let exact = bo(a, "exact_mode", true);
+            entries.retain(|e| {
+                let have = e["mode"]
+                    .as_str()
+                    .and_then(|m| i64::from_str_radix(m, 8).ok())
+                    .unwrap_or(0);
+                if exact {
+                    have == want
+                } else {
+                    have & want != 0
+                }
+            });
+        }
+    }
+    let mut limited = false;
+    if let Some(lim) = a.get("limit").and_then(|v| {
+        v.as_u64()
+            .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+    }) && entries.len() as u64 > lim
+    {
+        entries.truncate(lim as usize);
+        limited = true;
+        examined = examined.min(lim as usize + 1);
+    }
+    if bo(a, "get_checksum", false) && !entries.is_empty() {
+        let regs: Vec<String> = entries
+            .iter()
+            .filter(|e| e["isreg"] == Value::Bool(true))
+            .filter_map(|e| e["path"].as_str().map(q))
+            .collect();
+        if !regs.is_empty() {
+            let o = ctx.conn.exec(&format!(
+                "sha1sum {l} 2>/dev/null || shasum {l}",
+                l = regs.join(" ")
+            ))?;
+            let sums: std::collections::HashMap<String, String> = o
+                .stdout
+                .lines()
+                .filter_map(|l| {
+                    l.split_once(char::is_whitespace)
+                        .map(|(h, p)| (p.trim_start_matches([' ', '*']).to_string(), h.to_string()))
+                })
+                .collect();
+            for e in entries.iter_mut() {
+                if let Some(h) = e["path"].as_str().and_then(|p| sums.get(p)) {
+                    e.insert("checksum".into(), h.clone().into());
+                }
+            }
+        }
+    }
     let mut r = res(false);
-    r.insert("matched".into(), files.len().into());
+    r.insert("matched".into(), entries.len().into());
     r.insert("examined".into(), examined.into());
-    r.insert("files".into(), Value::Array(files));
+    r.insert(
+        "files".into(),
+        Value::Array(entries.into_iter().map(Value::Object).collect()),
+    );
     r.insert(
         "msg".into(),
-        (if skipped.is_empty() {
+        (if limited {
+            "Limit of matches reached"
+        } else if skipped.is_empty() {
             "All paths examined"
         } else {
             "Not all paths examined, check warnings for details"

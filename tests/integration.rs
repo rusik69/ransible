@@ -899,3 +899,40 @@ fn compat_meta_banners_and_recap_match_ansible() {
     let want = std::fs::read_to_string("tests/fixtures/compat/p19.expected").unwrap();
     assert_eq!(stdout.trim_end(), want.trim_end());
 }
+
+/// Probe playbooks in tests/fixtures/probe are run through real Ansible (tests/tools/freeze.sh);
+/// ransible must print the same debug values.
+#[test]
+fn probe_fixtures_match_ansible() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/probe");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(String::from))
+        .filter_map(|n| n.strip_suffix(".yml").map(String::from))
+        .collect();
+    names.sort();
+    for n in names {
+        let (stdout, _) = run(
+            &[
+                "playbook",
+                &format!("tests/fixtures/probe/{n}.yml"),
+                "-i",
+                "tests/fixtures/compat/inv_local.ini",
+            ],
+            &format!("/tmp/ransible-it-probe-{n}"),
+        );
+        let pick = |t: &str| -> Vec<String> {
+            t.lines()
+                .filter(|l| l.trim_start().starts_with('"') && !l.contains("fatal"))
+                .map(|l| l.trim().to_string())
+                .collect()
+        };
+        let want = std::fs::read_to_string(dir.join(format!("{n}.expected"))).unwrap();
+        assert_eq!(
+            pick(&stdout),
+            pick(&want),
+            "probe {n} differs from real Ansible"
+        );
+    }
+}

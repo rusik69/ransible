@@ -1,0 +1,144 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [fetch] *******************************************************************
+changed: [localhost]
+
+TASK [fetch] *******************************************************************
+ok: [localhost]
+
+TASK [fetch] *******************************************************************
+changed: [localhost]
+
+TASK [fetch] *******************************************************************
+changed: [localhost]
+
+TASK [fetch] *******************************************************************
+ok: [localhost]
+
+TASK [fetch] *******************************************************************
+[ERROR]: Task failed: Module failed: File not found: /tmp/ransible-probe/fetch/src/nope: [Errno 2] No such file or directory: '/tmp/ransible-probe/fetch/src/nope'
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/fetch.yml:18:7
+
+16     - fetch: {src: "{{ d }}/src/nope", dest: "{{ d }}/out/", fail_on_missing: false}
+17       register: r5
+18     - fetch: {src: "{{ d }}/src/nope", dest: "{{ d }}/out/"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "the remote file does not exist, not transferring, ignored"}
+...ignoring
+
+TASK [fetch] *******************************************************************
+[ERROR]: Task failed: Action failed: remote file is a directory, fetch cannot work on directories
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/fetch.yml:21:7
+
+19       register: r6
+20       ignore_errors: true
+21     - fetch: {src: "{{ d }}/src", dest: "{{ d }}/out/"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "remote file is a directory, fetch cannot work on directories"}
+...ignoring
+
+TASK [fetch] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "r1": {
+        "changed": true,
+        "checksum": "f572d396fae9206628714fb2ce00f72e94f2258f",
+        "dest": "/tmp/ransible-probe/fetch/out/localhost/tmp/ransible-probe/fetch/src/f.txt",
+        "failed": false,
+        "file": "/tmp/ransible-probe/fetch/src/f.txt",
+        "md5sum": "b1946ac92492d2347c6235b4d2611184",
+        "remote_checksum": "f572d396fae9206628714fb2ce00f72e94f2258f",
+        "remote_md5sum": null
+    }
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "r2": {
+        "changed": false,
+        "checksum": "f572d396fae9206628714fb2ce00f72e94f2258f",
+        "dest": "/tmp/ransible-probe/fetch/out/localhost/tmp/ransible-probe/fetch/src/f.txt",
+        "failed": false,
+        "file": "/tmp/ransible-probe/fetch/src/f.txt",
+        "md5sum": "b1946ac92492d2347c6235b4d2611184"
+    }
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "r3": {
+        "changed": true,
+        "checksum": "f572d396fae9206628714fb2ce00f72e94f2258f",
+        "dest": "/tmp/ransible-probe/fetch/flat.txt",
+        "failed": false,
+        "file": "/tmp/ransible-probe/fetch/src/f.txt",
+        "md5sum": "b1946ac92492d2347c6235b4d2611184",
+        "remote_checksum": "f572d396fae9206628714fb2ce00f72e94f2258f",
+        "remote_md5sum": null
+    }
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "r4": {
+        "changed": true,
+        "checksum": "f572d396fae9206628714fb2ce00f72e94f2258f",
+        "dest": "/tmp/ransible-probe/fetch/flatdir/f.txt",
+        "failed": false,
+        "file": "/tmp/ransible-probe/fetch/src/f.txt",
+        "md5sum": "b1946ac92492d2347c6235b4d2611184",
+        "remote_checksum": "f572d396fae9206628714fb2ce00f72e94f2258f",
+        "remote_md5sum": null
+    }
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "r5": {
+        "changed": false,
+        "failed": false,
+        "file": "/tmp/ransible-probe/fetch/src/nope",
+        "msg": "the remote file does not exist, not transferring, ignored"
+    }
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "the remote file does not exist, not transferring, ignored True"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "remote file is a directory, fetch cannot work on directories True"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "r8": {
+        "changed": false,
+        "checksum": "f572d396fae9206628714fb2ce00f72e94f2258f",
+        "dest": "/tmp/ransible-probe/fetch/flat.txt",
+        "failed": false,
+        "file": "/tmp/ransible-probe/fetch/src/f.txt",
+        "md5sum": "b1946ac92492d2347c6235b4d2611184"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=19   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

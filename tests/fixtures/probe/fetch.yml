@@ -1,0 +1,33 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/fetch}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}/src", state: directory}
+    - copy: {dest: "{{ d }}/src/f.txt", content: "hello\n"}
+    - fetch: {src: "{{ d }}/src/f.txt", dest: "{{ d }}/out/"}
+      register: r1
+    - fetch: {src: "{{ d }}/src/f.txt", dest: "{{ d }}/out/"}
+      register: r2
+    - fetch: {src: "{{ d }}/src/f.txt", dest: "{{ d }}/flat.txt", flat: true}
+      register: r3
+    - fetch: {src: "{{ d }}/src/f.txt", dest: "{{ d }}/flatdir/", flat: true}
+      register: r4
+    - fetch: {src: "{{ d }}/src/nope", dest: "{{ d }}/out/", fail_on_missing: false}
+      register: r5
+    - fetch: {src: "{{ d }}/src/nope", dest: "{{ d }}/out/"}
+      register: r6
+      ignore_errors: true
+    - fetch: {src: "{{ d }}/src", dest: "{{ d }}/out/"}
+      register: r7
+      ignore_errors: true
+    - fetch: {src: "{{ d }}/src/f.txt", dest: "{{ d }}/flat.txt", flat: true, validate_checksum: false}
+      register: r8
+    - debug: var=r1
+    - debug: var=r2
+    - debug: var=r3
+    - debug: var=r4
+    - debug: var=r5
+    - debug: msg="{{ r6.msg }} {{ r6.failed }}"
+    - debug: msg="{{ r7.msg }} {{ r7.failed }}"
+    - debug: var=r8

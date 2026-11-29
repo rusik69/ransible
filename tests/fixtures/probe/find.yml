@@ -1,0 +1,31 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/find}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}/sub/deep", state: directory}
+    - copy: {dest: "{{ d }}/a.txt", content: "hello\n", mode: "0644"}
+    - copy: {dest: "{{ d }}/b.log", content: "world\n", mode: "0600"}
+    - copy: {dest: "{{ d }}/sub/c.txt", content: "hello again\n", mode: "0755"}
+    - file: {src: "{{ d }}/a.txt", dest: "{{ d }}/lnk", state: link}
+    - find: {paths: "{{ d }}", patterns: ["*.txt"], recurse: true}
+      register: r1
+    - find: {paths: "{{ d }}", mode: "0600", file_type: any}
+      register: r2
+    - find: {paths: "{{ d }}", mode: "0644", exact_mode: false, recurse: true}
+      register: r3
+    - find: {paths: "{{ d }}", recurse: true, file_type: any, limit: 3}
+      register: r4
+    - find: {paths: "{{ d }}", contains: "hello", recurse: true, read_whole_file: true}
+      register: r5
+    - find: {paths: "{{ d }}", file_type: link}
+      register: r6
+    - find: {paths: "{{ d }}", get_checksum: true, patterns: ["a.*"]}
+      register: r7
+    - debug: msg="{{ r1.files | map(attribute='path') | sort | list }} {{ r1.matched }} {{ r1.examined }} {{ r1.skipped_paths }} {{ r1.files[0].keys() | sort | list }}"
+    - debug: msg="{{ r2.files | map(attribute='path') | sort | list }} {{ r2.matched }} {{ r2.examined }}"
+    - debug: msg="{{ r3.files | map(attribute='path') | sort | list }} {{ r3.matched }}"
+    - debug: msg="{{ r4.files | length }} {{ r4.matched }} {{ r4.examined }} {{ r4.msg | default('-') }}"
+    - debug: msg="{{ r5.files | map(attribute='path') | sort | list }} {{ r5.matched }}"
+    - debug: msg="{{ r6.files | map(attribute='path') | list }} {{ r6.files[0].islnk }} {{ r6.files[0].lnk_source | default('-') }}"
+    - debug: msg="{{ r7.files[0].checksum }} {{ r7.files[0].keys() | sort | list }}"
