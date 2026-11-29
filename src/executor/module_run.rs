@@ -36,7 +36,35 @@ impl Runner {
                 _ => unreachable!(),
             },
             Ok(_) => return fail("module arguments must be a mapping".into(), false),
-            Err(e) => return fail(format!("{e:#}"), false),
+            Err(e) => {
+                let text = format!("{e:#}");
+                // lookup failures read like Ansible's "Finalization of task args" error
+                if let Some(msg) = lookup_error_message(&text)
+                    && let Value::Object(argmap) = &t.args
+                {
+                    let arg = argmap
+                        .iter()
+                        .find(|(_, v)| self.templar.render_value(v, vars).is_err())
+                        .map(|(k, _)| k.clone())
+                        .unwrap_or_default();
+                    let fq =
+                        t.kw.get("_fqcn")
+                            .and_then(|v| v.as_str())
+                            .map(String::from)
+                            .unwrap_or_else(|| format!("ansible.builtin.{}", t.module));
+                    // a task-level failure (not a module result): no `changed`/`exception` keys
+                    let mut out = fail(
+                        format!(
+                            "Task failed: Finalization of task args for '{fq}' failed: Error while resolving value for '{arg}': {msg}"
+                        ),
+                        false,
+                    );
+                    out.res.shift_remove("changed");
+                    out.res.shift_remove("exception");
+                    return out;
+                }
+                return fail(text, false);
+            }
         };
         // module_defaults: entries keyed by module name (short or FQCN); task args win
         if let Some(Value::Object(md)) = t.kw.get("module_defaults") {
@@ -370,4 +398,22 @@ impl Runner {
         };
         ItemOut { res, kind }
     }
+}
+
+/// "The lookup plugin 'x' failed: ..." / "... was not found." extracted from a template error.
+fn lookup_error_message(text: &str) -> Option<String> {
+    let inner = text.split("invalid operation: ").nth(1)?;
+    let inner = inner.split(" (in ").next().unwrap_or(inner).trim();
+    let plugin = |t: &str| -> Option<String> {
+        let re = regex::Regex::new(r#"(?:lookup|query)\(\s*['"]([\w.]+)['"]"#).ok()?;
+        re.captures(t)
+            .map(|c| c[1].rsplit('.').next().unwrap_or("").to_string())
+    };
+    if let Some(p) = inner.strip_prefix("unsupported lookup plugin '") {
+        let name = p.trim_end_matches('\'');
+        return Some(format!("The lookup plugin '{name}' was not found."));
+    }
+    // only errors raised by lookups: the expression mentions lookup()/query()
+    let name = plugin(text)?;
+    Some(format!("The lookup plugin '{name}' failed: {inner}"))
 }

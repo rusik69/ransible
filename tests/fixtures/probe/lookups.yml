@@ -1,0 +1,82 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    lst: [1, 2, 3]
+    dd: {a: 1, b: 2}
+    subs: [{n: x, l: [1, 2]}, {n: y, l: [3]}]
+  tasks:
+    - debug:
+        msg: "{{ (lookup('file', 'lk/f.txt')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('ini', 'b section=sec file=lk/x.ini')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('ini', 'a file=lk/x.ini')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('csvfile', 'n2 file=lk/x.csv delimiter=, col=1')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('env', 'HOME') | length > 0) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('pipe', 'echo piped')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('items', lst)) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('list', lst)) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('sequence', 'start=1 end=7 stride=3')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (query('sequence', 'count=3')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('dict', dd)) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (query('dict', dd)) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('together', [1,2], ['a','b'])) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('subelements', subs, 'l')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('first_found', ['lk/nope', 'lk/f.txt']) | basename) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('vars', 'lst')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('varnames', '^ls')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('template', 'lk/t.j2')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('random_choice', 'a', 'a')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('fileglob', 'lk/*.txt') | basename) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('indexed_items', ['p','q'])) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('nested', [1,2], ['a'])) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('flattened', [1,[2,3]], 4)) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('config', 'DEFAULT_FORKS')) | to_json }}"
+      ignore_errors: true
+    - debug:
+        msg: "{{ (lookup('ansible.builtin.unvault', 'lk/f.txt')) | to_json }}"
+      ignore_errors: true

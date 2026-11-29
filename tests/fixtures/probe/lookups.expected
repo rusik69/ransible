@@ -1,0 +1,150 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "\"hello file\""
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "\"2\""
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'ini' failed: No section 'global' in 'lk/x.ini'.
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/lookups.yml:14:7
+
+12         msg: "{{ (lookup('ini', 'b section=sec file=lk/x.ini')) | to_json }}"
+13       ignore_errors: true
+14     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'ini' failed: No section 'global' in 'lk/x.ini'.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/lookups.yml:15:14
+
+13       ignore_errors: true
+14     - debug:
+15         msg: "{{ (lookup('ini', 'a file=lk/x.ini')) | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'ini' failed: No section 'global' in 'lk/x.ini'."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "\"v2\""
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "true"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "\"piped\""
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[1, 2, 3]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[1, 2, 3]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "\"1,4,7\""
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[\"1\", \"2\", \"3\"]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[{\"key\": \"a\", \"value\": 1}, {\"key\": \"b\", \"value\": 2}]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[{\"key\": \"a\", \"value\": 1}, {\"key\": \"b\", \"value\": 2}]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[[1, \"a\"], [2, \"b\"]]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[[{\"n\": \"x\"}, 1], [{\"n\": \"x\"}, 2], [{\"n\": \"y\"}, 3]]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "\"f.txt\""
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[1, 2, 3]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "\"lst\""
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "\"tmpl 6\\n\""
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "\"a\""
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "\"f.txt\""
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[[0, \"p\"], [1, \"q\"]]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[[1, \"a\"], [2, \"a\"]]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[1, 2, 3, 4]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "5"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "\"hello file\\n\""
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=25   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

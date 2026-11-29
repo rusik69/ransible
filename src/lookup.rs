@@ -133,6 +133,8 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
                 match kind {
                     "lines" => out.extend(text.lines().map(|l| Value::String(l.to_string()))),
                     "template" => out.push(Value::String((cx.render)(&text)?)),
+                    // unvault returns the decrypted content untouched
+                    "unvault" => out.push(Value::String(text)),
                     _ => out.push(Value::String(
                         if kw.get("rstrip").and_then(|r| r.as_bool()).unwrap_or(true) {
                             text.trim_end_matches('\n').to_string()
@@ -237,8 +239,13 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
             let key = args.get(1).map(vstr).unwrap_or_default();
             let mut out = vec![];
             for it in items {
+                // the first element is the item without the sub-list key
+                let mut base = it.clone();
+                if let Value::Object(o) = &mut base {
+                    o.shift_remove(&key);
+                }
                 for sub in list_of(it.get(&key).unwrap_or(&Value::Null)) {
-                    out.push(Value::Array(vec![it.clone(), sub]));
+                    out.push(Value::Array(vec![base.clone(), sub]));
                 }
             }
             Ok(out)
@@ -334,20 +341,36 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
             let spec = first();
             let mut parts = spec.split_whitespace();
             let key = parts.next().unwrap_or("").to_string();
-            let (mut section, mut file) = (String::new(), String::from("ansible.ini"));
+            let (mut section, mut file) = (String::from("global"), String::from("ansible.ini"));
+            let mut default = default.clone();
             for p in parts {
                 if let Some((k, v)) = p.split_once('=') {
                     match k {
                         "section" => section = v.into(),
                         "file" => file = v.into(),
+                        "default" => default = Some(Value::String(v.into())),
                         _ => {}
                     }
+                }
+            }
+            for (k, v) in kw {
+                match k.as_str() {
+                    "section" => section = vstr(v),
+                    "file" => file = vstr(v),
+                    _ => {}
                 }
             }
             let path = find_file(cx.vars, &file, &["files"])
                 .ok_or_else(|| format!("ini file {file} not found"))?;
             let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
             let mut sec = String::new();
+            let has_section = text.lines().any(|l| {
+                let l = l.trim();
+                l.starts_with('[') && l.ends_with(']') && l[1..l.len() - 1] == *section
+            });
+            if !has_section {
+                return Err(format!("No section '{section}' in '{file}'."));
+            }
             for l in text.lines() {
                 let l = l.trim();
                 if l.starts_with('[') && l.ends_with(']') {
@@ -359,9 +382,75 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
                     return Ok(vec![Value::String(v.trim().to_string())]);
                 }
             }
-            default
-                .map(|d| vec![d])
-                .ok_or_else(|| format!("key {key} not found in {file}"))
+            // a missing key yields the default, or an empty string
+            Ok(vec![
+                default.unwrap_or_else(|| Value::String(String::new())),
+            ])
+        }
+        "csvfile" | "csv" => {
+            // lookup('csvfile', 'key file=x.csv delimiter=, col=1 default=d')
+            let spec = first();
+            let mut parts = spec.split_whitespace();
+            let key = parts.next().unwrap_or("").to_string();
+            let (mut file, mut col, mut delim) = (String::from("ansible.csv"), 1usize, '\t');
+            let mut dflt = default.clone();
+            let mut set = |k: &str, v: &str| match k {
+                "file" => file = v.into(),
+                "col" => col = v.parse().unwrap_or(1),
+                "delimiter" => {
+                    delim = if v == "TAB" {
+                        '\t'
+                    } else {
+                        v.chars().next().unwrap_or('\t')
+                    }
+                }
+                "default" => dflt = Some(Value::String(v.into())),
+                _ => {}
+            };
+            for p in parts {
+                if let Some((k, v)) = p.split_once('=') {
+                    set(k, v);
+                }
+            }
+            for (k, v) in kw {
+                set(k, &vstr(v));
+            }
+            let path = find_file(cx.vars, &file, &["files"])
+                .ok_or_else(|| format!("the file {file} was not found"))?;
+            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            for l in text.lines() {
+                let f: Vec<&str> = l.split(delim).collect();
+                if f.first() == Some(&key.as_str()) {
+                    return Ok(vec![Value::String(f.get(col).unwrap_or(&"").to_string())]);
+                }
+            }
+            Ok(dflt.map(|d| vec![d]).unwrap_or_default())
+        }
+        "url" => {
+            let split = kw
+                .get("split_lines")
+                .map(|v| v.as_bool().unwrap_or(true))
+                .unwrap_or(true);
+            let mut out = vec![];
+            for u in args.iter().map(vstr) {
+                let o = std::process::Command::new("curl")
+                    .args(["-sSfL", &u])
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                if !o.status.success() {
+                    return Err(format!(
+                        "Failed lookup url for {u} : {}",
+                        String::from_utf8_lossy(&o.stderr).trim()
+                    ));
+                }
+                let body = String::from_utf8_lossy(&o.stdout).into_owned();
+                if split {
+                    out.extend(body.lines().map(|l| Value::String(l.to_string())));
+                } else {
+                    out.push(Value::String(body));
+                }
+            }
+            Ok(out)
         }
         "config" => {
             // a few well-known settings with Ansible's defaults
