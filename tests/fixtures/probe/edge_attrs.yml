@@ -35,7 +35,7 @@
       ignore_errors: true
     - template: {src: /dev/null, dest: "{{ d }}/t1"}
       register: r12
-    - shell: "cd {{ d }}; for f in nonl crlf; do echo == $f; od -c $f | head -3; done; ls -l o5 | cut -c1-10"
+    - shell: "cd {{ d }}; python3 -c \"import sys; [print(f, repr(open(f, 'rb').read())) for f in sys.argv[1:]]\" nonl crlf; ls -l o5 | cut -c1-10"
       register: out
     - debug: msg="{{ [r1.msg, r2.msg, r3.msg, r4.msg, r5.msg, r6.msg|default('-'), r7.msg|default('-'), r8.msg|default('-'), r9.msg|default('-'), r10.mode, r11.msg|default(r11.mode)] | to_json }}"
     - debug: var=out.stdout_lines

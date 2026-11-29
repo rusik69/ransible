@@ -3,7 +3,7 @@ PLAY [localhost] ***************************************************************
 
 TASK [file] ********************************************************************
 [WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
-ok: [localhost]
+changed: [localhost]
 
 TASK [file] ********************************************************************
 changed: [localhost]
@@ -97,17 +97,12 @@ ok: [localhost] => {
 TASK [debug] *******************************************************************
 ok: [localhost] => {
     "out.stdout_lines": [
-        "== nonl",
-        "0000000    a  \\n   b  \\n   c  \\n                                        ",
-        "0000006",
-        "== crlf",
-        "0000000    A  \\n   B  \\n   c  \\n   #       B   E   G   I   N       A   N",
-        "0000020    S   I   B   L   E       M   A   N   A   G   E   D       B   L",
-        "0000040    O   C   K  \\n   x  \\n   #       E   N   D       A   N   S   I",
+        "nonl b'a\\nb\\nc\\n'",
+        "crlf b'A\\nB\\nc\\n# BEGIN ANSIBLE MANAGED BLOCK\\nx\\n# END ANSIBLE MANAGED BLOCK\\n'",
         "-rwxr-xr-x"
     ]
 }
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=19   changed=12   unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+localhost                  : ok=19   changed=13   unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
 
