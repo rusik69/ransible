@@ -1,0 +1,113 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [lineinfile] **************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [lineinfile] **************************************************************
+changed: [localhost]
+
+TASK [lineinfile] **************************************************************
+changed: [localhost]
+
+TASK [replace] *****************************************************************
+changed: [localhost]
+
+TASK [blockinfile] *************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+[ERROR]: Task failed: Module failed: chown failed: failed to look up user nosuchuser_zz
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/edge_attrs.yml:19:7
+
+17     - blockinfile: {path: "{{ d }}/crlf", block: "x"}
+18       register: r5
+19     - copy: {dest: "{{ d }}/o1", content: "x", owner: nosuchuser_zz}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "checksum": "11f6ad8ec52a2984abaafd7c3b516503785c2072", "gid": 20, "group": "staff", "mode": "0644", "msg": "chown failed: failed to look up user nosuchuser_zz", "owner": "rusik", "path": "/tmp/ransible-probe/edge/o1", "size": 1, "state": "file", "uid": 501}
+...ignoring
+
+TASK [copy] ********************************************************************
+[ERROR]: Task failed: Module failed: chgrp failed: failed to look up group nosuchgroup_zz
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/edge_attrs.yml:22:7
+
+20       register: r6
+21       ignore_errors: true
+22     - copy: {dest: "{{ d }}/o2", content: "x", group: nosuchgroup_zz}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "checksum": "11f6ad8ec52a2984abaafd7c3b516503785c2072", "gid": 20, "group": "staff", "mode": "0644", "msg": "chgrp failed: failed to look up group nosuchgroup_zz", "owner": "rusik", "path": "/tmp/ransible-probe/edge/o2", "size": 1, "state": "file", "uid": 501}
+...ignoring
+
+TASK [file] ********************************************************************
+[ERROR]: Task failed: Module failed: chown failed: failed to look up user nosuchuser_zz
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/edge_attrs.yml:25:7
+
+23       register: r7
+24       ignore_errors: true
+25     - file: {path: "{{ d }}/o3", state: touch, owner: nosuchuser_zz}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "gid": 0, "group": "wheel", "mode": "0644", "msg": "chown failed: failed to look up user nosuchuser_zz", "owner": "rusik", "path": "/tmp/ransible-probe/edge/o3", "size": 0, "state": "file", "uid": 501}
+...ignoring
+
+TASK [file] ********************************************************************
+[ERROR]: Task failed: Module failed: mode must be in octal or symbolic form
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/edge_attrs.yml:28:7
+
+26       register: r8
+27       ignore_errors: true
+28     - file: {path: "{{ d }}/o4", state: touch, mode: "9999"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "details": "bad symbolic permission for mode: 9999", "gid": 0, "group": "wheel", "mode": "0644", "msg": "mode must be in octal or symbolic form", "owner": "rusik", "path": "/tmp/ransible-probe/edge/o4", "size": 0, "state": "file", "uid": 501}
+...ignoring
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [template] ****************************************************************
+changed: [localhost]
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[\"line added\", \"line replaced\", \"line added\", \"1 replacements made\", \"Block inserted\", \"chown failed: failed to look up user nosuchuser_zz\", \"chgrp failed: failed to look up group nosuchgroup_zz\", \"chown failed: failed to look up user nosuchuser_zz\", \"mode must be in octal or symbolic form\", \"0750\", \"0755\"]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "out.stdout_lines": [
+        "== nonl",
+        "0000000    a  \\n   b  \\n   c  \\n                                        ",
+        "0000006",
+        "== crlf",
+        "0000000    A  \\n   B  \\n   c  \\n   #       B   E   G   I   N       A   N",
+        "0000020    S   I   B   L   E       M   A   N   A   G   E   D       B   L",
+        "0000040    O   C   K  \\n   x  \\n   #       E   N   D       A   N   S   I",
+        "-rwxr-xr-x"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=19   changed=12   unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

@@ -44,8 +44,49 @@ pub(crate) fn apply_attrs(a: &Args, ctx: &Ctx, path: &str) -> Result<bool> {
         .filter(|v| !v.is_null())
         .map(mode_s)
         .filter(|m| m != "preserve");
+    // validate like Ansible: octal (also 0o755) or symbolic modes, existing owner/group
+    let mode = match mode {
+        Some(m) => {
+            let m = m.strip_prefix("0o").map(String::from).unwrap_or(m);
+            let octal =
+                !m.is_empty() && m.len() <= 5 && m.chars().all(|c| ('0'..='7').contains(&c));
+            let symbolic = regex::Regex::new(
+                r"^([ugoa]*[-+=]([rwxXst]*|[ugo]))+(,([ugoa]*[-+=]([rwxXst]*|[ugo]))+)*$",
+            )
+            .map(|r| r.is_match(&m))
+            .unwrap_or(false);
+            if !octal && !symbolic {
+                bail!("mode must be in octal or symbolic form");
+            }
+            Some(m)
+        }
+        None => None,
+    };
     let owner = st(a, "owner");
     let grp = st(a, "group");
+    if let Some(o) = &owner
+        && !ctx.check
+        && ctx
+            .conn
+            .exec(&format!("id -u {} >/dev/null 2>&1", q(o)))?
+            .rc
+            != 0
+    {
+        bail!("chown failed: failed to look up user {o}");
+    }
+    if let Some(g) = &grp
+        && !ctx.check
+        && ctx
+            .conn
+            .exec(&format!(
+                "getent group {gq} >/dev/null 2>&1 || id -g {gq} >/dev/null 2>&1",
+                gq = q(g)
+            ))?
+            .rc
+            != 0
+    {
+        bail!("chgrp failed: failed to look up group {g}");
+    }
     let selinux_args = ["seuser", "serole", "setype", "selevel"]
         .iter()
         .any(|k| st(a, k).is_some());

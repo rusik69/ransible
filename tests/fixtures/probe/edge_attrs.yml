@@ -1,0 +1,41 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/edge}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy: {dest: "{{ d }}/nonl", content: "a\nb"}
+    - lineinfile: {path: "{{ d }}/nonl", line: "c"}
+      register: r1
+    - copy: {dest: "{{ d }}/crlf", content: "a\r\nb\r\n"}
+    - lineinfile: {path: "{{ d }}/crlf", regexp: "^b", line: "B"}
+      register: r2
+    - lineinfile: {path: "{{ d }}/crlf", line: "c"}
+      register: r3
+    - replace: {path: "{{ d }}/crlf", regexp: "a", replace: "A"}
+      register: r4
+    - blockinfile: {path: "{{ d }}/crlf", block: "x"}
+      register: r5
+    - copy: {dest: "{{ d }}/o1", content: "x", owner: nosuchuser_zz}
+      register: r6
+      ignore_errors: true
+    - copy: {dest: "{{ d }}/o2", content: "x", group: nosuchgroup_zz}
+      register: r7
+      ignore_errors: true
+    - file: {path: "{{ d }}/o3", state: touch, owner: nosuchuser_zz}
+      register: r8
+      ignore_errors: true
+    - file: {path: "{{ d }}/o4", state: touch, mode: "9999"}
+      register: r9
+      ignore_errors: true
+    - file: {path: "{{ d }}/o5", state: touch, mode: "u+rwx,g=rx,o="}
+      register: r10
+    - file: {path: "{{ d }}/o5", state: touch, mode: "0o755"}
+      register: r11
+      ignore_errors: true
+    - template: {src: /dev/null, dest: "{{ d }}/t1"}
+      register: r12
+    - shell: "cd {{ d }}; for f in nonl crlf; do echo == $f; od -c $f | head -3; done; ls -l o5 | cut -c1-10"
+      register: out
+    - debug: msg="{{ [r1.msg, r2.msg, r3.msg, r4.msg, r5.msg, r6.msg|default('-'), r7.msg|default('-'), r8.msg|default('-'), r9.msg|default('-'), r10.mode, r11.msg|default(r11.mode)] | to_json }}"
+    - debug: var=out.stdout_lines
