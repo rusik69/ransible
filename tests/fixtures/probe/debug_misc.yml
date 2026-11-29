@@ -31,7 +31,7 @@
       register: sf
     - wait_for_connection: {timeout: 5}
       register: w1
-    - debug: msg="{{ [d0.keys()|sort|list, d0.msg, d1.keys()|sort|list, d2.keys()|sort|list, d2.lst, d3.undefined_zz, d4.keys()|sort|list, d4['dd.a'], d5.msg, d6.keys()|sort|list, d6['s | upper'], d7.keys()|sort|list, p1, p2.msg|default('-'), a1, sf, w1.keys()|sort|list, groups.g1] | to_json }}"
+    - debug: msg="{{ [d0.keys()|sort|list, d0.msg, d1.keys()|sort|list, d2.keys()|sort|list, d2.lst, d3.undefined_zz, d4.keys()|sort|list, d4['dd.a'], d5.msg, d6.keys()|sort|list, d6['s | upper'], d7.keys()|sort|list, p1.ping, p2.msg|default('-'), a1, sf, w1.keys()|sort|list, groups.g1] | to_json }}"
     - debug: {var: lst}
     - debug: {var: undefined_zz}
     - debug: {msg: ["a", "b"]}
