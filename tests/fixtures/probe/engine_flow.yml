@@ -1,0 +1,62 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {sec: "topsecret"}
+  tasks:
+    - name: block matrix
+      block:
+        - debug: msg="in block"
+        - fail: {msg: boom}
+          when: true
+        - debug: msg="after fail"
+      rescue:
+        - debug: msg="rescued {{ ansible_failed_task.name | default('x') }} {{ ansible_failed_result.msg }}"
+      always:
+        - debug: msg="always"
+    - name: no_log task
+      command: echo {{ sec }}
+      no_log: true
+      register: nl
+    - debug: msg="{{ nl.stdout }}"
+    - name: no_log fail
+      command: "false"
+      no_log: true
+      ignore_errors: true
+    - name: loop no_log
+      debug: msg="{{ item }}"
+      loop: [a, b]
+      no_log: true
+    - name: throttle
+      debug: msg="t {{ inventory_hostname }}"
+      throttle: 1
+    - name: run_once
+      debug: msg="once"
+      run_once: true
+    - name: delegate
+      command: echo delegated
+      delegate_to: localhost
+      register: dg
+    - debug: msg="{{ dg.stdout }} {{ dg.keys() | sort | list | length > 5 }}"
+    - name: until/retries
+      command: "true"
+      register: ur
+      until: ur.rc == 0
+      retries: 3
+      delay: 0
+    - debug: msg="attempts {{ ur.attempts }}"
+    - name: tags
+      debug: msg="tagged"
+      tags: [t1, t2]
+    - name: when skip
+      debug: msg="skip"
+      when: false
+    - name: loop skip
+      debug: msg="{{ item }}"
+      loop: [1, 2, 3]
+      when: item > 1
+    - meta: end_host
+      when: false
+    - debug: msg="not for h2"
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug: msg="second play"

@@ -219,24 +219,6 @@ impl Runner {
                 out.res
                     .insert("ansible_loop_var".into(), loop_var.clone().into());
             }
-            if no_log {
-                out.res = Map::from_iter([
-                    (
-                        "censored".to_string(),
-                        Value::from(
-                            "the output has been hidden due to the fact that 'no_log: true' was specified for this result",
-                        ),
-                    ),
-                    (
-                        "changed".into(),
-                        out.res.get("changed").cloned().unwrap_or(false.into()),
-                    ),
-                    (
-                        "failed".into(),
-                        out.res.get("failed").cloned().unwrap_or(false.into()),
-                    ),
-                ]);
-            }
             let label = it.as_ref().map(|v| {
                 let l = loop_ctl
                     .get("label")
@@ -256,8 +238,20 @@ impl Runner {
             } else {
                 label
             };
+            // the registered result stays complete; only the displayed copy is censored
             let mut ev_res = out.res.clone();
             if no_log {
+                let keep = |k: &str| out.res.get(k).cloned();
+                ev_res = Map::from_iter([
+                    (
+                        "censored".to_string(),
+                        Value::from(
+                            "the output has been hidden due to the fact that 'no_log: true' was specified for this result",
+                        ),
+                    ),
+                    ("changed".into(), keep("changed").unwrap_or(false.into())),
+                    ("failed".into(), keep("failed").unwrap_or(false.into())),
+                ]);
                 ev_res.insert("_ansible_no_log".into(), true.into());
             }
             if let Some(d) =

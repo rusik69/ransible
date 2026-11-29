@@ -1,0 +1,115 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "in block"
+}
+
+TASK [fail] ********************************************************************
+[ERROR]: Task failed: Action failed: boom
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/engine_flow.yml:8:11
+
+6       block:
+7         - debug: msg="in block"
+8         - fail: {msg: boom}
+            ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "boom"}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "rescued  boom"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "always"
+}
+
+TASK [no_log task] *************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "topsecret"
+}
+
+TASK [no_log fail] *************************************************************
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/engine_flow.yml:20:7
+
+18       register: nl
+19     - debug: msg="{{ nl.stdout }}"
+20     - name: no_log fail
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+...ignoring
+
+TASK [loop no_log] *************************************************************
+ok: [localhost] => (item=(censored due to no_log))
+ok: [localhost] => (item=(censored due to no_log))
+
+TASK [throttle] ****************************************************************
+ok: [localhost] => {
+    "msg": "t localhost"
+}
+
+TASK [run_once] ****************************************************************
+ok: [localhost] => {
+    "msg": "once"
+}
+
+TASK [delegate] ****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "delegated True"
+}
+
+TASK [until/retries] ***********************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "attempts 1"
+}
+
+TASK [tags] ********************************************************************
+ok: [localhost] => {
+    "msg": "tagged"
+}
+
+TASK [when skip] ***************************************************************
+skipping: [localhost]
+
+TASK [loop skip] ***************************************************************
+skipping: [localhost] => (item=1) 
+ok: [localhost] => (item=2) => {
+    "msg": 2
+}
+ok: [localhost] => (item=3) => {
+    "msg": 3
+}
+
+TASK [meta] ********************************************************************
+skipping: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "not for h2"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "second play"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=17   changed=4    unreachable=0    failed=0    skipped=1    rescued=1    ignored=1   
+
