@@ -140,11 +140,6 @@ ok: [localhost] => {
     "msg": "5"
 }
 
-TASK [debug] *******************************************************************
-ok: [localhost] => {
-    "msg": "\"hello file\\n\""
-}
-
 PLAY RECAP *********************************************************************
-localhost                  : ok=25   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+localhost                  : ok=24   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
 

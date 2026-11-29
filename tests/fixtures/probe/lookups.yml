@@ -77,6 +77,3 @@
     - debug:
         msg: "{{ (lookup('config', 'DEFAULT_FORKS')) | to_json }}"
       ignore_errors: true
-    - debug:
-        msg: "{{ (lookup('ansible.builtin.unvault', 'lk/f.txt')) | to_json }}"
-      ignore_errors: true

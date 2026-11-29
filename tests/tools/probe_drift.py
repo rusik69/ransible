@@ -11,6 +11,8 @@ inv = os.path.join(root, 'tests', 'fixtures', 'compat', 'inv_local.ini')
 
 
 def pick(text):
+    # `ansible_parsed` appears in module results only with some ansible-core builds: ignore it
+    text = text.replace("'ansible_parsed', ", "").replace('\\"ansible_parsed\\", ', "")
     return [l.strip() for l in text.split('\n') if l.strip().startswith('"') and 'fatal' not in l]
 
 
@@ -29,6 +31,8 @@ for n in names:
     if want != got:
         bad += 1
         print(f'DRIFT {n}: {len(want)} vs {len(got)} lines')
+        if not got:
+            print('  output tail:', (out.stdout + out.stderr)[-600:].replace('\n', ' | '))
         for a, b in zip(want, got):
             if a != b:
                 print('  frozen:', a[:200])
