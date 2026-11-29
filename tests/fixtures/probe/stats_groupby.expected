@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [set_stats] ***************************************************************
+ok: [localhost]
+
+TASK [set_stats] ***************************************************************
+ok: [localhost]
+
+TASK [set_fact] ****************************************************************
+ok: [localhost]
+
+TASK [set_fact] ****************************************************************
+ok: [localhost]
+
+TASK [set_fact] ****************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"ansible_stats\": {\"data\": {\"a\": 1, \"b\": \"x\"}, \"per_host\": false, \"aggregate\": true}} {\"changed\": false, \"failed\": false, \"ansible_stats\": {\"data\": {\"c\": 2}, \"per_host\": true, \"aggregate\": false}} {\"changed\": false, \"failed\": false, \"ansible_facts\": {\"baz\": \"3\", \"foo\": \"bar\"}} {\"changed\": false, \"failed\": false, \"ansible_facts\": {\"key_value\": \"ignored\"}} {\"changed\": false, \"failed\": false, \"ansible_facts\": {\"l\": \"[1,2]\", \"n\": \"5\", \"t\": \"yes\"}} bar str str str str"
+}
+
+TASK [group_by] ****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"add_group\": \"x_a\", \"parent_groups\": [\"pp\"]} {\"all\": [\"localhost\"], \"ungrouped\": [], \"x_a\": [\"localhost\"], \"pp\": [\"localhost\"]}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

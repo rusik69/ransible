@@ -1,55 +1,200 @@
 //! Built-in modules: sysmisc.
 #![allow(unused_imports)]
 use super::*;
+use crate::playbook::loose_bool;
+use serde_json::json;
+
+fn mode_s(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        o => o.to_string(),
+    }
+}
 
 // ---------- repos / firewall / system ----------
 
 pub(super) fn yum_repository(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let name = st(a, "name").ok_or_else(|| anyhow!("missing name"))?;
-    let file = st(a, "file").unwrap_or_else(|| name.clone());
-    let path = format!("/etc/yum.repos.d/{file}.repo");
-    if st(a, "state").as_deref() == Some("absent") {
-        let ex = run_sh(ctx, &format!("test -e {}", q(&path)))?.rc == 0;
-        if ex && !ctx.check {
-            run_sh(ctx, &format!("rm -f {}", q(&path)))?;
-        }
-        return Ok(res(ex));
-    }
-    let mut t = format!(
-        "[{name}]\nname={}\n",
-        st(a, "description").unwrap_or_else(|| name.clone())
-    );
-    for k in [
-        "baseurl",
-        "mirrorlist",
-        "metalink",
-        "gpgkey",
-        "exclude",
-        "includepkgs",
-        "proxy",
-        "sslverify",
-        "priority",
+    const BOOLS: &[&str] = &[
+        "async",
+        "countme",
+        "enabled",
+        "enablegroups",
+        "gpgcheck",
+        "keepalive",
         "module_hotfixes",
-    ] {
-        if let Some(v) = a.get(k).filter(|v| !v.is_null()) {
-            let s = match v {
-                Value::Array(arr) => arr
-                    .iter()
-                    .map(|x| x.as_str().unwrap_or("").to_string())
-                    .collect::<Vec<_>>()
-                    .join(" "),
-                Value::Bool(b) => (if *b { "1" } else { "0" }).into(),
-                Value::String(s) => s.clone(),
-                o => o.to_string(),
-            };
-            t += &format!("{k}={s}\n");
+        "protect",
+        "repo_gpgcheck",
+        "s3_enabled",
+        "skip_if_unavailable",
+        "ssl_check_cert_permissions",
+        "sslverify",
+    ];
+    const NEWLINE_LISTS: &[&str] = &["baseurl", "gpgkey"];
+    const SPACE_LISTS: &[&str] = &["exclude", "includepkgs"];
+    const NOT_OPTIONS: &[&str] = &[
+        "name",
+        "description",
+        "file",
+        "reposdir",
+        "state",
+        "mode",
+        "owner",
+        "group",
+        "seuser",
+        "serole",
+        "setype",
+        "selevel",
+        "unsafe_writes",
+        "attributes",
+        "attr",
+    ];
+    let name = st(a, "name").ok_or_else(|| anyhow!("missing required arguments: name"))?;
+    let reposdir = st(a, "reposdir").unwrap_or_else(|| "/etc/yum.repos.d".into());
+    if run_sh(ctx, &format!("test -d {}", q(&reposdir)))?.rc != 0 {
+        return Ok(fail(format!("Repo directory '{reposdir}' does not exist.")));
+    }
+    let file = st(a, "file").unwrap_or_else(|| name.clone());
+    let path = format!("{}/{file}.repo", reposdir.trim_end_matches('/'));
+    // existing sections of the file: name -> option -> value (RawConfigParser semantics)
+    let old_text = ctx
+        .conn
+        .get_bytes(&path)?
+        .map(|b| String::from_utf8_lossy(&b).into_owned());
+    let mut sections: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, String>,
+    > = Default::default();
+    if let Some(t) = &old_text {
+        let mut cur: Option<String> = None;
+        let mut last_key: Option<String> = None;
+        for l in t.lines() {
+            let tl = l.trim();
+            if tl.starts_with('[') && tl.ends_with(']') {
+                let n = tl[1..tl.len() - 1].to_string();
+                sections.entry(n.clone()).or_default();
+                cur = Some(n);
+                last_key = None;
+            } else if tl.is_empty() || tl.starts_with('#') || tl.starts_with(';') {
+                continue;
+            } else if (l.starts_with(' ') || l.starts_with('\t')) && last_key.is_some() {
+                if let (Some(c), Some(k)) = (&cur, &last_key)
+                    && let Some(v) = sections.get_mut(c).and_then(|s| s.get_mut(k))
+                {
+                    v.push('\n');
+                    v.push_str(tl);
+                }
+            } else if let (Some(c), Some((k, v))) = (&cur, tl.split_once(['=', ':'])) {
+                let k = k.trim().to_lowercase();
+                sections
+                    .get_mut(c)
+                    .unwrap()
+                    .insert(k.clone(), v.trim().to_string());
+                last_key = Some(k);
+            }
         }
     }
-    for (k, d) in [("enabled", true), ("gpgcheck", true)] {
-        let v = a.get(k).and_then(crate::playbook::loose_bool).unwrap_or(d);
-        t += &format!("{k}={}\n", if v { 1 } else { 0 });
+    let dump =
+        |s: &std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>| {
+            let mut out = String::new();
+            for (sec, opts) in s {
+                out += &format!("[{sec}]\n");
+                for (k, v) in opts {
+                    out += &format!("{k} = {v}\n");
+                }
+                out.push('\n');
+            }
+            out
+        };
+    let before = dump(&sections);
+    let absent = st(a, "state").as_deref() == Some("absent");
+    let mut deprecations: Vec<Value> = vec![];
+    sections.remove(&name);
+    if !absent {
+        let mut opts: std::collections::BTreeMap<String, String> = Default::default();
+        if let Some(d) = st(a, "description") {
+            opts.insert("name".into(), d);
+        }
+        for (k, v) in a {
+            if NOT_OPTIONS.contains(&k.as_str()) || v.is_null() || k.starts_with('_') {
+                continue;
+            }
+            let val = if BOOLS.contains(&k.as_str()) {
+                let b = loose_bool(v).unwrap_or(false);
+                (if b { "1" } else { "0" }).to_string()
+            } else if NEWLINE_LISTS.contains(&k.as_str()) {
+                match v {
+                    Value::Array(l) => l
+                        .iter()
+                        .map(|x| x.as_str().unwrap_or("").to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    o => mode_s(o),
+                }
+            } else if SPACE_LISTS.contains(&k.as_str()) {
+                match v {
+                    Value::Array(l) => l
+                        .iter()
+                        .map(|x| x.as_str().unwrap_or("").to_string())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    o => mode_s(o),
+                }
+            } else {
+                match v {
+                    Value::String(s) => s.clone(),
+                    o => o.to_string(),
+                }
+            };
+            if [
+                "deltarpm_metadata_percentage",
+                "gpgcakey",
+                "http_caching",
+                "keepalive",
+                "metadata_expire_filter",
+                "mirrorlist_expire",
+                "protect",
+                "ssl_check_cert_permissions",
+                "ui_repoid_vars",
+            ]
+            .contains(&k.as_str())
+            {
+                deprecations.push(json!({
+                    "msg": format!("'{k}' parameter is deprecated as it has no effect with dnf as an underlying package manager."),
+                    "collection_name": "ansible.builtin",
+                    "version": "2.22",
+                    "deprecator": {"resolved_name": "ansible.builtin.yum_repository", "type": "module"},
+                }));
+            }
+            opts.insert(k.clone(), val);
+        }
+        sections.insert(name.clone(), opts);
     }
-    put_content(a, ctx, &path, t.as_bytes())
+    let after = dump(&sections);
+    let mut changed = before != after;
+    if changed && !ctx.check {
+        if sections.is_empty() {
+            run_sh(ctx, &format!("rm -f {}", q(&path)))?;
+        } else {
+            ctx.conn.put(&path, after.as_bytes(), None)?;
+        }
+    }
+    if !ctx.check || old_text.is_some() {
+        changed |= apply_attrs(a, ctx, &path)?;
+    }
+    let mut r = res(changed);
+    if !deprecations.is_empty() {
+        r.insert("deprecations".into(), Value::Array(deprecations));
+    }
+    r.insert(
+        "diff".into(),
+        json!({"before_header": path, "before": before, "after_header": path, "after": after}),
+    );
+    r.insert("repo".into(), name.into());
+    r.insert(
+        "state".into(),
+        if absent { "absent" } else { "present" }.into(),
+    );
+    Ok(r)
 }
 
 pub(super) fn alternatives(a: &Args, ctx: &Ctx) -> Result<Res> {

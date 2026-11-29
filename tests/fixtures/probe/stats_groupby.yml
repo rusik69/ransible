@@ -1,0 +1,17 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - set_stats: {data: {a: 1, b: x}}
+      register: r1
+    - set_stats: {data: {c: 2}, per_host: true, aggregate: false}
+      register: r2
+    - set_fact: "foo=bar baz=3"
+      register: r3
+    - set_fact: {key_value: "ignored"}
+      register: r4
+    - set_fact: {n: "5", t: "yes", l: "[1,2]", cacheable: true}
+      register: r5
+    - debug: msg="{{ r1 | to_json }} {{ r2 | to_json }} {{ r3 | to_json }} {{ r4 | to_json }} {{ r5 | to_json }} {{ foo }} {{ baz | type_debug }} {{ n | type_debug }} {{ t | type_debug }} {{ l | type_debug }}"
+    - group_by: {key: "x_{{ 'a' }}", parents: [pp]}
+      register: g1
+    - debug: msg="{{ g1 | to_json }} {{ groups | to_json }}"

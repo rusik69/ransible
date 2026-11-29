@@ -3,6 +3,24 @@
 use super::*;
 
 impl Runner {
+    /// The `groups` magic variable from the current inventory.
+    pub(super) fn groups_json(&self) -> Value {
+        let inv = self.inv.read().unwrap();
+        let mut groups = Map::new();
+        for g in inv.groups.keys() {
+            groups.insert(
+                g.clone(),
+                Value::Array(
+                    inv.group_hosts_ordered(g)
+                        .into_iter()
+                        .map(Value::from)
+                        .collect(),
+                ),
+            );
+        }
+        Value::Object(groups)
+    }
+
     // ---------- plays ----------
 
     /// `--list-tasks`: tasks with their explicit tags; static imports are expanded, dynamic includes are not.
@@ -255,20 +273,8 @@ impl Runner {
             self.msg("skipping: no hosts matched");
             return Ok(true);
         }
-        let mut groups = Map::new();
+        let groups = self.groups_json();
         let inv = self.inv.read().unwrap();
-        for g in inv.groups.keys() {
-            groups.insert(
-                g.clone(),
-                Value::Array(
-                    inv.group_hosts_ordered(g)
-                        .into_iter()
-                        .map(Value::from)
-                        .collect(),
-                ),
-            );
-        }
-        let groups = Value::Object(groups);
         let names_json: Value = Value::Array(names.iter().cloned().map(Value::from).collect());
         // {"all": every host of the play, "active": hosts still running (not failed/ended)}
         let play_hosts =

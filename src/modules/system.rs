@@ -178,6 +178,14 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
                     "update-rc.d {n} {}",
                     if en { "defaults" } else { "disable" }
                 ));
+            } else if ctx.conn.exec("command -v chkconfig")?.rc == 0 && !ctx.check {
+                let lvl = st(a, "runlevel")
+                    .map(|r| format!(" --level {r}"))
+                    .unwrap_or_default();
+                let _ = ctx.conn.exec(&format!(
+                    "chkconfig{lvl} {n} {}",
+                    if en { "on" } else { "off" }
+                ));
             }
         } else {
             let cur = ctx
@@ -220,7 +228,10 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
                 run(if systemd {
                     format!("systemctl {act} {n}")
                 } else {
-                    format!("service {n} {act}")
+                    let args = st(a, "arguments")
+                        .map(|x| format!(" {x}"))
+                        .unwrap_or_default();
+                    format!("service {n} {act}{args}")
                 })?;
             }
         }
@@ -368,6 +379,11 @@ pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
             if system {
                 f += " -r";
             }
+            for (opt, key) in [("UID_MIN", "uid_min"), ("UID_MAX", "uid_max")] {
+                if let Some(v) = st(a, key) {
+                    f += &format!(" -K {opt}={}", q(&v));
+                }
+            }
             f += if create_home { " -m" } else { " -M" };
             if let Some(v) = st(a, "skeleton")
                 && create_home
@@ -500,6 +516,34 @@ pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
                     let o = run(format!("usermod {} {n}", if lock { "-L" } else { "-U" }))?;
                     if o.rc != 0 {
                         return Ok(failed("usermod", &o));
+                    }
+                }
+            }
+        }
+        // password aging via chage
+        let aging = [
+            ("password_expire_min", "-m", 3),
+            ("password_expire_max", "-M", 4),
+            ("password_expire_warn", "-W", 5),
+            ("password_expire_account_disable", "-I", 6),
+        ];
+        let shadow_now = ctx
+            .conn
+            .exec(&format!("getent shadow {n}"))?
+            .stdout
+            .trim()
+            .split(':')
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>();
+        for (key, flag, idx) in aging {
+            if let Some(v) = st(a, key)
+                && shadow_now.get(idx).map(|c| c.as_str()) != Some(v.as_str())
+            {
+                changed = true;
+                if !ctx.check {
+                    let o = run(format!("chage {flag} {} {n}", q(&v)))?;
+                    if o.rc != 0 {
+                        return Ok(failed("chage", &o));
                     }
                 }
             }
@@ -643,6 +687,11 @@ pub(super) fn group(a: &Args, ctx: &Ctx) -> Result<Res> {
                 }
                 if system {
                     c += " -r";
+                }
+                for (opt, key) in [("GID_MIN", "gid_min"), ("GID_MAX", "gid_max")] {
+                    if let Some(v) = st(a, key) {
+                        c += &format!(" -K {opt}={}", q(&v));
+                    }
                 }
                 cmd = Some(format!("{c} {}", q(&name)));
             }

@@ -1,0 +1,75 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [yum_repository] **********************************************************
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: 'gpgcakey' parameter is deprecated as it has no effect with dnf as an underlying package manager. This feature will be removed from module 'yum_repository' in ansible-core version 2.22.
+[DEPRECATION WARNING]: 'http_caching' parameter is deprecated as it has no effect with dnf as an underlying package manager. This feature will be removed from module 'yum_repository' in ansible-core version 2.22.
+[DEPRECATION WARNING]: 'keepalive' parameter is deprecated as it has no effect with dnf as an underlying package manager. This feature will be removed from module 'yum_repository' in ansible-core version 2.22.
+[DEPRECATION WARNING]: 'metadata_expire_filter' parameter is deprecated as it has no effect with dnf as an underlying package manager. This feature will be removed from module 'yum_repository' in ansible-core version 2.22.
+[DEPRECATION WARNING]: 'mirrorlist_expire' parameter is deprecated as it has no effect with dnf as an underlying package manager. This feature will be removed from module 'yum_repository' in ansible-core version 2.22.
+changed: [localhost]
+
+TASK [yum_repository] **********************************************************
+changed: [localhost]
+
+TASK [yum_repository] **********************************************************
+changed: [localhost]
+
+TASK [yum_repository] **********************************************************
+changed: [localhost]
+
+TASK [command] *****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "o.stdout_lines": [
+        "[epel]",
+        "bandwidth = 1M",
+        "baseurl = https://download.example/epel/$releasever/$basearch/",
+        "cost = 500",
+        "countme = 1",
+        "deltarpm_percentage = 5",
+        "enabled = 1",
+        "enablegroups = 1",
+        "exclude = a b",
+        "failovermethod = priority",
+        "gpgcakey = https://x/ca",
+        "gpgcheck = 0",
+        "http_caching = all",
+        "include = https://x/y.repo",
+        "ip_resolve = 4",
+        "keepalive = 1",
+        "metadata_expire = 1h",
+        "metadata_expire_filter = never",
+        "mirrorlist_expire = 300",
+        "name = EPEL YUM repo",
+        "priority = 10",
+        "proxy = _none_",
+        "repo_gpgcheck = 1",
+        "skip_if_unavailable = 1",
+        "sslverify = 0",
+        "",
+        "==",
+        "[epel2]",
+        "baseurl = http://x",
+        "name = d"
+    ]
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "['changed', 'deprecations', 'diff', 'failed', 'repo', 'state'] True epel absent True 5"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=6    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

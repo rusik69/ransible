@@ -128,10 +128,16 @@ pub(super) fn sysvinit(a: &Args, ctx: &Ctx) -> Result<Res> {
         if cur != en {
             changed = true;
             if !ctx.check {
+                let lvls = list(a, "runlevels").join("");
                 let cmd = if sh("command -v update-rc.d >/dev/null")?.rc == 0 {
                     format!("update-rc.d {n} {}", if en { "defaults" } else { "remove" })
-                } else {
+                } else if lvls.is_empty() {
                     format!("chkconfig {n} {}", if en { "on" } else { "off" })
+                } else {
+                    format!(
+                        "chkconfig --level {lvls} {n} {}",
+                        if en { "on" } else { "off" }
+                    )
                 };
                 let o = sh(&cmd)?;
                 if o.rc != 0 {
@@ -154,7 +160,17 @@ pub(super) fn sysvinit(a: &Args, ctx: &Ctx) -> Result<Res> {
         if always || was != want_run {
             changed = true;
             if !ctx.check {
-                let o = sh(&format!("{} {action}", q(&script)))?;
+                let extra = st(a, "arguments")
+                    .map(|x| format!(" {x}"))
+                    .unwrap_or_default();
+                let o = if bo(a, "daemonize", false) && matches!(action, "start" | "restart") {
+                    sh(&format!(
+                        "nohup {} {action}{extra} >/dev/null 2>&1 </dev/null &",
+                        q(&script)
+                    ))?
+                } else {
+                    sh(&format!("{} {action}{extra}", q(&script)))?
+                };
                 if o.rc != 0 {
                     return Ok(fail(format!("{}{}", o.stdout.trim(), o.stderr.trim())));
                 }

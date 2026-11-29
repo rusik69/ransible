@@ -352,10 +352,10 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "debug" => debug(a, ctx),
         "set_fact" => {
             let mut facts = Map::new();
-            for (k, v) in a {
-                if k != "cacheable" {
-                    facts.insert(k.clone(), v.clone());
-                }
+            let mut keys: Vec<&String> = a.keys().filter(|k| *k != "cacheable").collect();
+            keys.sort();
+            for k in keys {
+                facts.insert(k.clone(), a[k].clone());
             }
             let mut r = res(false);
             r.insert("ansible_facts".into(), Value::Object(facts));
@@ -427,8 +427,11 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "group_by" => {
             let key = st(a, "key").ok_or_else(|| anyhow!("group_by requires key"))?;
             let mut r = res(true);
-            r.insert("group_by".into(), key.replace(' ', "_").into());
-            r.insert("changed".into(), true.into());
+            r.insert("add_group".into(), key.replace(' ', "_").into());
+            r.insert(
+                "parent_groups".into(),
+                Value::Array(list(a, "parents").into_iter().map(Value::from).collect()),
+            );
             Ok(r)
         }
         "ini_file" | "sysctl" | "known_hosts" | "reboot" | "set_stats" | "assemble" | "archive"

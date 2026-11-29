@@ -339,6 +339,17 @@ impl Inventory {
         self.finalize();
     }
 
+    /// Make `child` a child group of `parent` (creating `parent` when needed).
+    pub fn add_child_group(&mut self, parent: &str, child: &str) {
+        self.groups
+            .entry(parent.to_string())
+            .or_default()
+            .children
+            .insert(child.to_string());
+        self.groups.entry(child.to_string()).or_default();
+        self.finalize();
+    }
+
     pub fn empty_localhost() -> Inventory {
         let mut inv = Inventory::default();
         inv.groups.insert("all".into(), Group::default());

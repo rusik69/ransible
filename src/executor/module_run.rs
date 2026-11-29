@@ -199,9 +199,22 @@ impl Runner {
             self.inv.write().unwrap().add_dynamic(&name, &groups, vars);
         }
         if t.module == "group_by"
-            && let Some(g) = res.get("group_by").and_then(|g| g.as_str())
+            && let Some(g) = res.get("add_group").and_then(|g| g.as_str())
         {
-            self.inv.write().unwrap().add_to_group(&h.name, g);
+            let parents: Vec<String> = res
+                .get("parent_groups")
+                .and_then(|p| p.as_array())
+                .map(|p| {
+                    p.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut inv = self.inv.write().unwrap();
+            inv.add_to_group(&h.name, g);
+            for p in parents {
+                inv.add_child_group(&p, g);
+            }
         }
         res.entry("changed").or_insert(false.into());
         let mut failed = res.get("failed").and_then(|f| f.as_bool()).unwrap_or(false);
@@ -273,6 +286,19 @@ impl Runner {
         } else {
             // Ansible always reports `failed: false` on success
             res.insert("failed".into(), false.into());
+        }
+        // Ansible's result dict starts with changed/failed (visible through `to_json` of a register)
+        {
+            let mut ordered = Map::new();
+            for k in ["changed", "failed"] {
+                if let Some(v) = res.shift_remove(k) {
+                    ordered.insert(k.to_string(), v);
+                }
+            }
+            for (k, v) in std::mem::take(&mut res) {
+                ordered.insert(k, v);
+            }
+            res = ordered;
         }
         // facts
         if let Some(Value::Object(f)) = res.get("ansible_facts").cloned() {

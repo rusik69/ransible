@@ -1,0 +1,41 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - file: {path: /tmp/ransible-probe/yumrepo, state: absent}
+    - file: {path: /tmp/ransible-probe/yumrepo, state: directory}
+    - yum_repository:
+        name: epel
+        description: EPEL YUM repo
+        baseurl: https://download.example/epel/$releasever/$basearch/
+        reposdir: /tmp/ransible-probe/yumrepo
+        gpgcheck: false
+        enabled: true
+        cost: 500
+        keepalive: true
+        metadata_expire: 1h
+        skip_if_unavailable: true
+        exclude: [a, b]
+        priority: 10
+        proxy: _none_
+        sslverify: false
+        repo_gpgcheck: true
+        bandwidth: 1M
+        ip_resolve: 4
+        deltarpm_percentage: 5
+        enablegroups: true
+        http_caching: all
+        include: https://x/y.repo
+        failovermethod: priority
+        gpgcakey: https://x/ca
+        mirrorlist_expire: 300
+        countme: true
+        metadata_expire_filter: never
+      register: r1
+    - yum_repository: {name: epel2, description: d, baseurl: http://x, reposdir: /tmp/ransible-probe/yumrepo, file: shared}
+    - yum_repository: {name: epel3, description: d3, mirrorlist: http://m, reposdir: /tmp/ransible-probe/yumrepo, file: shared, gpgkey: [k1, k2]}
+    - yum_repository: {name: epel3, reposdir: /tmp/ransible-probe/yumrepo, file: shared, state: absent}
+      register: r3
+    - command: "sh -c 'cat /tmp/ransible-probe/yumrepo/epel.repo; echo ==; cat /tmp/ransible-probe/yumrepo/shared.repo'"
+      register: o
+    - debug: var=o.stdout_lines
+    - debug: msg="{{ r1.keys() | sort | list }} {{ r1.changed }} {{ r1.repo }} {{ r3.state }} {{ r3.changed }} {{ r1.deprecations | length }}"

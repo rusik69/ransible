@@ -218,6 +218,9 @@ impl Runner {
             });
         }
         results.sort_by_key(|r| r.0);
+        if matches!(t.module.as_str(), "add_host" | "group_by") {
+            ps.groups = self.groups_json();
+        }
         let mut touched_first: Vec<String> = vec![];
         for (n, (_, r)) in results.iter().enumerate() {
             for ev in &r.events {

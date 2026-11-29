@@ -413,7 +413,22 @@ pub(super) fn iptables(a: &Args, ctx: &Ctx) -> Result<Res> {
     } else {
         "iptables"
     };
-    let base = format!("{bin} -t {}", q(&table));
+    let wait = st(a, "wait")
+        .map(|w| format!(" -w {}", q(&w)))
+        .unwrap_or_default();
+    let base = format!("{bin}{wait} -t {}", q(&table));
+    if bo(a, "chain_management", false) && present(a) {
+        let exists = sh(ctx, &format!("{base} -S {}", q(&chain)))?.rc == 0;
+        if !exists
+            && !matches!(
+                chain.as_str(),
+                "INPUT" | "OUTPUT" | "FORWARD" | "PREROUTING" | "POSTROUTING"
+            )
+            && let Some(r) = apply(ctx, &format!("{base} -N {}", q(&chain)))?
+        {
+            return Ok(r);
+        }
+    }
     if let Some(p) = st(a, "policy") {
         let cur = sh(ctx, &format!("{base} -S {} | head -1", q(&chain)))?.stdout;
         if cur.contains(&format!("-P {chain} {p}")) {
@@ -464,6 +479,68 @@ pub(super) fn iptables(a: &Args, ctx: &Ctx) -> Result<Res> {
     for m in list(a, "match") {
         spec_s += &format!(" -m {}", q(&m));
     }
+    if bo(a, "fragment", false) || st(a, "fragment").is_some_and(|f| f != "false" && f != "no") {
+        spec_s += " -f";
+    }
+    if bo(a, "syn", false) || st(a, "syn").as_deref() == Some("match") {
+        spec_s += " --syn";
+    }
+    if let Some(t) = a.get("tcp_flags").and_then(|v| v.as_object()) {
+        let join = |k: &str| {
+            t.get(k)
+                .and_then(|v| v.as_array())
+                .map(|l| {
+                    l.iter()
+                        .filter_map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
+                .unwrap_or_default()
+        };
+        spec_s += &format!(
+            " --tcp-flags {} {}",
+            q(&join("flags")),
+            q(&join("flags_set"))
+        );
+    }
+    if let Some(v) = st(a, "icmp_type") {
+        spec_s += &format!(" --icmp-type {}", q(&v));
+    }
+    if st(a, "src_range").is_some() || st(a, "dst_range").is_some() {
+        spec_s += " -m iprange";
+        if let Some(v) = st(a, "src_range") {
+            spec_s += &format!(" --src-range {}", q(&v));
+        }
+        if let Some(v) = st(a, "dst_range") {
+            spec_s += &format!(" --dst-range {}", q(&v));
+        }
+    }
+    if let Some(v) = st(a, "limit") {
+        spec_s += &format!(" -m limit --limit {}", q(&v));
+        if let Some(b) = st(a, "limit_burst") {
+            spec_s += &format!(" --limit-burst {}", q(&b));
+        }
+    }
+    if let Some(v) = st(a, "match_set") {
+        spec_s += &format!(
+            " -m set --match-set {} {}",
+            q(&v),
+            q(&st(a, "match_set_flags").unwrap_or_else(|| "src".into()))
+        );
+    }
+    if st(a, "uid_owner").is_some() || st(a, "gid_owner").is_some() {
+        spec_s += " -m owner";
+        if let Some(v) = st(a, "uid_owner") {
+            spec_s += &format!(" --uid-owner {}", q(&v));
+        }
+        if let Some(v) = st(a, "gid_owner") {
+            spec_s += &format!(" --gid-owner {}", q(&v));
+        }
+    }
+    if let Some(v) = st(a, "set_counters") {
+        spec_s += &format!(" -c {}", v.replace(',', " "));
+    }
+    let _ = bo(a, "numeric", false);
     if let Some(ct) = st(a, "ctstate").or_else(|| {
         let l = list(a, "ctstate");
         if l.is_empty() {
@@ -477,10 +554,26 @@ pub(super) fn iptables(a: &Args, ctx: &Ctx) -> Result<Res> {
     if let Some(c) = st(a, "comment") {
         spec_s += &format!(" -m comment --comment {}", q(&c));
     }
+    if let Some(g) = st(a, "goto") {
+        spec_s += &format!(" -g {}", q(&g));
+    }
     if let Some(j) = st(a, "jump") {
         spec_s += &format!(" -j {}", q(&j));
         if let Some(r) = st(a, "reject_with") {
             spec_s += &format!(" --reject-with {}", q(&r));
+        }
+        for (opt, key) in [
+            ("--log-level", "log_level"),
+            ("--log-prefix", "log_prefix"),
+            ("--set-dscp", "set_dscp_mark"),
+            ("--set-dscp-class", "set_dscp_mark_class"),
+            ("--to-destination", "to_destination"),
+            ("--to-ports", "to_ports"),
+            ("--to-source", "to_source"),
+        ] {
+            if let Some(v) = st(a, key) {
+                spec_s += &format!(" {opt} {}", q(&v));
+            }
         }
     }
     let exists = sh(ctx, &format!("{base} -C {} {spec_s}", q(&chain)))?.rc == 0;

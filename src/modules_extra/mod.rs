@@ -5,7 +5,7 @@ use crate::modules::{
 };
 use crate::template::shell_quote as q;
 use anyhow::{Result, anyhow};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     let _ = _attrs;
@@ -14,7 +14,18 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "sysctl" => sysctl(a, ctx),
         "known_hosts" => known_hosts(a, ctx),
         "reboot" => reboot(a, ctx),
-        "set_stats" => Ok(res(false)),
+        "set_stats" => {
+            let mut r = res(false);
+            r.insert(
+                "ansible_stats".into(),
+                json!({
+                    "data": a.get("data").cloned().unwrap_or_else(|| json!({})),
+                    "per_host": a.get("per_host").and_then(crate::playbook::loose_bool).unwrap_or(false),
+                    "aggregate": a.get("aggregate").and_then(crate::playbook::loose_bool).unwrap_or(true),
+                }),
+            );
+            Ok(r)
+        }
         "assemble" => assemble(a, ctx),
         "archive" => archive(a, ctx),
         "npm" => npm(a, ctx),
