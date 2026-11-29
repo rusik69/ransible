@@ -11,6 +11,7 @@ mod modules_extra;
 mod mysql;
 mod playbook;
 mod pyfmt;
+mod pyre;
 #[cfg(feature = "server")]
 mod server;
 mod template;

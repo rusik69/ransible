@@ -1,0 +1,66 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [replace] *****************************************************************
+changed: [localhost]
+
+TASK [replace] *****************************************************************
+changed: [localhost]
+
+TASK [replace] *****************************************************************
+changed: [localhost]
+
+TASK [replace] *****************************************************************
+ok: [localhost]
+
+TASK [replace] *****************************************************************
+changed: [localhost]
+
+TASK [lineinfile] **************************************************************
+changed: [localhost]
+
+TASK [lineinfile] **************************************************************
+changed: [localhost]
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        true,
+        true,
+        true,
+        false,
+        true,
+        true,
+        "1 replacements made",
+        "5 replacements made"
+    ]
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "out.stdout_lines": [
+        "F<O>bar",
+        "BAZ",
+        "<a><b><c>",
+        "word",
+        "end",
+        "ZZ-x"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=13   changed=9    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

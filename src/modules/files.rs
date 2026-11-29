@@ -932,9 +932,8 @@ pub(super) fn lineinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
     let line = st(a, "line");
     let re = st(a, "regexp")
         .or_else(|| st(a, "search_string").map(|s| regex::escape(&s)))
-        .map(|r| regex::Regex::new(&r))
-        .transpose()
-        .map_err(|e| anyhow!("bad regexp: {e}"))?;
+        .map(|r| crate::pyre::PyRegex::new(&r, false))
+        .transpose()?;
     let mut msg = String::new();
     let mut found = 0usize;
     if state == "absent" {
@@ -973,8 +972,7 @@ pub(super) fn lineinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
                 let newl = if backrefs {
                     re.as_ref()
                         .unwrap()
-                        .replace(&ls[i], crate::template::py_repl(&line).as_str())
-                        .into_owned()
+                        .replace_first(&ls[i], crate::template::py_repl(&line).as_str())
                 } else {
                     line.clone()
                 };
@@ -989,14 +987,14 @@ pub(super) fn lineinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
                 if let Some(b) = st(a, "insertbefore") {
                     if b == "BOF" {
                         pos = 0;
-                    } else if let Ok(r) = regex::Regex::new(&b)
+                    } else if let Ok(r) = crate::pyre::PyRegex::new(&b, false)
                         && let Some(i) = ls.iter().rposition(|l| r.is_match(l))
                     {
                         pos = i;
                     }
                 } else if let Some(af) = st(a, "insertafter")
                     && af != "EOF"
-                    && let Ok(r) = regex::Regex::new(&af)
+                    && let Ok(r) = crate::pyre::PyRegex::new(&af, false)
                     && let Some(i) = ls.iter().rposition(|l| r.is_match(l))
                 {
                     pos = i + 1;
@@ -1049,9 +1047,8 @@ pub(super) fn blockinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
     };
     let anchor_re = anchor
         .as_ref()
-        .map(|(r, _)| regex::Regex::new(r))
-        .transpose()
-        .map_err(|e| anyhow!("bad insert regexp: {e}"))?;
+        .map(|(r, _)| crate::pyre::PyRegex::new(r, false))
+        .transpose()?;
     let (mut n0, mut n1) = (None, None);
     for (i, l) in lines.iter().enumerate() {
         if *l == m0 {
@@ -1131,9 +1128,10 @@ pub(super) fn replace(a: &Args, ctx: &Ctx) -> Result<Res> {
         return Ok(f);
     }
     let old = read_text(ctx, &path, false)?.unwrap_or_default();
-    let re = regex::RegexBuilder::new(&st(a, "regexp").ok_or_else(|| anyhow!("missing regexp"))?)
-        .multi_line(true)
-        .build()?;
+    let re = crate::pyre::PyRegex::new(
+        &st(a, "regexp").ok_or_else(|| anyhow!("missing required arguments: regexp"))?,
+        true,
+    )?;
     let rep = crate::template::py_repl(&st(a, "replace").unwrap_or_default());
     let (after, before) = (st(a, "after"), st(a, "before"));
     let (count, new) = if after.is_some() || before.is_some() {
@@ -1147,7 +1145,7 @@ pub(super) fn replace(a: &Args, ctx: &Ctx) -> Result<Res> {
         match sect.captures(&old).and_then(|c| c.name("sub")) {
             Some(m) => {
                 let part = &old[m.start()..m.end()];
-                let n = re.find_iter(part).count();
+                let n = re.count(part);
                 let rep_part = re.replace_all(part, rep.as_str());
                 (
                     n,
@@ -1157,10 +1155,7 @@ pub(super) fn replace(a: &Args, ctx: &Ctx) -> Result<Res> {
             None => (0, old.clone()),
         }
     } else {
-        (
-            re.find_iter(&old).count(),
-            re.replace_all(&old, rep.as_str()).into_owned(),
-        )
+        (re.count(&old), re.replace_all(&old, rep.as_str()))
     };
     let mut r0 = res(false);
     r0.insert(

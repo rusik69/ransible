@@ -1,0 +1,26 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/regex}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy: {dest: "{{ d }}/a", content: "foobar\nfoobaz\naabbcc\nword word\nend\n"}
+    - replace: {path: "{{ d }}/a", regexp: 'foo(?=bar)', replace: 'FOO'}
+      register: r1
+    - replace: {path: "{{ d }}/a", regexp: '(\w)\1', replace: '<\1>'}
+      register: r2
+    - replace: {path: "{{ d }}/a", regexp: '(?P<w>word) (?P=w)', replace: '\g<w>'}
+      register: r3
+    - replace: {path: "{{ d }}/a", regexp: 'end\Z', replace: 'END'}
+      register: r4
+    - replace: {path: "{{ d }}/a", regexp: '^(?!FOO).*baz$', replace: 'BAZ'}
+      register: r5
+    - lineinfile: {path: "{{ d }}/a", regexp: '^(?<=<)a', line: 'x'}
+      register: r6
+      ignore_errors: true
+    - lineinfile: {path: "{{ d }}/a", regexp: '^(\w+)(?<!BAZ)$', line: 'ZZ-\1', backrefs: true}
+      register: r7
+    - shell: "cat {{ d }}/a"
+      register: out
+    - debug: msg="{{ [r1.changed, r2.changed, r3.changed, r4.changed, r5.changed, r7.changed, r1.msg, r2.msg] }}"
+    - debug: var=out.stdout_lines
