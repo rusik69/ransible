@@ -986,6 +986,7 @@ fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 
 /// Remaining ansible.builtin filters and tests.
 fn register_builtin_rest(env: &mut Environment<'static>) {
+    #[allow(unused_imports)]
     use std::path::{Path, PathBuf};
     fn norm(p: &str) -> String {
         let abs = p.starts_with('/');
