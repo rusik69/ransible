@@ -1,0 +1,134 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+ok: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+ok: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+[ERROR]: Task failed: Module failed: failed to validate
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/copy.yml:25:7
+
+23     - copy: {content: "{{ {'a': 1} }}", dest: "{{ d }}/f3"}
+24       register: r8
+25     - copy: {content: "hello", dest: "{{ d }}/f4", validate: "grep -q nothere %s"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "checksum": "aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d", "exit_status": 1, "msg": "failed to validate", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+[ERROR]: Task failed: Module failed: Destination directory /tmp/ransible-probe/copy/nodir does not exist
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/copy.yml:30:7
+
+28     - copy: {content: "hello", dest: "{{ d }}/f4", validate: "test -s %s"}
+29       register: r10
+30     - copy: {content: "z", dest: "{{ d }}/nodir/f5"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "checksum": "395df8f7c51f007019cb30201c49e884b46b92fa", "msg": "Destination directory /tmp/ransible-probe/copy/nodir does not exist"}
+...ignoring
+
+TASK [copy] ********************************************************************
+[ERROR]: Task failed: Module failed: Copied file does not match the expected checksum. Transfer failed.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/copy.yml:33:7
+
+31       register: r11
+32       ignore_errors: true
+33     - copy: {content: "z", dest: "{{ d }}/f6", checksum: deadbeef}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "checksum": "395df8f7c51f007019cb30201c49e884b46b92fa", "expected_checksum": "deadbeef", "msg": "Copied file does not match the expected checksum. Transfer failed."}
+...ignoring
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'checksum', 'dest', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0640 2 file"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'checksum', 'dest', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] False - 0640 2 file"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644 5 file"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['backup_file', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644 5 file"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'dest', 'failed', 'src'] False - - - -"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'checksum', 'dest', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0755 - directory"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'checksum', 'dest', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0750 - directory"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644 8 file"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'checksum', 'diff', 'exception', 'exit_status', 'failed', 'msg', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] False failed to validate - - -"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644 5 file"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'checksum', 'diff', 'exception', 'failed', 'msg'] False Destination directory /tmp/ransible-probe/copy/nodir does not exist - - -"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'checksum', 'diff', 'exception', 'expected_checksum', 'failed', 'msg'] False Copied file does not match the expected checksum. Transfer failed. - - -"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "['changed', 'checksum', 'dest', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644 2 file"
+}
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ls.stdout": "./dd/srcdir/a.txt ./dd/srcdir/sub/b.txt ./dd2/a.txt ./dd2/sub/b.txt ./f1 ./f2 ./f2. ./f3 ./f4 ./f7 ./srcdir/a.txt ./srcdir/sub/b.txt {\"a\": 1}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=20   changed=13   unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

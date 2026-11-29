@@ -140,13 +140,24 @@ pub(crate) fn dir_of(p: &str) -> String {
 
 /// Ansible-style `diff` entry (rendered by the console callback with --diff).
 pub(crate) fn diff_entry(old: Option<&str>, new: &str, path: &str, with_label: bool) -> Value {
-    let suffix = if with_label { " (content)" } else { "" };
-    serde_json::json!({
-        "before": old.unwrap_or(""),
-        "after": new,
-        "before_header": if old.is_some() { format!("before: {path}{suffix}") } else { format!("before{}", if with_label { suffix.to_string() } else { String::new() }) },
-        "after_header": format!("after: {path}{suffix}"),
-    })
+    if with_label {
+        let suffix = " (content)";
+        return serde_json::json!({
+            "before": old.unwrap_or(""),
+            "after": new,
+            "before_header": if old.is_some() { format!("before: {path}{suffix}") } else { format!("before{suffix}") },
+            "after_header": format!("after: {path}{suffix}"),
+        });
+    }
+    // copy/template style: plain paths; the callback adds the "before: " / "after: " prefix
+    let mut m = Map::new();
+    if old.is_some() {
+        m.insert("before_header".into(), path.into());
+    }
+    m.insert("before".into(), old.unwrap_or("").into());
+    m.insert("after_header".into(), path.into());
+    m.insert("after".into(), new.into());
+    Value::Object(m)
 }
 
 /// Write content to dest if different. Returns result.
@@ -248,32 +259,80 @@ pub(crate) fn make_backup(a: &Args, ctx: &Ctx, dest: &str) -> Result<Option<Stri
 }
 
 pub(crate) fn put_content(a: &Args, ctx: &Ctx, dest: &str, data: &[u8]) -> Result<Res> {
+    put_content_ex(a, ctx, dest, data, false, None)
+}
+
+/// `make_dirs`: dest was given with a trailing slash, so the directory is created.
+/// `remote_src`: the module-side copy result shape (no diff key, src/md5sum always).
+pub(crate) fn put_content_ex(
+    a: &Args,
+    ctx: &Ctx,
+    dest: &str,
+    data: &[u8],
+    make_dirs: bool,
+    remote_src: Option<&str>,
+) -> Result<Res> {
+    use sha1::Digest;
+    let sha = hex::encode(sha1::Sha1::digest(data));
+    let diff_list = |entry: Option<Value>| -> Value { Value::Array(entry.into_iter().collect()) };
+    if let Some(want) = st(a, "checksum")
+        && !want.eq_ignore_ascii_case(&sha)
+    {
+        let mut r = fail("Copied file does not match the expected checksum. Transfer failed.");
+        r.insert("checksum".into(), sha.clone().into());
+        r.insert("expected_checksum".into(), want.into());
+        r.insert("diff".into(), diff_list(None));
+        return Ok(r);
+    }
+    let parent = dir_of(dest);
+    if !make_dirs
+        && !parent.is_empty()
+        && ctx.conn.exec(&format!("test -d {}", q(&parent)))?.rc != 0
+    {
+        let mut r = fail(format!("Destination directory {parent} does not exist"));
+        r.insert("checksum".into(), sha.into());
+        r.insert("diff".into(), diff_list(None));
+        return Ok(r);
+    }
     let cur = ctx.conn.get_bytes(dest)?;
-    let mut changed = cur.as_deref() != Some(data);
+    let changed = cur.as_deref() != Some(data);
     if !bo(a, "force", true) && cur.is_some() {
-        changed = false;
+        // force: no and the file exists: nothing is transferred
+        let mut r = res(false);
+        r.insert("dest".into(), dest.into());
+        r.insert(
+            "src".into(),
+            remote_src
+                .map(String::from)
+                .unwrap_or_else(|| {
+                    format!(
+                        "/root/.ansible/tmp/ansible-tmp-{}/source",
+                        std::process::id()
+                    )
+                })
+                .into(),
+        );
+        return Ok(r);
     }
     let mut r = res(false);
     let mut backup: Option<String> = None;
+    let mut diff_val: Option<Value> = None;
     if changed {
         if ctx.diff {
             let old = cur
                 .as_ref()
                 .map(|c| String::from_utf8_lossy(c).into_owned())
                 .unwrap_or_default();
-            r.insert(
-                "diff".into(),
-                diff_entry(
-                    cur.as_ref().map(|_| old.as_str()),
-                    &String::from_utf8_lossy(data),
-                    dest,
-                    false,
-                ),
-            );
+            diff_val = Some(diff_entry(
+                cur.as_ref().map(|_| old.as_str()),
+                &String::from_utf8_lossy(data),
+                dest,
+                false,
+            ));
         }
         if !ctx.check {
             backup = make_backup(a, ctx, dest)?;
-            let o = ctx.conn.exec(&format!("mkdir -p {}", q(&dir_of(dest))))?;
+            let o = ctx.conn.exec(&format!("mkdir -p {}", q(&parent)))?;
             if o.rc != 0 {
                 bail!(
                     "could not create destination directory: {}",
@@ -281,11 +340,8 @@ pub(crate) fn put_content(a: &Args, ctx: &Ctx, dest: &str, data: &[u8]) -> Resul
                 );
             }
             if let Some(mut f) = validate_content(a, ctx, data, false)? {
-                use sha1::Digest;
-                f.insert(
-                    "checksum".into(),
-                    hex::encode(sha1::Sha1::digest(data)).into(),
-                );
+                f.insert("checksum".into(), sha.into());
+                f.insert("diff".into(), diff_list(None));
                 return Ok(f);
             }
             ctx.conn.put(dest, data, None)?;
@@ -297,18 +353,15 @@ pub(crate) fn put_content(a: &Args, ctx: &Ctx, dest: &str, data: &[u8]) -> Resul
         r.insert("backup_file".into(), b.into());
     }
     r.insert("dest".into(), dest.into());
-    {
-        use sha1::Digest;
-        r.insert(
-            "checksum".into(),
-            hex::encode(sha1::Sha1::digest(data)).into(),
-        );
-    }
+    r.insert("checksum".into(), sha.into());
     add_file_facts(ctx, &mut r, dest);
-    if !(changed || ac) {
-        r.insert("path".into(), dest.into());
+    if remote_src.is_none() {
+        r.insert("diff".into(), diff_list(diff_val));
+        if !(changed || ac) {
+            r.insert("path".into(), dest.into());
+        }
     }
-    if changed && !ctx.check {
+    if (changed || remote_src.is_some()) && !ctx.check {
         // Ansible's copy/template also report the md5 and the (temporary) source path
         if let Ok(o) = ctx.conn.exec(&format!(
             "md5sum {} 2>/dev/null || md5 -q {}",
@@ -318,14 +371,14 @@ pub(crate) fn put_content(a: &Args, ctx: &Ctx, dest: &str, data: &[u8]) -> Resul
         {
             r.insert("md5sum".into(), h.to_string().into());
         }
-        r.insert(
-            "src".into(),
-            format!(
+        let src = match remote_src {
+            Some(s) => s.to_string(),
+            None => format!(
                 "/root/.ansible/tmp/ansible-tmp-{}/source",
                 std::process::id()
-            )
-            .into(),
-        );
+            ),
+        };
+        r.insert("src".into(), src.into());
     }
     Ok(r)
 }
@@ -339,7 +392,7 @@ pub(super) fn copy(a: &Args, ctx: &Ctx, templ: bool) -> Result<Res> {
     if let Some(c) = a.get("content") {
         data = match c {
             Value::String(s) => s.clone().into_bytes(),
-            other => serde_json::to_string(other)?.into_bytes(),
+            other => crate::events::pyjson_unsorted(other).into_bytes(),
         };
         basename = String::new();
     } else {
@@ -384,6 +437,12 @@ pub(super) fn copy(a: &Args, ctx: &Ctx, templ: bool) -> Result<Res> {
             data = crate::vault::read_file(&p).map_err(|e| anyhow!("{}: {e}", p.display()))?;
         }
     }
+    let make_dirs = dest.ends_with('/');
+    let remote_src_path = if bo(a, "remote_src", false) && !templ {
+        st(a, "src")
+    } else {
+        None
+    };
     if dest.ends_with('/') || ctx.conn.exec(&format!("test -d {}", q(&dest)))?.rc == 0 {
         let base = if templ {
             basename.trim_end_matches(".j2").to_string()
@@ -392,7 +451,7 @@ pub(super) fn copy(a: &Args, ctx: &Ctx, templ: bool) -> Result<Res> {
         };
         dest = format!("{}/{}", dest.trim_end_matches('/'), base);
     }
-    put_content(a, ctx, &dest, &data)
+    put_content_ex(a, ctx, &dest, &data, make_dirs, remote_src_path.as_deref())
 }
 
 /// Recursive `copy` of a directory (local or `remote_src`), Ansible semantics: a trailing
@@ -478,12 +537,14 @@ fn copy_dir(a: &Args, ctx: &Ctx, src: &str, dest: &str, remote: bool) -> Result<
         changed |= r.get("changed").and_then(Value::as_bool).unwrap_or(false);
     }
     let mut r = res(changed);
-    r.insert("dest".into(), dest.into());
+    // Ansible reports the requested dest on the first copy and the landing directory afterwards
+    let shown = if changed { dest } else { top.as_str() };
+    r.insert("dest".into(), shown.into());
     r.insert("src".into(), src.into());
+    r.insert("checksum".into(), Value::Null);
+    r.insert("md5sum".into(), Value::Null);
+    add_file_facts(ctx, &mut r, shown);
     r.insert("state".into(), "directory".into());
-    if let Some(m) = dmode {
-        r.insert("mode".into(), m.into());
-    }
     Ok(r)
 }
 

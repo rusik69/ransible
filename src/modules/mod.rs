@@ -617,7 +617,10 @@ mod tests {
                     return out(0, c);
                 }
             }
-            if cmd.starts_with("test -e") || cmd.starts_with("test -d") || cmd.contains("test -e") {
+            if cmd.starts_with("test -d") {
+                return out(0, ""); // parent directories exist
+            }
+            if cmd.starts_with("test -e") || cmd.contains("test -e") {
                 return out(1, "");
             }
             out(0, "")

@@ -284,6 +284,9 @@ impl ConsoleSink {
             _ => host.to_string(),
         };
         let no_log = obj.remove("_ansible_no_log").is_some();
+        // the callback prints diffs and tracebacks separately, never inside the result
+        obj.remove("diff");
+        obj.remove("exception");
         let item_lbl = item.map(|i| format!("(item={i})"));
         let yaml = self.style == Style::Yaml;
         // compact JSON, or (result_format=yaml) a 4-space indented YAML block after "=> "
@@ -492,6 +495,7 @@ impl ConsoleSink {
             "failed",
             "invocation",
             "exception",
+            "diff",
         ] {
             obj.remove(k);
         }
@@ -571,11 +575,18 @@ fn render_diff(result: &Value) -> String {
     let mut out = String::new();
     for e in entries {
         let g = |k: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or("");
+        let hdr = |k: &str, word: &str| -> String {
+            match e.get(k).and_then(|v| v.as_str()) {
+                None => word.to_string(),
+                Some(h) if h.starts_with(word) => h.to_string(),
+                Some(h) => format!("{word}: {h}"),
+            }
+        };
         out.push_str(&crate::pyfmt::unified_diff(
             g("before"),
             g("after"),
-            g("before_header"),
-            g("after_header"),
+            &hdr("before_header", "before"),
+            &hdr("after_header", "after"),
         ));
     }
     out
@@ -608,9 +619,17 @@ pub fn pretty4(v: &Value) -> String {
     String::from_utf8(buf).unwrap_or_default()
 }
 
+/// Python `json.dumps` text (", " / ": " separators) keeping key order.
+pub fn pyjson_unsorted(v: &Value) -> String {
+    pyjson_inner(v)
+}
+
 /// JSON with Python-style separators (", " and ": "), like Ansible's default callback.
 pub fn pyjson(v: &Value) -> String {
-    let v = &sorted(v);
+    pyjson_inner(&sorted(v))
+}
+
+fn pyjson_inner(v: &Value) -> String {
     struct Py;
     impl serde_json::ser::Formatter for Py {
         fn begin_array_value<W: ?Sized + std::io::Write>(
