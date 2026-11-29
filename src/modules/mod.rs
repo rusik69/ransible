@@ -223,7 +223,6 @@ pub const NOOP_OPTS: &[&str] = &[
     "key_value",
     "local_follow",
     "read_whole_file",
-    "output_encoding",
     "get_selinux_context",
     "hash_behaviour",
     "ignore_unknown_extensions",

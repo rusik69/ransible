@@ -527,10 +527,46 @@ pub(super) fn copy(a: &Args, ctx: &Ctx, templ: bool) -> Result<Res> {
                 .or_insert("Ansible managed".into());
             vars.entry("template_path")
                 .or_insert(p.display().to_string().into());
-            data = ctx
-                .templar
-                .render_template_file(&text, &vars, a)?
-                .into_bytes();
+            let rendered = ctx.templar.render_template_file(&text, &vars, a)?;
+            data = match st(a, "output_encoding").map(|e| e.to_lowercase().replace('_', "-")) {
+                Some(e) if e == "latin-1" || e == "latin1" || e == "iso-8859-1" => {
+                    let mut b = Vec::with_capacity(rendered.len());
+                    for c in rendered.chars() {
+                        if (c as u32) > 255 {
+                            bail!(
+                                "'latin-1' codec can't encode character '\\u{:04x}' in position {}",
+                                c as u32,
+                                b.len()
+                            );
+                        }
+                        b.push(c as u32 as u8);
+                    }
+                    b
+                }
+                Some(e) if e == "ascii" || e == "us-ascii" => {
+                    if let Some((i, c)) = rendered.char_indices().find(|(_, c)| !c.is_ascii()) {
+                        bail!(
+                            "'ascii' codec can't encode character '\\u{:04x}' in position {i}",
+                            c as u32
+                        );
+                    }
+                    rendered.into_bytes()
+                }
+                Some(e) if e == "utf-16" || e == "utf-16-le" || e == "utf-16le" => {
+                    let mut b = if e == "utf-16" {
+                        vec![0xff, 0xfe]
+                    } else {
+                        vec![]
+                    };
+                    b.extend(rendered.encode_utf16().flat_map(|u| u.to_le_bytes()));
+                    b
+                }
+                Some(e) if e == "utf-16-be" || e == "utf-16be" => rendered
+                    .encode_utf16()
+                    .flat_map(|u| u.to_be_bytes())
+                    .collect(),
+                _ => rendered.into_bytes(),
+            };
         } else if bo(a, "remote_src", false) {
             data = ctx
                 .conn

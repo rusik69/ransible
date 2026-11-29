@@ -1,0 +1,25 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/tx, v: "ünï"}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy: {dest: "{{ d }}/enc", content: "{{ v }}\n"}
+    - template: {src: u.j2, dest: "{{ d }}/t1", output_encoding: latin-1}
+      register: t1
+    - template: {src: u.j2, dest: "{{ d }}/t2"}
+      register: t2
+    - find: {paths: "{{ d }}", patterns: "enc", contains: "n.", read_whole_file: true}
+      register: f1
+    - copy: {dest: "{{ d }}/ml", content: "one\ntwo\nthree\n"}
+    - find: {paths: "{{ d }}", patterns: "ml", contains: "one.two", read_whole_file: true}
+      register: f2
+    - find: {paths: "{{ d }}", patterns: "ml", contains: "one.two"}
+      register: f3
+    - find: {paths: "{{ d }}", patterns: "ml", contains: "^two$"}
+      register: f4
+    - stat: {path: "{{ d }}/t1"}
+      register: s1
+    - stat: {path: "{{ d }}/t2"}
+      register: s2
+    - debug: msg="{{ [t1.changed, s1.stat.size, s2.stat.size, f1.matched, f2.matched, f3.matched, f4.matched] }}"
