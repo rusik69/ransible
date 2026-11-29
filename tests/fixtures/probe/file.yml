@@ -43,6 +43,6 @@
       ignore_errors: true
     - file: {path: "{{ d }}/f", state: touch, mode: "0600"}
       register: r20
-    - debug: msg="{{ item.keys() | sort | list }} {{ item.changed }} {{ item.msg | default('-') }} {{ item.mode | default('-') }} {{ item.state | default('-') }}"
+    - debug: msg="{{ item.keys() | sort | list }} {{ item.changed }} {{ item.msg | default('-') }} {{ item.mode | default('-') if item.state | default('-') != 'link' else '-' }} {{ item.state | default('-') }}"
       loop: "{{ [r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12,r14,r15,r16,r18,r19,r20] }}"
       loop_control: {label: x}

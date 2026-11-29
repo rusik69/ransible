@@ -3,7 +3,7 @@ PLAY [localhost] ***************************************************************
 
 TASK [file] ********************************************************************
 [WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
-ok: [localhost]
+changed: [localhost]
 
 TASK [file] ********************************************************************
 changed: [localhost]
@@ -112,10 +112,10 @@ ok: [localhost] => (item=x) => {
     "msg": "['changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] True - 0704 file"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0755 link"
+    "msg": "['changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - - link"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] False - 0755 link"
+    "msg": "['changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] False - - link"
 }
 ok: [localhost] => (item=x) => {
     "msg": "['changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0704 hard"
@@ -152,5 +152,5 @@ ok: [localhost] => (item=x) => {
 }
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=20   changed=10   unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+localhost                  : ok=20   changed=11   unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
 
