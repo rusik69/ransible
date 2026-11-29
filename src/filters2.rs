@@ -1101,7 +1101,7 @@ fn register_builtin_rest(env: &mut Environment<'static>) {
         let mut i = 0;
         while i < b.len() {
             match b[i] {
-                b'%' if i + 2 < b.len() + 0 && i + 2 <= b.len() - 1 + 0 => {
+                b'%' if i + 2 < b.len() => {
                     if let Ok(h) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
                         out.push(h);
                         i += 3;
@@ -1282,9 +1282,7 @@ fn register_builtin_rest(env: &mut Environment<'static>) {
     for n in ["link", "is_link"] {
         env.add_test(n, |p: String| Path::new(&p).is_symlink());
     }
-    for n in ["is_dir"] {
-        env.add_test(n, |p: String| Path::new(&p).is_dir());
-    }
+    env.add_test("is_dir", |p: String| Path::new(&p).is_dir());
     env.add_test("is_file", |p: String| Path::new(&p).is_file());
     for n in ["abs", "is_abs"] {
         env.add_test(n, |p: String| p.starts_with('/'));

@@ -495,7 +495,7 @@ impl Templar {
             let unit: Option<String> = kw.get("unit").ok();
             let suffix = if bits { "b" } else { "B" };
             let prefixes = ["", "K", "M", "G", "T", "P", "E", "Z", "Y"];
-            let mut v = if bits { n } else { n };
+            let mut v = n;
             // an explicit unit ("M", "MB", "Mb") converts to exactly that unit
             if let Some(u) = unit.as_deref().filter(|u| !u.is_empty()) {
                 let letter = u
