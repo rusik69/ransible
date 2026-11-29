@@ -16,7 +16,7 @@ clap_mangen = "0.2"
 ctr = "0.9"
 futures-util = { version = "0.3.34", optional = true }
 hex = "0.4"
-hmac = "0.12"
+hmac = "0.13"
 indexmap = "2"
 jmespath = "0.3"
 md-5 = "0.10"
