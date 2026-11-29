@@ -13,7 +13,7 @@ bcrypt = "0.17"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 clap_complete = "4"
 clap_mangen = "0.2"
-ctr = "0.9"
+ctr = "0.10"
 futures-util = { version = "0.3.34", optional = true }
 hex = "0.4"
 hmac = "0.12"
