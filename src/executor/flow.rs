@@ -377,7 +377,13 @@ impl Runner {
         t: &Task,
         overlay: &Map<String, Value>,
     ) -> Result<()> {
-        let sub = self.include_when(ps, act, t, overlay);
+        // a static import hands its `when` to every imported task (each one reports `skipping`);
+        // only dynamic includes are skipped as a whole
+        let sub = if t.module == "import_tasks" {
+            act.to_vec()
+        } else {
+            self.include_when(ps, act, t, overlay)
+        };
         if t.module == "include_tasks" && sub.is_empty() {
             self.include_banner(ps, act, &sub, t, "include_tasks".into(), None);
         }
@@ -424,7 +430,9 @@ impl Runner {
         if t.module == "include_tasks" {
             kw.remove("tags");
         }
-        kw.remove("when");
+        if t.module != "import_tasks" {
+            kw.remove("when");
+        }
         kw.remove("loop");
         kw.remove("loop_control");
         kw.remove("name");

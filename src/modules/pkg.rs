@@ -782,6 +782,15 @@ fn apt_inner(a: &Args, ctx: &Ctx) -> Result<Res> {
             .unwrap_or(0);
         let fresh = valid > 0 && now - mtime(ctx) < valid;
         let do_update = bo(a, "update_cache", false) && !fresh;
+        // the set of list files (new repositories add entries); apt.py compares cache timestamps,
+        // which on stock images only move when the lists change
+        let lists_sig = |ctx: &Ctx| -> String {
+            ctx.conn
+                .exec("ls -1 /var/lib/apt/lists 2>/dev/null | grep -v -E '^(lock|partial|auxfiles)$' | sort | cksum")
+                .map(|o| o.stdout.trim().to_string())
+                .unwrap_or_default()
+        };
+        let before_stamp = lists_sig(ctx);
         if do_update && !ctx.check {
             let retries = a
                 .get("update_cache_retries")
@@ -813,7 +822,8 @@ fn apt_inner(a: &Args, ctx: &Ctx) -> Result<Res> {
                     o.stderr.trim()
                 )));
             }
-            cache_updated = true;
+            // like apt.py: the cache counts as updated only when its timestamp moved
+            cache_updated = lists_sig(ctx) != before_stamp;
         } else if do_update {
             cache_updated = true;
         }
@@ -1155,6 +1165,15 @@ fn apt_inner(a: &Args, ctx: &Ctx) -> Result<Res> {
                 }
             }
         }
+    }
+    // with nothing to install/upgrade, a refreshed cache is the change (apt.py: changed=updated_cache)
+    if names.is_empty()
+        && st(a, "upgrade").is_none_or(|u| u == "no")
+        && !a.contains_key("deb")
+        && !bo(a, "autoremove", false)
+        && !bo(a, "autoclean", false)
+    {
+        changed = cache_updated;
     }
     out.insert("changed".into(), changed.into());
     // Ansible reports the cache keys on every present/latest/update call, not on plain removals
