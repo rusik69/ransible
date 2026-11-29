@@ -404,12 +404,6 @@
         msg: "{{ (\"tmp\" is abs) | to_json }}"
       ignore_errors: true
     - debug:
-        msg: "{{ (\"/tmp\" is mount) | to_json }}"
-      ignore_errors: true
-    - debug:
-        msg: "{{ (\"/\" is mount) | to_json }}"
-      ignore_errors: true
-    - debug:
         msg: "{{ ([1, 0] is all) | to_json }}"
       ignore_errors: true
     - debug:

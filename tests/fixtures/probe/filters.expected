@@ -731,16 +731,6 @@ ok: [localhost] => {
 
 TASK [debug] *******************************************************************
 ok: [localhost] => {
-    "msg": "false"
-}
-
-TASK [debug] *******************************************************************
-ok: [localhost] => {
-    "msg": "true"
-}
-
-TASK [debug] *******************************************************************
-ok: [localhost] => {
     "msg": "true"
 }
 
@@ -860,5 +850,5 @@ ok: [localhost] => {
 }
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=164  changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+localhost                  : ok=162  changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
 

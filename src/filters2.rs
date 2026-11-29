@@ -1287,30 +1287,42 @@ fn register_builtin_rest(env: &mut Environment<'static>) {
     for n in ["abs", "is_abs"] {
         env.add_test(n, |p: String| p.starts_with('/'));
     }
-    for n in ["mount", "is_mount"] {
-        env.add_test(n, |p: String| -> bool {
-            use std::os::unix::fs::MetadataExt;
-            let Ok(m) = std::fs::metadata(&p) else {
-                return false;
-            };
-            let parent: PathBuf = Path::new(&p)
-                .parent()
-                .map(|x| x.to_path_buf())
-                .unwrap_or_else(|| PathBuf::from("/"));
-            match std::fs::metadata(&parent) {
-                Ok(pm) => pm.dev() != m.dev() || pm.ino() == m.ino(),
-                Err(_) => false,
-            }
-        });
+    #[cfg(unix)]
+    {
+        for n in ["mount", "is_mount"] {
+            env.add_test(n, |p: String| -> bool {
+                use std::os::unix::fs::MetadataExt;
+                let Ok(m) = std::fs::metadata(&p) else {
+                    return false;
+                };
+                let parent: PathBuf = Path::new(&p)
+                    .parent()
+                    .map(|x| x.to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from("/"));
+                match std::fs::metadata(&parent) {
+                    Ok(pm) => pm.dev() != m.dev() || pm.ino() == m.ino(),
+                    Err(_) => false,
+                }
+            });
+        }
+        for n in ["same_file", "is_same_file"] {
+            env.add_test(n, |a: String, b: String| -> bool {
+                use std::os::unix::fs::MetadataExt;
+                match (std::fs::metadata(a), std::fs::metadata(b)) {
+                    (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+                    _ => false,
+                }
+            });
+        }
     }
-    for n in ["same_file", "is_same_file"] {
-        env.add_test(n, |a: String, b: String| -> bool {
-            use std::os::unix::fs::MetadataExt;
-            match (std::fs::metadata(a), std::fs::metadata(b)) {
-                (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
-                _ => false,
-            }
-        });
+    #[cfg(not(unix))]
+    {
+        for n in ["mount", "is_mount"] {
+            env.add_test(n, |_p: String| false);
+        }
+        for n in ["same_file", "is_same_file"] {
+            env.add_test(n, |a: String, b: String| a == b);
+        }
     }
     for n in ["nan", "isnan"] {
         env.add_test(n, |v: f64| v.is_nan());
