@@ -408,8 +408,8 @@ pub(super) fn async_status(a: &Args, ctx: &Ctx) -> Result<Res> {
         let mut f = fail("could not find job");
         f.insert("ansible_job_id".into(), jid.into());
         f.insert("results_file".into(), base.into());
-        f.insert("started".into(), 1.into());
-        f.insert("finished".into(), 1.into());
+        f.insert("started".into(), true.into());
+        f.insert("finished".into(), true.into());
         for k in ["stdout", "stderr"] {
             f.insert(k.into(), "".into());
             f.insert(format!("{k}_lines"), Value::Array(vec![]));

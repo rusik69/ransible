@@ -10,15 +10,15 @@ FAILED - RETRYING: [localhost]: async_status (9 retries left).
 changed: [localhost]
 
 TASK [shell] *******************************************************************
-ASYNC OK on localhost: jid=j344944332707.71177
+ASYNC OK on localhost: jid=j17651426831.74131
 changed: [localhost]
 
 TASK [shell] *******************************************************************
-ASYNC OK on localhost: jid=j823399945430.71222
+ASYNC OK on localhost: jid=j486788593838.74176
 changed: [localhost]
 
 TASK [shell] *******************************************************************
-ASYNC FAILED on localhost: jid=j515988935468.71257
+ASYNC FAILED on localhost: jid=j298895835388.74217
 [ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
 Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/async.yml:21:7
 
@@ -27,7 +27,7 @@ Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/asy
 21     - shell: "exit 3"
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"ansible_job_id": "j515988935468.71257", "changed": true, "cmd": "exit 3", "delta": "0:00:00.009208", "end": "2026-11-29 17:20:23.935507", "finished": true, "msg": "The command exited with a non-zero return code.", "rc": 3, "results_file": "/Users/rusik/.ansible_async/j515988935468.71257", "start": "2026-11-29 17:20:23.926299", "started": true, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+fatal: [localhost]: FAILED! => {"ansible_job_id": "j298895835388.74217", "changed": true, "cmd": "exit 3", "delta": "0:00:00.009669", "end": "2026-11-29 17:21:22.741435", "finished": true, "msg": "The command exited with a non-zero return code.", "rc": 3, "results_file": "/Users/rusik/.ansible_async/j298895835388.74217", "start": "2026-11-29 17:21:22.731766", "started": true, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
 ...ignoring
 
 TASK [shell] *******************************************************************
@@ -57,7 +57,7 @@ fatal: [localhost]: FAILED! => {"ansible_job_id": "nosuch.123", "changed": false
 
 TASK [debug] *******************************************************************
 ok: [localhost] => {
-    "msg": "[[\"ansible_facts\", \"ansible_job_id\", \"changed\", \"failed\", \"finished\", \"results_file\", \"started\", \"warnings\"], [\"ansible_job_id\", \"attempts\", \"changed\", \"cmd\", \"delta\", \"end\", \"failed\", \"finished\", \"msg\", \"rc\", \"results_file\", \"start\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], [\"ansible_job_id\", \"changed\", \"cmd\", \"delta\", \"end\", \"failed\", \"finished\", \"msg\", \"rc\", \"results_file\", \"start\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], \"fast\", \"\", [\"ansible_job_id\", \"changed\", \"cmd\", \"delta\", \"end\", \"failed\", \"finished\", \"msg\", \"rc\", \"results_file\", \"start\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], 3, [\"ansible_job_id\", \"changed\", \"cmd\", \"delta\", \"end\", \"exception\", \"failed\", \"finished\", \"msg\", \"rc\", \"results_file\", \"start\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], false, [\"ansible_job_id\", \"changed\", \"failed\", \"finished\", \"results_file\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], [\"ansible_job_id\", \"attempts\", \"changed\", \"cmd\", \"delta\", \"end\", \"failed\", \"finished\", \"msg\", \"rc\", \"results_file\", \"start\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], [\"ansible_job_id\", \"changed\", \"erased\", \"failed\", \"finished\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], \"could not find job\", [\"ansible_job_id\", \"changed\", \"exception\", \"failed\", \"finished\", \"msg\", \"results_file\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], true, false, \"done\"]"
+    "msg": "[[\"ansible_job_id\", \"changed\", \"failed\", \"finished\", \"results_file\", \"started\"], [\"ansible_job_id\", \"attempts\", \"changed\", \"cmd\", \"delta\", \"end\", \"failed\", \"finished\", \"msg\", \"rc\", \"results_file\", \"start\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], [\"ansible_job_id\", \"changed\", \"cmd\", \"delta\", \"end\", \"failed\", \"finished\", \"msg\", \"rc\", \"results_file\", \"start\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], \"fast\", \"\", [\"ansible_job_id\", \"changed\", \"cmd\", \"delta\", \"end\", \"failed\", \"finished\", \"msg\", \"rc\", \"results_file\", \"start\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], 3, [\"ansible_job_id\", \"changed\", \"cmd\", \"delta\", \"end\", \"exception\", \"failed\", \"finished\", \"msg\", \"rc\", \"results_file\", \"start\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], false, [\"ansible_job_id\", \"changed\", \"failed\", \"finished\", \"results_file\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], [\"ansible_job_id\", \"attempts\", \"changed\", \"cmd\", \"delta\", \"end\", \"failed\", \"finished\", \"msg\", \"rc\", \"results_file\", \"start\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], [\"ansible_job_id\", \"changed\", \"erased\", \"failed\", \"finished\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], \"could not find job\", [\"ansible_job_id\", \"changed\", \"exception\", \"failed\", \"finished\", \"msg\", \"results_file\", \"started\", \"stderr\", \"stderr_lines\", \"stdout\", \"stdout_lines\"], true, false, \"done\"]"
 }
 
 PLAY RECAP *********************************************************************

@@ -168,8 +168,8 @@ impl Runner {
                 .map(|o| o.stdout.trim().to_string())
                 .unwrap_or_default();
             res.insert("ansible_job_id".into(), jid.clone().into());
-            res.insert("started".into(), 1.into());
-            res.insert("finished".into(), 1.into());
+            res.insert("started".into(), true.into());
+            res.insert("finished".into(), true.into());
             res.insert(
                 "results_file".into(),
                 format!("{home}/.ansible_async/{jid}").into(),
