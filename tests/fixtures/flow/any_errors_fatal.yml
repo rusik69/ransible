@@ -1,0 +1,31 @@
+- hosts: all
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - debug: msg="t1 {{ inventory_hostname }}"
+    - fail: {msg: boom}
+      when: inventory_hostname == "s2"
+    - debug: msg="t3 {{ inventory_hostname }}"
+- hosts: all
+  gather_facts: false
+  tasks:
+    - block:
+        - fail: {msg: boomb}
+          when: inventory_hostname == "s1"
+        - debug: msg="in block {{ inventory_hostname }}"
+      any_errors_fatal: true
+    - debug: msg="after block {{ inventory_hostname }}"
+- hosts: s1:s2
+  gather_facts: false
+  tasks:
+    - command: "false"
+      ignore_errors: true
+      register: r
+    - debug: msg="{{ r.rc }}"
+    - command: /nonexistent
+      ignore_errors: true
+    - debug: msg=still
+    - ping:
+      delegate_to: nosuchhost
+      ignore_unreachable: true
+    - debug: msg=afterunreach

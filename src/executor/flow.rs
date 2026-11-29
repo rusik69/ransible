@@ -22,7 +22,11 @@ impl Runner {
         for t in tasks {
             let act = self.active(ps, idxs);
             if act.is_empty() {
-                if !ps.hosts.is_empty() && ps.hosts.iter().all(|h| h.failed) && !ps.no_hosts_shown {
+                if !ps.hosts.is_empty()
+                    && ps.hosts.iter().all(|h| h.failed)
+                    && !ps.no_hosts_shown
+                    && !ps.silent_abort
+                {
                     ps.no_hosts_shown = true;
                     self.emit(Event::Banner {
                         kind: "NO MORE HOSTS LEFT".into(),
@@ -241,23 +245,33 @@ impl Runner {
                 }
             }
         }
-        let any_fatal = ps
-            .play
-            .kw
-            .get("any_errors_fatal")
-            .and_then(loose_bool)
-            .unwrap_or(false);
+        let any_fatal =
+            t.kw.get("any_errors_fatal")
+                .or_else(|| ps.play.kw.get("any_errors_fatal"))
+                .and_then(loose_bool)
+                .unwrap_or(false);
         if any_fatal && act.iter().any(|&i| ps.hosts[i].failed) {
             for &i in act {
                 ps.hosts[i].failed = true;
             }
+            ps.silent_abort = true;
         }
         if let Some(pct) = ps.play.kw.get("max_fail_percentage").and_then(|v| {
             v.as_f64()
                 .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
         }) {
-            let total = ps.hosts.len().max(1) as f64;
-            let failed = ps.hosts.iter().filter(|h| h.failed).count() as f64;
+            // the percentage is taken over the current serial batch
+            let batch: Vec<String> = ps.play_hosts["batch"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let in_batch = |h: &Host| batch.is_empty() || batch.contains(&h.name);
+            let total = ps.hosts.iter().filter(|h| in_batch(h)).count().max(1) as f64;
+            let failed = ps.hosts.iter().filter(|h| in_batch(h) && h.failed).count() as f64;
             if failed / total * 100.0 > pct {
                 for h in ps.hosts.iter_mut() {
                     h.failed = true;
@@ -319,6 +333,18 @@ impl Runner {
             for &i in &still_failed {
                 ps.hosts[i].failed = true;
             }
+        }
+        // a block marked any_errors_fatal stops every host when one of its tasks fails for good
+        if t.kw
+            .get("any_errors_fatal")
+            .and_then(loose_bool)
+            .unwrap_or(false)
+            && act.iter().any(|&i| ps.hosts[i].failed)
+        {
+            for &i in act {
+                ps.hosts[i].failed = true;
+            }
+            ps.silent_abort = true;
         }
         Ok(())
     }

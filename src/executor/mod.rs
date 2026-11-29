@@ -102,6 +102,8 @@ struct PlayState<'p> {
     /// roles (name|params) already run in this play, for dependency de-duplication
     role_seen: HashSet<String>,
     no_hosts_shown: bool,
+    /// any_errors_fatal ended the play: Ansible stops without a "NO MORE HOSTS LEFT" banner
+    silent_abort: bool,
 }
 
 struct TaskEnv<'a> {

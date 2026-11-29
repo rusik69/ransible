@@ -12,7 +12,9 @@ impl Runner {
     ) -> ItemOut {
         let fail = |msg: String, unreachable: bool| {
             let mut r = Map::new();
-            r.insert("failed".into(), true.into());
+            if !unreachable {
+                r.insert("failed".into(), true.into());
+            }
             r.insert("changed".into(), false.into());
             if unreachable {
                 r.insert("unreachable".into(), true.into());
@@ -219,7 +221,10 @@ impl Runner {
             .any(|m| se.contains(m))
             {
                 return fail(
-                    format!("Failed to connect to the host via ssh: {}", se.trim()),
+                    format!(
+                        "Task failed: Failed to connect to the host via ssh: {}",
+                        se.trim()
+                    ),
                     true,
                 );
             }

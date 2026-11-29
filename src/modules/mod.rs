@@ -435,6 +435,14 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
             if st(a, "data").as_deref() == Some("crash") {
                 return Ok(fail("Task failed: Module failed: boom"));
             }
+            // ping really runs on the target: an unreachable host is reported as such
+            let probe = ctx.conn.exec("true")?;
+            if probe.rc == 255 {
+                let mut r = fail("");
+                r.insert("rc".into(), 255.into());
+                r.insert("stderr".into(), probe.stderr.into());
+                return Ok(r);
+            }
             let mut r = res(false);
             r.insert(
                 "ping".into(),

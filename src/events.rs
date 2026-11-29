@@ -400,10 +400,17 @@ impl ConsoleSink {
                 };
                 self.paint("36", &format!("{head}{body}"))
             }
-            "unreachable" => self.paint(
-                "31",
-                &format!("fatal: [{host}]: UNREACHABLE! => {}", compact(&obj)),
-            ),
+            "unreachable" => {
+                let s = self.paint(
+                    "31",
+                    &format!("fatal: [{host}]: UNREACHABLE! => {}", compact(&obj)),
+                );
+                if ignore {
+                    format!("{s}\n{}", self.paint("36", "...ignoring"))
+                } else {
+                    s
+                }
+            }
             _ => {
                 let mut r = obj;
                 r.remove("failed");

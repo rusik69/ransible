@@ -245,6 +245,8 @@ pub(super) fn command(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         r.insert("changed".into(), false.into());
         r.insert("rc".into(), 2.into());
+        // a program that cannot be started reports the command line as given
+        r.insert("cmd".into(), Value::String(cmdline_raw(a)));
         r.insert("msg".into(), "Error executing command.".into());
         r.insert("stderr".into(), "".into());
         r.insert("stderr_lines".into(), Value::Array(vec![]));

@@ -1,0 +1,9 @@
+- hosts: all
+  gather_facts: false
+  serial: [1, "50%"]
+  max_fail_percentage: 30
+  tasks:
+    - debug: msg="batch {{ ansible_play_batch }} all={{ ansible_play_hosts_all }}"
+    - fail: {msg: x}
+      when: inventory_hostname == "s2"
+    - debug: msg="after {{ inventory_hostname }}"

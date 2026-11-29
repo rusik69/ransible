@@ -270,11 +270,15 @@ impl Runner {
                 status: out.kind.as_str().into(),
                 module: t.module.clone(),
                 item: label,
-                ignored: t
-                    .kw
-                    .get("ignore_errors")
-                    .and_then(loose_bool)
-                    .unwrap_or(false),
+                ignored: if out.kind == Kind::Unreachable {
+                    t.kw.get("ignore_unreachable")
+                        .and_then(loose_bool)
+                        .unwrap_or(false)
+                } else {
+                    t.kw.get("ignore_errors")
+                        .and_then(loose_bool)
+                        .unwrap_or(false)
+                },
                 result: Value::Object(ev_res),
             });
             any_changed |= out.kind == Kind::Changed;
@@ -398,7 +402,13 @@ impl Runner {
                 .and_then(loose_bool)
                 .unwrap_or(false);
         if any_unreach {
-            h.stats.unreachable += 1;
+            if ignore_unreach {
+                // ignored unreachable hosts count as ok + ignored, not unreachable
+                h.stats.ok += 1;
+                h.stats.ignored += 1;
+            } else {
+                h.stats.unreachable += 1;
+            }
             if !ignore_unreach {
                 h.failed = true;
                 h.last_fail = Some((

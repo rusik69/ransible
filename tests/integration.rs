@@ -938,3 +938,66 @@ fn probe_fixtures_match_ansible() {
         );
     }
 }
+
+/// Full-output fixtures: `tests/fixtures/flow/NAME.yml` frozen from real Ansible by
+/// `tests/tools/freeze_flow.py`; stdout is normalised the same way on both sides.
+#[test]
+fn flow_fixtures_match_ansible() {
+    fn norm(t: &str) -> String {
+        let mut out: Vec<String> = vec![];
+        let mut skip = false;
+        let ts = regex::Regex::new(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+").unwrap();
+        let tm = regex::Regex::new(r#""(start|end|delta)": "[^"]*""#).unwrap();
+        let excerpt = regex::Regex::new(r"^\s*\d+\s{2,}\S").unwrap();
+        let caret = regex::Regex::new(r"^\s+\^ column").unwrap();
+        for l in t.split('\n') {
+            if l.starts_with("[ERROR]")
+                || l.starts_with("[WARNING]")
+                || l.starts_with("[DEPRECATION")
+            {
+                skip = true;
+                continue;
+            }
+            if skip {
+                if l.trim().is_empty() {
+                    skip = false;
+                }
+                continue;
+            }
+            if l.trim().is_empty() || excerpt.is_match(l) || caret.is_match(l) {
+                continue;
+            }
+            let l = tm.replace_all(l, "\"$1\": \"X\"");
+            let l = ts.replace_all(&l, "TS");
+            out.push(l.into_owned());
+        }
+        out.join("\n") + "\n"
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/flow");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(String::from))
+        .filter_map(|n| n.strip_suffix(".yml").map(String::from))
+        .collect();
+    names.sort();
+    for n in names {
+        let ini = if dir.join(format!("{n}.ini")).exists() {
+            format!("tests/fixtures/flow/{n}.ini")
+        } else {
+            "tests/fixtures/compat/inv_local.ini".to_string()
+        };
+        let extra = std::fs::read_to_string(dir.join(format!("{n}.args"))).unwrap_or_default();
+        let mut args: Vec<String> = vec![
+            "playbook".into(),
+            format!("tests/fixtures/flow/{n}.yml"),
+            "-i".into(),
+            ini,
+        ];
+        args.extend(extra.split_whitespace().map(String::from));
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (stdout, _) = run(&refs, &format!("/tmp/ransible-it-flow-{n}"));
+        let want = std::fs::read_to_string(dir.join(format!("{n}.expected"))).unwrap();
+        assert_eq!(norm(&stdout), want, "flow {n} differs from real Ansible");
+    }
+}

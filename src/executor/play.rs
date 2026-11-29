@@ -368,6 +368,7 @@ impl Runner {
             play_hosts,
             role_seen: seen,
             no_hosts_shown: false,
+            silent_abort: false,
         };
         // serial batches
         let total = ps.hosts.len();
@@ -411,6 +412,10 @@ impl Runner {
         }
         let ov = Map::new();
         for (bi, batch) in batches.iter().enumerate() {
+            // an aborted play (max_fail_percentage / any_errors_fatal) runs no further batches
+            if bi > 0 && batch.iter().all(|&i| ps.hosts[i].failed) {
+                break;
+            }
             if bi > 0 {
                 // each serial batch gets its own PLAY banner
                 self.banner("PLAY", &play.name);
@@ -443,6 +448,7 @@ impl Runner {
                                     play_hosts,
                                     role_seen: HashSet::new(),
                                     no_hosts_shown: false,
+                                    silent_abort: false,
                                 };
                                 let r = self.run_batch(&mut mini, &[0], role_tasks, ov);
                                 (i, mini.hosts.pop().unwrap(), r)
@@ -466,7 +472,7 @@ impl Runner {
         if !ps.hosts.is_empty() && ps.hosts.iter().all(|h| h.failed) {
             // every host failed: the rest of the playbook is not run
             self.abort.store(true, std::sync::atomic::Ordering::Relaxed);
-            if ps.no_hosts_shown {
+            if ps.no_hosts_shown && !ps.silent_abort {
                 self.emit(Event::Banner {
                     kind: "NO MORE HOSTS LEFT".into(),
                     name: String::new(),
