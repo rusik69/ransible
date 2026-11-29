@@ -1357,7 +1357,13 @@ else echo exists=0; fi"#,
 
 pub(super) fn slurp(a: &Args, ctx: &Ctx) -> Result<Res> {
     use base64::Engine;
-    let path = st_any(a, &["src", "path"]).ok_or_else(|| anyhow!("missing src"))?;
+    let path =
+        st_any(a, &["src", "path"]).ok_or_else(|| anyhow!("missing required arguments: src"))?;
+    if ctx.conn.exec(&format!("test -d {}", q(&path)))?.rc == 0 {
+        return Ok(fail(format!(
+            "Source is a directory and must be a file: {path}"
+        )));
+    }
     match ctx.conn.get_bytes(&path)? {
         Some(b) => {
             let mut r = res(false);
@@ -1369,7 +1375,7 @@ pub(super) fn slurp(a: &Args, ctx: &Ctx) -> Result<Res> {
             r.insert("source".into(), path.into());
             Ok(r)
         }
-        None => Ok(fail(format!("file not found: {path}"))),
+        None => Ok(fail(format!("File not found: {path}"))),
     }
 }
 

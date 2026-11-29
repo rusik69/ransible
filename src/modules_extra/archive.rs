@@ -1,39 +1,118 @@
 //! Built-in modules: archive.
 #![allow(unused_imports)]
 use super::*;
+use crate::modules::find_src;
 
 // ---------- assemble / archive ----------
 
 pub(super) fn assemble(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let src = st(a, "src").ok_or_else(|| anyhow!("missing src"))?;
-    let dest = st(a, "dest").ok_or_else(|| anyhow!("missing dest"))?;
-    let re = st(a, "regexp").map(|r| regex::Regex::new(&r)).transpose()?;
-    let delim = st(a, "delimiter").unwrap_or_default();
-    let names = run_sh(ctx, &format!("ls -1 {} | LC_ALL=C sort", q(&src)))?;
-    let mut out: Vec<u8> = vec![];
-    let mut first = true;
-    for f in names.stdout.lines() {
-        if let Some(r) = &re
-            && !r.is_match(f)
-        {
-            continue;
+    let src = st(a, "src").ok_or_else(|| anyhow!("missing required arguments: src"))?;
+    let dest = st(a, "dest").ok_or_else(|| anyhow!("missing required arguments: dest"))?;
+    let re = match st(a, "regexp") {
+        Some(r) => match regex::Regex::new(&r) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                return Ok(fail(format!(
+                    "Invalid Regexp ({e}) in \"{}\"",
+                    st(a, "regexp").unwrap_or_default()
+                )));
+            }
+        },
+        None => None,
+    };
+    if let Some(v) = st(a, "validate")
+        && !v.contains("%s")
+    {
+        return Ok(fail(format!("validate must contain %s: {v}")));
+    }
+    let remote = bo(a, "remote_src", true);
+    let delim = st(a, "delimiter")
+        // escape sequences such as \n are interpreted (codecs.escape_decode)
+        .map(|d| d.replace("\\n", "\n").replace("\\t", "\t"));
+    let ignore_hidden = bo(a, "ignore_hidden", false);
+    // list the fragment directory
+    let mut frags: Vec<(String, Vec<u8>)> = vec![];
+    if remote {
+        if run_sh(ctx, &format!("test -e {}", q(&src)))?.rc != 0 {
+            return Ok(fail(format!("Source ({src}) does not exist")));
         }
-        if let Some(b) = ctx
-            .conn
-            .get_bytes(&format!("{}/{f}", src.trim_end_matches('/')))?
-        {
-            if !first && !delim.is_empty() {
-                out.extend(delim.as_bytes());
-                out.push(b'\n');
+        if run_sh(ctx, &format!("test -d {}", q(&src)))?.rc != 0 {
+            return Ok(fail(format!("Source ({src}) is not a directory")));
+        }
+        let names = run_sh(ctx, &format!("ls -A1 {} | LC_ALL=C sort", q(&src)))?;
+        for f in names.stdout.lines() {
+            let path = format!("{}/{f}", src.trim_end_matches('/'));
+            if run_sh(ctx, &format!("test -f {}", q(&path)))?.rc != 0 {
+                continue;
             }
-            out.extend(&b);
-            if !b.ends_with(b"\n") && bo(a, "ignore_hidden", false) {
-                out.push(b'\n');
+            if let Some(b) = ctx.conn.get_bytes(&path)? {
+                frags.push((f.to_string(), b));
             }
-            first = false;
+        }
+    } else {
+        let dir = find_src(ctx, "files", &src)?;
+        if !dir.exists() {
+            return Ok(fail(format!("Source ({src}) does not exist")));
+        }
+        if !dir.is_dir() {
+            return Ok(fail(format!("Source ({src}) is not a directory")));
+        }
+        let mut names: Vec<_> = std::fs::read_dir(&dir)?
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        for f in names {
+            let p = dir.join(&f);
+            if p.is_file() {
+                frags.push((f, crate::vault::read_file(&p)?));
+            }
         }
     }
-    put_content(a, ctx, &dest, &out)
+    let mut out: Vec<u8> = vec![];
+    let (mut delimit_me, mut add_newline) = (false, false);
+    for (name, content) in &frags {
+        if re.as_ref().is_some_and(|r| !r.is_match(name)) {
+            continue;
+        }
+        if ignore_hidden && name.starts_with('.') {
+            continue;
+        }
+        if add_newline {
+            out.push(b'\n');
+        }
+        if delimit_me && let Some(d) = delim.as_deref().filter(|d| !d.is_empty()) {
+            out.extend(d.as_bytes());
+            if !d.ends_with('\n') {
+                out.push(b'\n');
+            }
+        }
+        out.extend(content);
+        delimit_me = true;
+        add_newline = !content.ends_with(b"\n");
+    }
+    // validate before installing
+    if let Some(v) = st(a, "validate") {
+        let tmp = format!("/tmp/ransible-assemble.{}", std::process::id());
+        ctx.conn.put(&tmp, &out, None)?;
+        let o = run_sh(ctx, &v.replace("%s", &q(&tmp)))?;
+        let _ = run_sh(ctx, &format!("rm -f {}", q(&tmp)));
+        if o.rc != 0 {
+            return Ok(fail(format!(
+                "failed to validate: rc:{} error:{}",
+                o.rc,
+                o.stderr.trim()
+            )));
+        }
+    }
+    let mut r = put_content(a, ctx, &dest, &out)?;
+    r.shift_remove("diff");
+    r.shift_remove("path");
+    if r.get("failed").and_then(|v| v.as_bool()) != Some(true) {
+        r.insert("msg".into(), "OK".into());
+        r.insert("src".into(), src.into());
+    }
+    Ok(r)
 }
 
 pub(super) fn archive(a: &Args, ctx: &Ctx) -> Result<Res> {

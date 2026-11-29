@@ -1,0 +1,118 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [assemble] ****************************************************************
+changed: [localhost]
+
+TASK [assemble] ****************************************************************
+ok: [localhost]
+
+TASK [assemble] ****************************************************************
+changed: [localhost]
+
+TASK [assemble] ****************************************************************
+changed: [localhost]
+
+TASK [assemble] ****************************************************************
+[ERROR]: Task failed: Module failed: Source (/tmp/ransible-probe/assemble/nosuch) does not exist
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/assemble.yml:19:7
+
+17     - assemble: {src: "{{ d }}/frag", dest: "{{ d }}/out3", remote_src: true, validate: "grep -q one %s", backup: ...
+18       register: a4
+19     - assemble: {src: "{{ d }}/nosuch", dest: "{{ d }}/out4"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Source (/tmp/ransible-probe/assemble/nosuch) does not exist"}
+...ignoring
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [slurp] *******************************************************************
+[ERROR]: Task failed: Module failed: File not found: /tmp/ransible-probe/assemble/nosuch: [Errno 2] No such file or directory: '/tmp/ransible-probe/assemble/nosuch'
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/assemble.yml:24:7
+
+22     - slurp: {src: "{{ d }}/out"}
+23       register: s1
+24     - slurp: {src: "{{ d }}/nosuch"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "File not found: /tmp/ransible-probe/assemble/nosuch"}
+...ignoring
+
+TASK [slurp] *******************************************************************
+[ERROR]: Task failed: Module failed: Source is a directory and must be a file: /tmp/ransible-probe/assemble/frag: [Errno 21] Is a directory: '/tmp/ransible-probe/assemble/frag'
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/assemble.yml:27:7
+
+25       register: s2
+26       ignore_errors: true
+27     - slurp: {src: "{{ d }}/frag"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Source is a directory and must be a file: /tmp/ransible-probe/assemble/frag"}
+...ignoring
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[[\"changed\", \"checksum\", \"dest\", \"failed\", \"gid\", \"group\", \"md5sum\", \"mode\", \"msg\", \"owner\", \"size\", \"src\", \"state\", \"uid\"], true, false, true, true, \"Source (/tmp/ransible-probe/assemble/nosuch) does not exist\", [\"changed\", \"content\", \"encoding\", \"failed\", \"source\"], \"base64\", \"aGlkCm9uZQp0d28KdGhyZWUK\", \"File not found: /tmp/ransible-probe/assemble/nosuch\", \"Source is a directory and must be a file: /tmp/ransible-probe/assemble/frag\"]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "out.stdout_lines": [
+        "hid",
+        "one",
+        "two",
+        "three",
+        "==",
+        "one",
+        "---",
+        "two"
+    ]
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        "changed",
+        "checksum",
+        "dest",
+        "failed",
+        "gid",
+        "group",
+        "md5sum",
+        "mode",
+        "msg",
+        "owner",
+        "size",
+        "src",
+        "state",
+        "uid"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=18   changed=9    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

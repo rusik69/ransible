@@ -1,0 +1,34 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/assemble}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}/frag", state: directory}
+    - copy: {dest: "{{ d }}/frag/01", content: "one\n"}
+    - copy: {dest: "{{ d }}/frag/02.conf", content: "two"}
+    - copy: {dest: "{{ d }}/frag/.hidden", content: "hid\n"}
+    - copy: {dest: "{{ d }}/frag/03", content: "three\n"}
+    - assemble: {src: "{{ d }}/frag", dest: "{{ d }}/out"}
+      register: a1
+    - assemble: {src: "{{ d }}/frag", dest: "{{ d }}/out"}
+      register: a2
+    - assemble: {src: "{{ d }}/frag", dest: "{{ d }}/out2", delimiter: "---", ignore_hidden: false, regexp: '^0[12]'}
+      register: a3
+    - assemble: {src: "{{ d }}/frag", dest: "{{ d }}/out3", remote_src: true, validate: "grep -q one %s", backup: true}
+      register: a4
+    - assemble: {src: "{{ d }}/nosuch", dest: "{{ d }}/out4"}
+      register: a5
+      ignore_errors: true
+    - slurp: {src: "{{ d }}/out"}
+      register: s1
+    - slurp: {src: "{{ d }}/nosuch"}
+      register: s2
+      ignore_errors: true
+    - slurp: {src: "{{ d }}/frag"}
+      register: s3
+      ignore_errors: true
+    - shell: "cat {{ d }}/out; echo ==; cat {{ d }}/out2"
+      register: out
+    - debug: msg="{{ [a1.keys() | sort | list, a1.changed, a2.changed, a3.changed, a4.changed, a5.msg | default('-'), s1.keys() | sort | list, s1.encoding, s1.content, s2.msg | default('-'), s3.msg | default('-')] | to_json }}"
+    - debug: var=out.stdout_lines
+    - debug: msg="{{ a1.keys() | sort | list }}"
