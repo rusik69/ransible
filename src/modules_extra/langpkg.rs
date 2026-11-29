@@ -128,6 +128,12 @@ pub(super) fn debconf(a: &Args, ctx: &Ctx) -> Result<Res> {
         if let Some(f) = ok_or_fail(o, "debconf-set-selections") {
             return Ok(f);
         }
+        if bo(a, "unseen", false) {
+            let _ = ctx.conn.exec_stdin(
+                "debconf-communicate",
+                format!("FSET {question} seen false\n").as_bytes(),
+            );
+        }
     }
     Ok(res(true))
 }

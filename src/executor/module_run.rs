@@ -305,7 +305,12 @@ impl Runner {
             if t.module == "setup" {
                 let stripped: Map<String, Value> = f
                     .iter()
-                    .map(|(k, v)| (k.trim_start_matches("ansible_").to_string(), v.clone()))
+                    .map(|(k, v)| {
+                        (
+                            k.strip_prefix("ansible_").unwrap_or(k).to_string(),
+                            v.clone(),
+                        )
+                    })
                     .collect();
                 h.facts
                     .insert("ansible_facts".into(), Value::Object(stripped));
@@ -315,7 +320,10 @@ impl Runner {
                     _ => Map::new(),
                 };
                 for (k, v) in &f {
-                    cur.insert(k.trim_start_matches("ansible_").to_string(), v.clone());
+                    cur.insert(
+                        k.strip_prefix("ansible_").unwrap_or(k).to_string(),
+                        v.clone(),
+                    );
                 }
                 h.facts.insert("ansible_facts".into(), Value::Object(cur));
             }

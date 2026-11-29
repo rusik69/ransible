@@ -1,0 +1,21 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [uri] *********************************************************************
+skipping: [localhost]
+
+TASK [wait_for] ****************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+skipping: [localhost]
+
+TASK [tempfile] ****************************************************************
+skipping: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[true, \"This action (uri) does not support check mode.\", \"remote module (wait_for) does not support check mode\", \"remote module (tempfile) does not support check mode\", [\"changed\", \"failed\", \"msg\", \"skipped\"]]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=3    rescued=0    ignored=0   
+

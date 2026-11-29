@@ -297,6 +297,19 @@ pub(super) fn git(a: &Args, ctx: &Ctx) -> Result<Res> {
                 "Failed to verify GPG signature of commit/tag \"{version}\""
             )));
         }
+        let allow = list(a, "gpg_allowlist");
+        if !allow.is_empty() {
+            let raw = in_repo(&format!("verify-commit --raw {}", q(&version)))?;
+            let text = format!("{}{}", raw.stdout, raw.stderr);
+            if !allow
+                .iter()
+                .any(|fp| text.contains(&format!("VALIDSIG {fp}")) || text.contains(fp.as_str()))
+            {
+                return Ok(fail(format!(
+                    "The gpg signature of \"{version}\" is not in the allowlist"
+                )));
+            }
+        }
     }
     if let Some(arch) = st(a, "archive") {
         let fmt = [
@@ -364,6 +377,14 @@ fn curl_base(a: &Args, method: &str, default_timeout: &str) -> String {
         Some("none") | Some("no") | Some("false") | Some("n") => {}
         _ => cmd += " -L",
     }
+    if bo(a, "force_basic_auth", false) {
+        cmd += " --basic";
+    }
+    if bo(a, "decompress", true) {
+        cmd += " --compressed";
+    }
+    // curl already drops credentials on cross-host redirects; the list is accepted for compatibility
+    let _ = list(a, "unredirected_headers");
     let agent = st(a, "http_agent").unwrap_or_else(|| "ansible-httpget".into());
     cmd += &format!(" -A {}", q(&agent));
     if let Some(Value::Object(h)) = a.get("headers") {
@@ -542,7 +563,13 @@ pub(super) fn get_url(a: &Args, ctx: &Ctx) -> Result<Res> {
         // conditional request: an unchanged remote file answers 304
         base += &format!(" -z {d}");
     }
-    let tmp = format!("/tmp/ransible_get_url.{}", std::process::id());
+    let tmp = format!(
+        "{}/ransible_get_url.{}",
+        st(a, "tmp_dest")
+            .unwrap_or_else(|| "/tmp".into())
+            .trim_end_matches('/'),
+        std::process::id()
+    );
     let h = http_exchange(ctx, &base, "", &url, None, Some(&tmp))?;
     let mut r = res(false);
     r.insert("url".into(), url.clone().into());

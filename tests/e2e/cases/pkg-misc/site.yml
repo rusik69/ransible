@@ -1,0 +1,17 @@
+- name: known_hosts, misc options
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - known_hosts: {name: host.example.com, key: "host.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGJ22cWtrydZb0JL+EMXonXSvfScY40juJTJO3JvDEa4", path: /tmp/kh_plain}
+      register: k1
+    - known_hosts: {name: host.example.com, key: "host.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGJ22cWtrydZb0JL+EMXonXSvfScY40juJTJO3JvDEa4", path: /tmp/kh_plain}
+      register: k2
+    - known_hosts: {name: h2.example.com, key: "h2.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGJ22cWtrydZb0JL+EMXonXSvfScY40juJTJO3JvDEa4", path: /tmp/kh_hash, hash_host: true}
+      register: k3
+    - known_hosts: {name: h2.example.com, key: "h2.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGJ22cWtrydZb0JL+EMXonXSvfScY40juJTJO3JvDEa4", path: /tmp/kh_hash, hash_host: true}
+      register: k4
+    - debug: msg="{{ k1.changed }} {{ k2.changed }} {{ k3.changed }} {{ k4.changed }}"
+    - yum_repository: {name: ext, description: Ext, baseurl: "http://x.invalid/", reposdir: /tmp, gpgcheck: false, file: extrepo}
+    - group_by: {key: "tag_{{ ansible_distribution | default('x') }}"}
+    - set_stats: {data: {a: 1}}

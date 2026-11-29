@@ -243,9 +243,15 @@ pub(super) fn pip(a: &Args, ctx: &Ctx) -> Result<Res> {
             "absent" if installed => Some(format!("{} uninstall -y {}", q(&exe), q(base))),
             "latest" => Some(format!("{} install -U {}", q(&exe), q(n))),
             "present" | "forcereinstall" if !installed || !pinned_ok => {
-                let extra = st(a, "extra_args")
+                let mut extra = st(a, "extra_args")
                     .map(|e| format!(" {e}"))
                     .unwrap_or_default();
+                if bo(a, "break_system_packages", false) {
+                    extra += " --break-system-packages";
+                }
+                if bo(a, "editable", false) {
+                    extra += " -e";
+                }
                 Some(format!("{} install{extra} {}", q(&exe), q(n)))
             }
             _ => None,
@@ -274,31 +280,109 @@ pub(super) fn pip(a: &Args, ctx: &Ctx) -> Result<Res> {
     Ok(res(changed))
 }
 
-pub(super) fn package_facts(ctx: &Ctx) -> Result<Res> {
-    let (cmd, mgr) = if ctx.conn.exec("command -v dpkg-query")?.rc == 0 {
-        (
-            "dpkg-query -W -f='${Package}\\t${Version}\\t${Architecture}\\n'",
-            "apt",
-        )
-    } else {
-        (
-            "rpm -qa --qf '%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\n'",
-            "rpm",
-        )
-    };
-    let o = ctx.conn.exec(cmd)?;
-    let mut pk: Map<String, Value> = Map::new();
-    for l in o.stdout.lines() {
-        let f: Vec<&str> = l.split('\t').collect();
-        if f.len() < 3 {
-            continue;
+pub(super) fn package_facts(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let want = {
+        let l = list(a, "manager");
+        if l.is_empty() {
+            vec!["auto".to_string()]
+        } else {
+            l
         }
-        let e = json!({"name": f[0], "version": f[1], "arch": f[2], "source": mgr});
-        pk.entry(f[0].to_string())
+    };
+    let have = |bin: &str| {
+        ctx.conn
+            .exec(&format!("command -v {bin}"))
+            .map(|o| o.rc == 0)
+            .unwrap_or(false)
+    };
+    let mut mgrs: Vec<&str> = vec![];
+    for m in ["apt", "rpm", "pacman", "apk"] {
+        let bin = match m {
+            "apt" => "dpkg-query",
+            "rpm" => "rpm",
+            "pacman" => "pacman",
+            _ => "apk",
+        };
+        let asked = want.iter().any(|w| w == m);
+        if asked || (want.iter().any(|w| w == "auto") && have(bin) && mgrs.is_empty()) {
+            if have(bin) {
+                mgrs.push(m);
+            } else if asked {
+                return Ok(fail(format!(
+                    "Could not find a package manager for '{m}' on this host"
+                )));
+            }
+        }
+    }
+    if mgrs.is_empty() {
+        return Ok(fail(
+            "Could not detect a supported package manager from the following list: ['rpm', 'apk', 'apt', 'pkg_info', 'pacman', 'portage'], or the required Python library is not installed. Check warnings for details.",
+        ));
+    }
+    let mut pk: Map<String, Value> = Map::new();
+    let mut push = |name: &str, e: Value| {
+        pk.entry(name.to_string())
             .or_insert_with(|| json!([]))
             .as_array_mut()
             .unwrap()
             .push(e);
+    };
+    for mgr in mgrs {
+        match mgr {
+            "apt" => {
+                let o = ctx.conn.exec("dpkg-query -W -f='${Package}\\t${Version}\\t${Architecture}\\t${Section}\\t${Maintainer}\\t${Status}\\n'")?;
+                for l in o.stdout.lines() {
+                    let f: Vec<&str> = l.split('\t').collect();
+                    if f.len() < 6 || !f[5].ends_with("installed") {
+                        continue;
+                    }
+                    push(
+                        f[0],
+                        json!({"name": f[0], "version": f[1], "arch": f[2], "category": f[3], "origin": f[4], "source": "apt"}),
+                    );
+                }
+            }
+            "rpm" => {
+                let o = ctx.conn.exec(
+                    "rpm -qa --qf '%{NAME}\\t%{VERSION}\\t%{RELEASE}\\t%{EPOCH}\\t%{ARCH}\\n'",
+                )?;
+                for l in o.stdout.lines() {
+                    let f: Vec<&str> = l.split('\t').collect();
+                    if f.len() < 5 {
+                        continue;
+                    }
+                    let epoch = if f[3] == "(none)" {
+                        Value::Null
+                    } else {
+                        f[3].parse::<i64>().map(Value::from).unwrap_or(Value::Null)
+                    };
+                    push(
+                        f[0],
+                        json!({"name": f[0], "version": f[1], "release": f[2], "epoch": epoch, "arch": f[4], "source": "rpm"}),
+                    );
+                }
+            }
+            "pacman" => {
+                let o = ctx.conn.exec("pacman -Q")?;
+                for l in o.stdout.lines() {
+                    let mut it = l.split_whitespace();
+                    if let (Some(n), Some(v)) = (it.next(), it.next()) {
+                        push(n, json!({"name": n, "version": v, "source": "pacman"}));
+                    }
+                }
+            }
+            _ => {
+                let o = ctx.conn.exec("apk info -v")?;
+                for l in o.stdout.lines() {
+                    if let Some((n, v)) = l.rsplit_once('-').and_then(|(rest, rel)| {
+                        rest.rsplit_once('-')
+                            .map(|(n, ver)| (n, format!("{ver}-{rel}")))
+                    }) {
+                        push(n, json!({"name": n, "version": v, "source": "apk"}));
+                    }
+                }
+            }
+        }
     }
     let mut f = Map::new();
     f.insert("packages".into(), Value::Object(pk));
@@ -308,74 +392,194 @@ pub(super) fn package_facts(ctx: &Ctx) -> Result<Res> {
 }
 
 pub(super) fn deb822_repository(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let name = st(a, "name").ok_or_else(|| anyhow!("missing name"))?;
-    let path = format!("/etc/apt/sources.list.d/{name}.sources");
-    if st(a, "state").as_deref() == Some("absent") {
-        let ex = ctx.conn.exec(&format!("test -e {}", q(&path)))?.rc == 0;
-        if ex && !ctx.check {
-            ctx.conn.exec(&format!("rm -f {}", q(&path)))?;
-        }
-        return Ok(res(ex));
-    }
-    let join = |k: &str| list(a, k).join(" ");
-    let mut text = String::new();
-    let types = if list(a, "types").is_empty() {
-        "deb".to_string()
+    let name = st(a, "name").ok_or_else(|| anyhow!("missing required arguments: name"))?;
+    let legacy: String = name
+        .to_lowercase()
+        .split(|c: char| c == '_' || c.is_whitespace())
+        .collect::<Vec<_>>()
+        .join("-")
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+        .collect();
+    let dir = "/etc/apt/sources.list.d";
+    let slug = if ctx
+        .conn
+        .exec(&format!("test -e {dir}/{legacy}.sources"))?
+        .rc
+        == 0
+    {
+        legacy
     } else {
-        join("types")
+        name.replace(' ', "-")
     };
-    text.push_str(&format!("Types: {types}\n"));
-    let mut put = |k: &str, v: String| {
-        if !v.is_empty() {
-            text.push_str(&format!("{k}: {v}\n"));
+    let dest = format!("{dir}/{slug}.sources");
+    let key_base = format!("/etc/apt/keyrings/{slug}");
+    if st(a, "state").as_deref() == Some("absent") {
+        let mut changed = false;
+        let mut key_file = format!("{key_base}.gpg");
+        for f in [
+            dest.clone(),
+            format!("{key_base}.asc"),
+            format!("{key_base}.gpg"),
+        ] {
+            if ctx.conn.exec(&format!("test -e {}", q(&f)))?.rc == 0 {
+                changed = true;
+                if !ctx.check {
+                    ctx.conn.exec(&format!("rm -f {}", q(&f)))?;
+                }
+            }
         }
-    };
-    put("URIs", join("uris"));
-    put("Suites", join("suites"));
-    put("Components", join("components"));
-    put("Architectures", join("architectures"));
-    if !bo(a, "enabled", true) {
-        put("Enabled", "no".into());
+        if !changed || key_file.is_empty() {
+            key_file = format!("{key_base}.gpg");
+        }
+        let mut r = res(changed);
+        r.insert("repo".into(), Value::Null);
+        r.insert("dest".into(), dest.into());
+        r.insert("key_filename".into(), key_file.into());
+        return Ok(r);
     }
     let mut changed = false;
-    if let Some(sb) = st(a, "signed_by") {
-        let keyfile = if sb.starts_with("http://") || sb.starts_with("https://") {
-            let kf = format!("/etc/apt/keyrings/{name}.asc");
-            let have = ctx.conn.exec(&format!("test -s {}", q(&kf)))?.rc == 0;
-            if !have {
-                changed = true;
-                if !ctx.check {
-                    let o = ctx.conn.exec(&format!(
-                        "mkdir -p /etc/apt/keyrings && curl -fsSL -o {} {}",
-                        q(&kf),
-                        q(&sb)
-                    ))?;
-                    if o.rc != 0 {
-                        return Ok(fail(format!("failed to fetch key: {}", o.stderr.trim())));
+    let mut key_filename: Option<String> = None;
+    // field name -> value, sorted by option name like Ansible does
+    let mut fields: std::collections::BTreeMap<String, String> = Default::default();
+    let title = |k: &str| -> String {
+        match k {
+            "name" => "X-Repolib-Name".into(),
+            "uris" => "URIs".into(),
+            _ => k
+                .split('_')
+                .map(|w| {
+                    let mut c = w.chars();
+                    c.next()
+                        .map(|f| f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase())
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+                .join("-"),
+        }
+    };
+    let mut keys: Vec<&String> = a.keys().collect();
+    keys.sort();
+    let mut ordered: Vec<(String, String)> = vec![];
+    let params: Vec<String> = [
+        "allow_downgrade_to_insecure",
+        "allow_insecure",
+        "allow_weak",
+        "architectures",
+        "by_hash",
+        "check_date",
+        "check_valid_until",
+        "components",
+        "date_max_future",
+        "enabled",
+        "exclude",
+        "include",
+        "inrelease_path",
+        "languages",
+        "name",
+        "pdiffs",
+        "signed_by",
+        "suites",
+        "targets",
+        "trusted",
+        "types",
+        "uris",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    for k in &params {
+        let v = match a.get(k) {
+            Some(v) if !v.is_null() => v.clone(),
+            None if k == "types" => json!(["deb"]),
+            _ => continue,
+        };
+        let mut text = match &v {
+            Value::Bool(b) => (if *b { "yes" } else { "no" }).to_string(),
+            Value::Array(l) => l
+                .iter()
+                .map(|x| {
+                    x.as_str()
+                        .map(String::from)
+                        .unwrap_or_else(|| x.to_string())
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+            Value::String(t) => t.clone(),
+            o => o.to_string(),
+        };
+        if k == "types" && !matches!(&v, Value::Array(_) | Value::String(_)) {
+            continue;
+        }
+        if k == "signed_by" {
+            // existing file, URL / inline key, or a plain key id passed through
+            if ctx.conn.exec(&format!("test -f {}", q(&text)))?.rc == 0 {
+                key_filename = Some(text.clone());
+            } else if text.starts_with("http://") || text.starts_with("https://") {
+                let o = ctx.conn.exec(&format!("curl -fsSL {}", q(&text)))?;
+                if o.rc != 0 {
+                    return Ok(fail("Could not fetch signed_by key."));
+                }
+                let armored = o.stdout.contains("-----BEGIN PGP PUBLIC KEY BLOCK-----");
+                let kf = format!("{key_base}.{}", if armored { "asc" } else { "gpg" });
+                let have = ctx.conn.get_bytes(&kf)?;
+                if have.as_deref() != Some(o.stdout.as_bytes()) {
+                    changed = true;
+                    if !ctx.check {
+                        ctx.conn
+                            .exec("mkdir -p /etc/apt/keyrings && chmod 0755 /etc/apt/keyrings")?;
+                        ctx.conn.put(&kf, o.stdout.as_bytes(), Some("644"))?;
                     }
                 }
-            }
-            kf
-        } else if sb.contains("BEGIN PGP") {
-            let kf = format!("/etc/apt/keyrings/{name}.asc");
-            let cur = ctx.conn.get_bytes(&kf)?;
-            if cur.as_deref() != Some(sb.as_bytes()) {
-                changed = true;
-                if !ctx.check {
-                    ctx.conn.exec("mkdir -p /etc/apt/keyrings")?;
-                    ctx.conn.put(&kf, sb.as_bytes(), Some("644"))?;
+                key_filename = Some(kf.clone());
+                text = kf;
+            } else if text.contains("BEGIN PGP") {
+                let kf = format!("{key_base}.asc");
+                if ctx.conn.get_bytes(&kf)?.as_deref() != Some(text.as_bytes()) {
+                    changed = true;
+                    if !ctx.check {
+                        ctx.conn
+                            .exec("mkdir -p /etc/apt/keyrings && chmod 0755 /etc/apt/keyrings")?;
+                        ctx.conn.put(&kf, text.as_bytes(), Some("644"))?;
+                    }
                 }
+                key_filename = Some(kf.clone());
+                text = kf;
             }
-            kf
-        } else {
-            sb
-        };
-        text.push_str(&format!("Signed-By: {keyfile}\n"));
+        }
+        if text.contains('\n') {
+            text = format!(
+                "\n{}",
+                text.trim()
+                    .lines()
+                    .map(|l| {
+                        let l = l.trim();
+                        format!("    {}", if l.is_empty() { "." } else { l })
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+        }
+        ordered.push((title(k), text));
     }
-    let mut r = put_content(&Map::new(), ctx, &path, text.as_bytes())?;
-    if changed {
-        r.insert("changed".into(), true.into());
+    let _ = &mut fields;
+    let repo: String = ordered.iter().map(|(k, v)| format!("{k}: {v}\n")).collect();
+    let mode = st(a, "mode").unwrap_or_else(|| "0644".into());
+    let cur = ctx.conn.get_bytes(&dest)?;
+    if cur.as_deref() != Some(repo.as_bytes()) {
+        changed = true;
+        if !ctx.check {
+            ctx.conn
+                .put(&dest, repo.as_bytes(), Some(mode.trim_start_matches('0')))?;
+        }
     }
+    let mut r = res(changed);
+    r.insert("repo".into(), repo.into());
+    r.insert("dest".into(), dest.into());
+    r.insert(
+        "key_filename".into(),
+        key_filename.map(Value::from).unwrap_or(Value::Null),
+    );
     Ok(r)
 }
 
@@ -423,12 +627,41 @@ pub(super) fn apt_key(a: &Args, ctx: &Ctx) -> Result<Res> {
     if ctx.check {
         return Ok(res(true));
     }
-    let o = match (data, url) {
-        (Some(d), _) => ctx.conn.exec_stdin("apt-key add -", d.as_bytes())?,
-        (None, Some(u)) => ctx
-            .conn
-            .exec(&format!("curl -fsSL {} | apt-key add -", q(&u)))?,
-        _ => return Ok(fail("one of data or url required")),
+    if st(a, "state").as_deref() == Some("absent") {
+        if id.is_empty() {
+            return Ok(fail("missing required arguments: id"));
+        }
+        let o = ctx.conn.exec(&format!("apt-key del {}", q(&id)))?;
+        return Ok(if o.rc != 0 {
+            fail(o.stderr.trim().to_string())
+        } else {
+            res(true)
+        });
+    }
+    // keyring: import into a dedicated keyring file instead of the global trusted.gpg
+    let add = match st(a, "keyring") {
+        Some(k) => format!("gpg --no-default-keyring --keyring {} --import", q(&k)),
+        None => "apt-key add -".to_string(),
+    };
+    if let Some(ks) = st(a, "keyserver")
+        && !id.is_empty()
+    {
+        let o = ctx.conn.exec(&format!(
+            "apt-key adv --keyserver {} --recv {}",
+            q(&ks),
+            q(&id)
+        ))?;
+        return Ok(if o.rc != 0 {
+            fail(o.stderr.trim().to_string())
+        } else {
+            res(true)
+        });
+    }
+    let o = match (data, url, st(a, "file")) {
+        (Some(d), _, _) => ctx.conn.exec_stdin(&add, d.as_bytes())?,
+        (None, Some(u), _) => ctx.conn.exec(&format!("curl -fsSL {} | {add}", q(&u)))?,
+        (None, None, Some(f)) => ctx.conn.exec(&format!("cat {} | {add}", q(&f)))?,
+        _ => return Ok(fail("one of data, file, url or keyserver required")),
     };
     if o.rc != 0 {
         return Ok(fail(o.stderr.trim().to_string()));
@@ -494,6 +727,7 @@ fn apt_inner(a: &Args, ctx: &Ctx) -> Result<Res> {
         if bo(a, "force", false) {
             cmd += " --force-yes";
         }
+        let _ = bo(a, "force_apt_get", false); // apt-get is always the backend
         if bo(a, "allow_change_held_packages", false) {
             cmd += " --allow-change-held-packages";
         }

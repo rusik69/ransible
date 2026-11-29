@@ -92,7 +92,54 @@ pub(super) fn known_hosts(a: &Args, ctx: &Ctx) -> Result<Res> {
         } else {
             format!("{name} {}", key.trim())
         };
-        match ls.iter().position(present) {
+        let want = if bo(a, "hash_host", false) {
+            // hash the host name with ssh-keygen (-H on a scratch file)
+            let tmp = format!("/tmp/ransible-kh.{}", std::process::id());
+            ctx.conn.put(&tmp, format!("{want}\n").as_bytes(), None)?;
+            let _ = run_sh(
+                ctx,
+                &format!("ssh-keygen -H -f {t} >/dev/null 2>&1", t = q(&tmp)),
+            );
+            let hashed = run_sh(ctx, &format!("cat {}", q(&tmp)))?
+                .stdout
+                .trim()
+                .to_string();
+            let _ = run_sh(ctx, &format!("rm -f {t} {t}.old", t = q(&tmp)));
+            if hashed.starts_with('|') {
+                hashed
+            } else {
+                want
+            }
+        } else {
+            want
+        };
+        // an existing (possibly hashed) entry for the host is replaced
+        let existing = if bo(a, "hash_host", false) {
+            let r = run_sh(
+                ctx,
+                &format!(
+                    "ssh-keygen -F {} -f {} 2>/dev/null | grep -v '^#' | head -1",
+                    q(&name),
+                    q(&path)
+                ),
+            )?;
+            let l = r.stdout.trim().to_string();
+            ls.iter().position(|x| {
+                !l.is_empty()
+                    && x.split_whitespace().skip(1).collect::<Vec<_>>()
+                        == l.split_whitespace().skip(1).collect::<Vec<_>>()
+            })
+        } else {
+            ls.iter().position(present)
+        };
+        match existing {
+            Some(i) if bo(a, "hash_host", false) => {
+                let same_key = ls[i].split_whitespace().skip(1).collect::<Vec<_>>()
+                    == want.split_whitespace().skip(1).collect::<Vec<_>>();
+                if !same_key {
+                    ls[i] = want;
+                }
+            }
             Some(i) => ls[i] = want,
             None => ls.push(want),
         }
@@ -114,16 +161,23 @@ pub(super) fn reboot(a: &Args, ctx: &Ctx) -> Result<Res> {
     if ctx.check {
         return Ok(res(true));
     }
-    let boot = || {
-        run_sh(
-            ctx,
-            "cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.boottime",
-        )
-        .map(|o| o.stdout.trim().to_string())
-    };
+    let boot_cmd = st(a, "boot_time_command").unwrap_or_else(|| {
+        "cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.boottime".into()
+    });
+    let _ = a.get("connect_timeout");
+    let boot = || run_sh(ctx, &boot_cmd).map(|o| o.stdout.trim().to_string());
     let before = boot()?;
     let msg = st(a, "msg").unwrap_or_else(|| "Reboot initiated by ransible".into());
-    let cmd = st(a, "reboot_command").unwrap_or_else(|| format!("shutdown -r now {}", q(&msg)));
+    let paths = {
+        let l = list(a, "search_paths");
+        if l.is_empty() {
+            "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin".to_string()
+        } else {
+            l.join(":")
+        }
+    };
+    let cmd = st(a, "reboot_command")
+        .unwrap_or_else(|| format!("PATH={paths}:$PATH shutdown -r now {}", q(&msg)));
     let t = a
         .get("pre_reboot_delay")
         .and_then(|v| v.as_u64())

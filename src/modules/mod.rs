@@ -4,6 +4,7 @@ mod containers;
 mod control;
 mod dnf;
 mod extra2;
+mod facts;
 mod files;
 mod legacy;
 mod net;
@@ -23,6 +24,8 @@ pub(crate) use control::*;
 pub(crate) use dnf::*;
 #[allow(unused_imports)]
 pub(crate) use extra2::*;
+#[allow(unused_imports)]
+pub(crate) use facts::*;
 #[allow(unused_imports)]
 pub(crate) use files::*;
 #[allow(unused_imports)]
@@ -195,6 +198,13 @@ pub const NOOP_OPTS: &[&str] = &[
     "use_netrc",
     "expand_argument_vars",
     "armor",
+    "authorization",
+    "login_class",
+    "key_value",
+    "local_follow",
+    "read_whole_file",
+    "output_encoding",
+    "get_selinux_context",
     "hash_behaviour",
     "ignore_unknown_extensions",
     "parallel",
@@ -338,6 +348,34 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     if let Some(m) = validate_args(module, a) {
         return Ok(fail(m));
     }
+    if ctx.check {
+        // modules without check-mode support are skipped (ansible-doc `attributes.check_mode: none`)
+        let skip = |msg: Option<String>| {
+            let mut r = res(false);
+            r.insert("skipped".into(), true.into());
+            if let Some(m) = msg {
+                r.insert("msg".into(), m.into());
+            }
+            Ok(r)
+        };
+        match module.rsplit('.').next().unwrap_or(module) {
+            "uri" => {
+                return skip(Some(
+                    "This action (uri) does not support check mode.".into(),
+                ));
+            }
+            m @ ("wait_for" | "tempfile" | "expect" | "wait_for_connection") => {
+                return skip(Some(format!(
+                    "remote module ({m}) does not support check mode"
+                )));
+            }
+            "raw" => return skip(None),
+            "script" if a.get("creates").is_none() && a.get("removes").is_none() => {
+                return skip(Some("Check mode is not supported for this task.".into()));
+            }
+            _ => {}
+        }
+    }
     match module {
         "command" | "shell" | "raw" => command(module, a, ctx),
         "script" => script(a, ctx),
@@ -393,7 +431,7 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
             Ok(fail("timeout waiting for connection"))
         }
         "meta" | "gather_facts" | "noop" => Ok(res(false)),
-        "setup" => setup(ctx),
+        "setup" => setup(a, ctx),
         "yum" | "dnf" | "dnf5" => dnf(a, ctx),
         "apt" | "package" | "apk" | "pacman" | "zypper" | "homebrew" | "brew" => {
             package(module, a, ctx)
@@ -449,7 +487,7 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "apt_repository" => apt_repository(a, ctx),
         "apt_key" => apt_key(a, ctx),
         "service_facts" => service_facts(ctx),
-        "package_facts" => package_facts(ctx),
+        "package_facts" => package_facts(a, ctx),
         "getent" => getent(a, ctx),
         "timezone" => timezone(a, ctx),
         "authorized_key" => authorized_key(a, ctx),

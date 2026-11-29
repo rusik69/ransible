@@ -148,7 +148,24 @@ pub(super) fn wait_for(a: &Args, ctx: &Ctx) -> Result<Res> {
                 return Ok(!connected);
             }
             if state == "drained" {
-                return Ok(!connected);
+                if !connected {
+                    return Ok(true);
+                }
+                // no remaining connections in the active states (minus excluded peers)
+                let states = {
+                    let l = list(a, "active_connection_states");
+                    if l.is_empty() {
+                        "ESTABLISHED FIN_WAIT1 FIN_WAIT2 SYN_RECV SYN_SENT TIME_WAIT".to_string()
+                    } else {
+                        l.join(" ")
+                    }
+                };
+                let excl = list(a, "exclude_hosts").join("|");
+                let o = ctx.conn.exec(&format!(
+                    "ss -tan 2>/dev/null | awk -v p=':{port}$' -v s=' {states} ' -v x={x} 'NR>1 && $4 ~ p && index(s, \" \" $1 \" \") && !(x != \"\" && $5 ~ (\"^(\" x \"):\")) {{c++}} END{{print c+0}}'",
+                    x = q(&excl)
+                ))?;
+                return Ok(o.stdout.trim() == "0");
             }
             if !connected {
                 return Ok(false);

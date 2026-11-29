@@ -1,0 +1,17 @@
+- hosts: localhost
+  gather_facts: false
+  environment: {A: play, B: play, C: "{{ 'tpl' }}"}
+  tasks:
+    - shell: echo "$A $B $C $D"
+      register: r1
+    - block:
+        - shell: echo "$A $B $C $D"
+          register: r2
+        - shell: echo "$A $B $C $D"
+          environment: {A: task}
+          register: r3
+      environment: {B: block, D: block}
+    - shell: echo "$A $B $C $D"
+      environment: [{A: l1}, {B: l2}]
+      register: r4
+    - debug: msg="{{ [r1.stdout, r2.stdout, r3.stdout, r4.stdout] }}"

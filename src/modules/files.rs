@@ -622,18 +622,33 @@ pub(super) fn file(a: &Args, ctx: &Ctx) -> Result<Res> {
         "touch" => {
             // times: `preserve` (default for existing files with times given), `now`, or a
             // `YYYYMMDDHHMM[.SS]` / `YYYY-MM-DD HH:MM:SS` stamp
-            let stamp = |v: Option<String>| -> Option<String> {
+            let stamp = |v: Option<String>, fmt: Option<String>| -> Option<String> {
                 let v = v?;
                 match v.as_str() {
                     "preserve" => None,
                     "now" => Some(String::new()),
+                    t if fmt.is_some() => {
+                        // strptime-style format given: let python on the target normalise it
+                        let o = ctx
+                            .conn
+                            .exec(&format!(
+                                "python3 -c 'import sys,time;print(time.strftime(\"%Y%m%d%H%M.%S\",time.strptime(sys.argv[1],sys.argv[2])))' {} {}",
+                                q(t),
+                                q(fmt.as_deref().unwrap_or(""))
+                            ))
+                            .ok()?;
+                        Some(format!("-t {}", q(o.stdout.trim())))
+                    }
                     t if t.contains('-') || t.contains(':') => Some(format!("-d {}", q(t))),
                     t => Some(format!("-t {}", q(t))),
                 }
             };
             let (mt, at) = (
-                stamp(st(a, "modification_time")),
-                stamp(st(a, "access_time")),
+                stamp(
+                    st(a, "modification_time"),
+                    st(a, "modification_time_format"),
+                ),
+                stamp(st(a, "access_time"), st(a, "access_time_format")),
             );
             changed = true;
             if !ctx.check {
@@ -1594,9 +1609,17 @@ pub(super) fn unarchive(a: &Args, ctx: &Ctx) -> Result<Res> {
             .iter()
             .map(|e| format!(" -x {}", q(e)))
             .collect();
-        format!("unzip -o -q {} -d {}{ex}", q(&path), q(&dest))
+        let inc: String = list(a, "include")
+            .iter()
+            .map(|e| format!(" {}", q(e)))
+            .collect();
+        format!("unzip -o -q {} {inc} -d {}{ex}", q(&path), q(&dest))
     } else {
-        format!("tar -x{flag}f {} -C {} {strip}", q(&path), q(&dest))
+        let inc: String = list(a, "include")
+            .iter()
+            .map(|e| format!(" {}", q(e)))
+            .collect();
+        format!("tar -x{flag}f {} -C {} {strip}{inc}", q(&path), q(&dest))
     };
     let o = ctx.conn.exec(&cmd)?;
     cleanup(&downloaded);

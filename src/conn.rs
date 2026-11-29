@@ -135,7 +135,8 @@ impl Conn {
     fn wrap(&self, cmd: &str, use_become: bool) -> String {
         let mut full = String::new();
         for (k, v) in &self.env {
-            full.push_str(&format!("{k}={} ", shell_quote(v)));
+            // exported (not a command prefix) so `$VAR` inside the command itself sees it
+            full.push_str(&format!("export {k}={}; ", shell_quote(v)));
         }
         full.push_str(cmd);
         match (&self.become_user, use_become) {

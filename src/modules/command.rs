@@ -176,6 +176,27 @@ pub(super) fn command(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
             "msg".into(),
             "Command would have run if not in check mode".into(),
         );
+        r.insert("rc".into(), 0.into());
+        r.insert("stdout".into(), "".into());
+        r.insert("stderr".into(), "".into());
+        r.insert(
+            "cmd".into(),
+            if module == "command" {
+                Value::Array(
+                    split_args(&cmdline_raw(a))
+                        .into_iter()
+                        .map(Value::String)
+                        .collect(),
+                )
+            } else {
+                Value::String(cmdline_raw(a))
+            },
+        );
+        for k in ["start", "end", "delta"] {
+            r.insert(k.into(), Value::Null);
+        }
+        r.insert("stdout_lines".into(), Value::Array(vec![]));
+        r.insert("stderr_lines".into(), Value::Array(vec![]));
         return Ok(r);
     }
     if let Some(d) = st(a, "chdir")

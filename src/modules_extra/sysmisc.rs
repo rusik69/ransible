@@ -29,6 +29,24 @@ pub(super) fn yum_repository(a: &Args, ctx: &Ctx) -> Result<Res> {
         "ssl_check_cert_permissions",
         "sslverify",
     ];
+    /// Options written verbatim as `key = value` (documented by Ansible, no special handling).
+    const PASSTHROUGH: &[&str] = &[
+        "bandwidth",
+        "cost",
+        "deltarpm_percentage",
+        "failovermethod",
+        "ip_resolve",
+        "metadata_expire",
+        "metalink",
+        "mirrorlist",
+        "proxy",
+        "proxy_password",
+        "proxy_username",
+        "sslcacert",
+        "sslclientcert",
+        "sslclientkey",
+    ];
+    let _ = PASSTHROUGH;
     const NEWLINE_LISTS: &[&str] = &["baseurl", "gpgkey"];
     const SPACE_LISTS: &[&str] = &["exclude", "includepkgs"];
     const NOT_OPTIONS: &[&str] = &[

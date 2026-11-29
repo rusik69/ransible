@@ -172,6 +172,20 @@ impl Runner {
                     .collect(),
             ),
         );
+        let role_list = |_: ()| {
+            Value::Array(
+                env.play
+                    .roles
+                    .iter()
+                    .map(|r| Value::from(r.name.clone()))
+                    .collect(),
+            )
+        };
+        v.insert("ansible_play_role_names".into(), role_list(()));
+        v.entry("ansible_role_names")
+            .or_insert_with(|| role_list(()));
+        v.entry("ansible_dependent_role_names")
+            .or_insert_with(|| Value::Array(vec![]));
         v.insert(
             "ansible_verbosity".into(),
             (self.opts.verbose as u64).into(),

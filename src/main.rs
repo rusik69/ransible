@@ -1199,6 +1199,15 @@ fn run() -> Result<i32> {
                 println!("\nplaybook: {}", pbs[0].display());
                 return Ok(0);
             }
+            // like Ansible, a task naming a module that cannot exist in ansible.builtin aborts
+            // before anything runs (other collections may be provided by the user's environment)
+            if let Some(e) = playbook::syntax_errors(&plays)
+                .into_iter()
+                .find(|e| e.contains("'ansible.builtin.") || e.contains("'ansible.legacy."))
+            {
+                eprintln!("[ERROR]: {e}");
+                return Ok(4);
+            }
             if list_tasks || list_hosts || list_tags {
                 println!("\nplaybook: {}", pbs[0].display());
             }

@@ -71,6 +71,10 @@ pub(super) fn subversion(a: &Args, ctx: &Ctx) -> Result<Res> {
         let o = sh(&format!("{svn} info {p} | sed -n 's/^Revision: //p'"))?;
         Ok(o.stdout.trim().to_string())
     };
+    let info_url = |p: &str| -> Result<String> {
+        let o = sh(&format!("{svn} info {p} | sed -n 's/^URL: //p'"))?;
+        Ok(o.stdout.trim().to_string())
+    };
     let mut r;
     if sh(&format!("test -d {d}/.svn"))?.rc != 0 {
         if ctx.check {
@@ -78,9 +82,12 @@ pub(super) fn subversion(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         let sub = if export {
             if force { "export --force" } else { "export" }
+        } else if bo(a, "in_place", false) {
+            "checkout --force"
         } else {
             "checkout"
         };
+
         let o = sh(&format!("{svn} {sub} -r {} {} {d}", q(&rev), q(&repo)))?;
         if o.rc != 0 {
             return Ok(fail(format!("{}{}", o.stdout.trim(), o.stderr.trim())));
@@ -95,7 +102,12 @@ pub(super) fn subversion(a: &Args, ctx: &Ctx) -> Result<Res> {
         if ctx.check {
             return Ok(res(false));
         }
-        let o = sh(&format!("{svn} update -r {} {d}", q(&rev)))?;
+        let verb = if bo(a, "switch", true) && info_url(&d)? != repo {
+            format!("switch {} ", q(&repo))
+        } else {
+            "update ".to_string()
+        };
+        let o = sh(&format!("{svn} {verb}-r {} {d}", q(&rev)))?;
         if o.rc != 0 {
             return Ok(fail(format!("{}{}", o.stdout.trim(), o.stderr.trim())));
         }

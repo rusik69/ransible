@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: echo hi
+      register: a
+    - shell: echo hi
+      register: b
+    - raw: echo hi
+      register: c
+    - script: /bin/echo
+      register: d
+    - debug: msg="{{ [a.skipped, a.msg, a.cmd, a.rc, a.stdout_lines, a.start, b.cmd, b.msg, c.skipped, c.keys() | sort | list, d.msg, d.keys() | sort | list] | to_json }}"

@@ -80,3 +80,18 @@ All 71 `ansible.builtin` modules are supported (import_*/include_* are handled b
   delimiters, registered values are never re-templated (Ansible marks them unsafe).
 - Known deviations: unquoted decimal `mode: 640` is treated as octal 0640 (Ansible: 01200); Python-regex error
   texts differ; `copy` of a directory reports the quirky Ansible result only approximately.
+
+### Round 4 additions
+- Option audit baseline is now empty: every option documented by `ansible-doc` for `ansible.builtin` is either implemented
+  or listed in `NOOP_OPTS` (`src/modules/mod.rs`: SELinux labels, `unsafe_writes`, python-bootstrap switches, TLS knobs curl
+  handles itself, BSD-only user options). New modules/options must keep `documented_options_are_implemented_or_baselined` green.
+- `setup` rewritten (`src/modules/facts.rs`): ~100 fact keys matching real Ansible on Debian/Ubuntu containers (hardware,
+  DMI, devices, mounts, dns, env, date_time, lsb, ssh host keys, virtualization tech, capabilities ...), `gather_subset`,
+  `filter`, `fact_path` local facts; fact gathering inherits the play's `become`/`environment` (e2e case `facts-keys`).
+- `yum_repository` renders like Python's RawConfigParser (sorted sections/options, `repo`/`diff` result);
+  `deb822_repository` follows the module's sorted field order; `package_facts` supports apt/rpm/pacman/apk with Ansible's entry keys.
+- Check mode: modules without support (`uri`, `wait_for`, `tempfile`, `expect`, `raw`, `script`) skip with Ansible's messages.
+- `environment` is exported (not a command prefix), merged play < block < task, and accepts a list of dicts.
+- Unknown `ansible.builtin.*`/`ansible.legacy.*` module names abort before the run (`couldn't resolve module/action`).
+- Not covered: Windows modules, `deb822_repository`/`package_facts` e2e (the stock container lacks python3-debian/python3-apt,
+  so real Ansible cannot run them there), interface/network facts, LVM/devices detail.

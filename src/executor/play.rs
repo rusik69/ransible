@@ -112,11 +112,35 @@ impl Runner {
     ) -> Result<()> {
         let play = ps.play;
         if play.gather_facts {
+            // fact gathering runs with the play's privilege escalation and environment
+            let mut kw = Map::new();
+            for k in [
+                "become",
+                "become_user",
+                "become_method",
+                "become_flags",
+                "environment",
+                "remote_user",
+                "connection",
+                "timeout",
+                "module_defaults",
+            ] {
+                if let Some(v) = play.kw.get(k) {
+                    kw.insert(k.to_string(), v.clone());
+                }
+            }
+            let mut args = Map::new();
+            for k in ["gather_subset", "gather_timeout", "fact_path"] {
+                if let Some(v) = play.kw.get(k) {
+                    args.insert(k.to_string(), v.clone());
+                }
+            }
             let t = Task {
                 name: Some("Gathering Facts".into()),
                 module: "setup".into(),
-                args: json!({}),
+                args: Value::Object(args),
                 dir: play.dir.clone(),
+                kw,
                 ..Default::default()
             };
             let act = self.active(ps, batch);

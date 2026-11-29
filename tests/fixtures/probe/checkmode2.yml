@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - uri: {url: "http://127.0.0.1:1/"}
+      register: a
+    - wait_for: {timeout: 1}
+      register: b
+    - tempfile: {state: file}
+      register: c
+    - debug: msg="{{ [a.skipped, a.msg, b.msg, c.msg, a.keys() | sort | list] | to_json }}"

@@ -1,0 +1,28 @@
+- name: fact key coverage
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - copy:
+        dest: /tmp/factkeys
+        content: "{{ ansible_facts.keys() | sort | join('\n') }}\n"
+    - copy:
+        dest: /tmp/factvals
+        content: |
+          distribution={{ ansible_facts.distribution }}
+          distribution_major_version={{ ansible_facts.distribution_major_version }}
+          distribution_release={{ ansible_facts.distribution_release }}
+          os_family={{ ansible_facts.os_family }}
+          system={{ ansible_facts.system }}
+          pkg_mgr={{ ansible_facts.pkg_mgr }}
+          service_mgr={{ ansible_facts.service_mgr }}
+          architecture={{ ansible_facts.architecture }}
+          user_id={{ ansible_facts.user_id }}
+          user_dir={{ ansible_facts.user_dir }}
+          python_version={{ ansible_facts.python_version is defined }}
+          fqdn_defined={{ ansible_facts.fqdn is defined }}
+          selinux={{ ansible_facts.selinux | default({}) | to_json }}
+          is_chroot={{ ansible_facts.is_chroot | default('n/a') }}
+          virtualization_type={{ ansible_facts.virtualization_type | default('n/a') }}
+          virtualization_role={{ ansible_facts.virtualization_role | default('n/a') }}
+          env_keys={{ (ansible_facts.env | default({})).keys() | sort | join(',') }}

@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [shell] *******************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        "play play tpl ",
+        "play block tpl block",
+        "task block tpl block",
+        "l1 l2 tpl "
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

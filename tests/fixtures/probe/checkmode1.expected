@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [command] *****************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+skipping: [localhost]
+
+TASK [shell] *******************************************************************
+skipping: [localhost]
+
+TASK [raw] *********************************************************************
+skipping: [localhost]
+
+TASK [script] ******************************************************************
+skipping: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[true, \"Command would have run if not in check mode\", [\"echo\", \"hi\"], 0, [], null, \"echo hi\", \"Command would have run if not in check mode\", true, [\"changed\", \"failed\", \"skipped\"], \"Check mode is not supported for this task.\", [\"changed\", \"failed\", \"msg\", \"skipped\"]]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=4    rescued=0    ignored=0   
+

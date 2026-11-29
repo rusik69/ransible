@@ -484,11 +484,21 @@ pub fn apply_inherit(parent: &Map<String, Value>, tasks: &mut [Task]) {
                 t.kw.insert((*k).into(), v.clone());
             }
         }
-        if let Some(Value::Object(pe)) = parent.get("environment") {
-            let mut e = pe.clone();
-            if let Some(Value::Object(ce)) = t.kw.get("environment") {
-                e.extend(ce.clone());
+        // `environment` may be a dict or a list of dicts (merged in order); child beats parent
+        let env_map = |v: Option<&Value>| -> Map<String, Value> {
+            match v {
+                Some(Value::Object(o)) => o.clone(),
+                Some(Value::Array(l)) => l
+                    .iter()
+                    .filter_map(|x| x.as_object())
+                    .flat_map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())))
+                    .collect(),
+                _ => Map::new(),
             }
+        };
+        if parent.contains_key("environment") || t.kw.contains_key("environment") {
+            let mut e = env_map(parent.get("environment"));
+            e.extend(env_map(t.kw.get("environment")));
             t.kw.insert("environment".into(), Value::Object(e));
         }
         if let Some(Value::Object(pv)) = parent.get("vars") {

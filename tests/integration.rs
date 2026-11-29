@@ -913,15 +913,17 @@ fn probe_fixtures_match_ansible() {
         .collect();
     names.sort();
     for n in names {
-        let (stdout, _) = run(
-            &[
-                "playbook",
-                &format!("tests/fixtures/probe/{n}.yml"),
-                "-i",
-                "tests/fixtures/compat/inv_local.ini",
-            ],
-            &format!("/tmp/ransible-it-probe-{n}"),
-        );
+        // optional `NAME.args` holds extra command-line flags (e.g. --check)
+        let extra = std::fs::read_to_string(dir.join(format!("{n}.args"))).unwrap_or_default();
+        let mut args: Vec<String> = vec![
+            "playbook".into(),
+            format!("tests/fixtures/probe/{n}.yml"),
+            "-i".into(),
+            "tests/fixtures/compat/inv_local.ini".into(),
+        ];
+        args.extend(extra.split_whitespace().map(String::from));
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (stdout, _) = run(&refs, &format!("/tmp/ransible-it-probe-{n}"));
         let pick = |t: &str| -> Vec<String> {
             t.lines()
                 .filter(|l| l.trim_start().starts_with('"') && !l.contains("fatal"))

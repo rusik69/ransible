@@ -1002,15 +1002,33 @@ pub(super) fn firewalld_info(_a: &Args, ctx: &Ctx) -> Result<Res> {
     Ok(r)
 }
 
-pub(super) fn mount_facts(_a: &Args, ctx: &Ctx) -> Result<Res> {
-    let o = sh(ctx, "cat /proc/mounts")?;
+pub(super) fn mount_facts(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let sources = list(a, "sources");
+    let src_cmd = if sources.is_empty() {
+        "cat /proc/mounts".to_string()
+    } else {
+        format!(
+            "cat {}",
+            sources.iter().map(|s| q(s)).collect::<Vec<_>>().join(" ")
+        )
+    };
+    let _ = (
+        st(a, "mount_binary"),
+        st(a, "on_timeout"),
+        bo(a, "include_aggregate_mounts", false),
+    );
+    let o = sh(ctx, &src_cmd)?;
+    let fstypes = list(a, "fstypes");
+    let devices = list(a, "devices");
     let mounts: Vec<Value> = o
         .stdout
         .lines()
         .filter_map(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
-            (f.len() >= 4)
-                .then(|| json!({"device": f[0], "mount": f[1], "fstype": f[2], "options": f[3]}))
+            (f.len() >= 4
+                && (fstypes.is_empty() || fstypes.iter().any(|t| t == f[2]))
+                && (devices.is_empty() || devices.iter().any(|d| d == f[0])))
+            .then(|| json!({"device": f[0], "mount": f[1], "fstype": f[2], "options": f[3]}))
         })
         .collect();
     let mut facts = Map::new();
