@@ -740,6 +740,7 @@ pub(super) fn lineinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
     let state = st(a, "state").unwrap_or_else(|| "present".into());
     let line = st(a, "line");
     let re = st(a, "regexp")
+        .or_else(|| st(a, "search_string").map(|s| regex::escape(&s)))
         .map(|r| regex::Regex::new(&r))
         .transpose()
         .map_err(|e| anyhow!("bad regexp: {e}"))?;
@@ -1131,14 +1132,60 @@ pub(super) fn include_vars(a: &Args, ctx: &Ctx) -> Result<Res> {
         crate::inventory::try_load_vars_file(&p, &mut out)?;
     } else if let Some(d) = st(a, "dir") {
         let p = find_src(ctx, "vars", &d)?;
-        let mut fs: Vec<_> = std::fs::read_dir(&p)?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                matches!(
-                    p.extension().and_then(|e| e.to_str()),
-                    Some("yml" | "yaml" | "json")
-                )
+        let exts: Vec<String> = {
+            let e = list(a, "extensions");
+            if e.is_empty() {
+                vec!["yml".into(), "yaml".into(), "json".into()]
+            } else {
+                e.into_iter()
+                    .map(|x| x.trim_start_matches('.').to_string())
+                    .collect()
+            }
+        };
+        let matching = st(a, "files_matching")
+            .map(|r| regex::Regex::new(&r))
+            .transpose()
+            .map_err(|e| anyhow!("bad files_matching: {e}"))?;
+        let ignore_re: Vec<regex::Regex> = list(a, "ignore_files")
+            .iter()
+            .filter_map(|r| regex::Regex::new(r).ok())
+            .collect();
+        let max_depth = st(a, "depth")
+            .and_then(|d| d.parse::<usize>().ok())
+            .unwrap_or(0);
+        fn walk(dir: &Path, depth: usize, max: usize, out: &mut Vec<PathBuf>) {
+            if let Ok(rd) = std::fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        if max == 0 || depth < max {
+                            walk(&p, depth + 1, max, out);
+                        }
+                    } else {
+                        out.push(p);
+                    }
+                }
+            }
+        }
+        let mut fs = Vec::new();
+        if max_depth == 0 {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                fs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_file()));
+            }
+        } else {
+            walk(&p, 1, max_depth, &mut fs);
+        }
+        let mut fs: Vec<_> = fs
+            .into_iter()
+            .filter(|f| {
+                let n = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                let ext_ok = exts
+                    .iter()
+                    .any(|e| f.extension().and_then(|x| x.to_str()) == Some(e));
+                ext_ok
+                    && !n.starts_with('.')
+                    && matching.as_ref().is_none_or(|m| m.is_match(n))
+                    && !ignore_re.iter().any(|r| r.is_match(n))
             })
             .collect();
         fs.sort();

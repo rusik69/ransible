@@ -59,3 +59,10 @@ indicative only): 1 host — ansible-playbook 13.2 s vs ransible 0.25 s; 20 host
 See `ransible doc -l` for the full, authoritative list (it is generated from the dispatch table and checked by a unit test). Highlights: command shell raw script copy template file lineinfile blockinfile replace stat find fetch unarchive archive get_url uri apt yum dnf pacman zypper apk pip npm gem user group cron cronvar at systemd service mount lvg lvol filesystem parted acl capabilities iptables ufw firewalld selinux seboolean sefcontext git docker_container docker_image docker_network docker_volume docker_compose_v2 mysql_* postgresql_* htpasswd ssh_config nmcli patch expect and the control modules (debug set_fact assert fail meta add_host group_by …).
 
 Anything else fails with `unsupported module 'x'` (never a silent no-op).
+
+## ansible.builtin coverage
+All 71 `ansible.builtin` modules are supported (import_*/include_* are handled by the executor).
+`dpkg_selections`, `subversion`, `sysvinit` added (e2e: `legacy-mod`). Also added: `lineinfile search_string`,
+`include_vars` dir options (`files_matching`, `extensions`, `ignore_files`, `depth`), `pip virtualenv*`,
+`debug verbosity`. Known remaining ignored options: SELinux `seuser/serole/selevel`, `unsafe_writes`,
+`find limit/age_stamp`, `set_stats aggregate/per_host`, `wait_for search_regex`, some `git`/`dnf` advanced flags.

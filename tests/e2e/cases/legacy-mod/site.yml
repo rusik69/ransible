@@ -1,0 +1,17 @@
+- name: dpkg_selections, sysvinit, subversion
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - apt: {update_cache: true}
+    - apt: {name: [tree, subversion], state: present}
+    - dpkg_selections: {name: tree, selection: hold}
+      register: h1
+    - dpkg_selections: {name: tree, selection: hold}
+      register: h2
+    - debug: msg="{{ h1.changed }} {{ h1.before }} {{ h1.after }} {{ h2.changed }} {{ h2.before }}"
+    - dpkg_selections: {name: tree, selection: install}
+    - sysvinit: {name: no-such-svc, state: started}
+      ignore_errors: true
+    - subversion: {repo: "file:///tmp/svnrepo", dest: /tmp/wc}
+      ignore_errors: true

@@ -5,6 +5,7 @@ mod control;
 mod dnf;
 mod extra2;
 mod files;
+mod legacy;
 mod net;
 mod pkg;
 mod postgres;
@@ -23,6 +24,8 @@ pub(crate) use dnf::*;
 pub(crate) use extra2::*;
 #[allow(unused_imports)]
 pub(crate) use files::*;
+#[allow(unused_imports)]
+pub(crate) use legacy::*;
 #[allow(unused_imports)]
 pub(crate) use net::*;
 #[allow(unused_imports)]
@@ -303,6 +306,9 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "firewalld_info" => firewalld_info(a, ctx),
         "mount_facts" => mount_facts(a, ctx),
         "patch" => patch(a, ctx),
+        "dpkg_selections" => dpkg_selections(a, ctx),
+        "subversion" => subversion(a, ctx),
+        "sysvinit" => sysvinit(a, ctx),
         "expect" => expect(a, ctx),
         "validate_argument_spec" => validate_argument_spec(a, ctx),
         m if m.starts_with("win_") => Ok(windows_unsupported(m)),

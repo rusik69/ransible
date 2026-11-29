@@ -183,7 +183,29 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
 }
 
 pub(super) fn pip(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let exe = st(a, "executable").unwrap_or_else(|| "pip3".into());
+    let mut venv_created = false;
+    let exe = if let Some(venv) = st(a, "virtualenv") {
+        let vc = st(a, "virtualenv_command").unwrap_or_else(|| "python3 -m venv".into());
+        if ctx.conn.exec(&format!("test -x {}/bin/pip", q(&venv)))?.rc != 0 {
+            if !ctx.check {
+                let mut cmd = vc;
+                if let Some(py) = st(a, "virtualenv_python") {
+                    cmd = format!("{py} -m venv");
+                }
+                if bo(a, "virtualenv_site_packages", false) {
+                    cmd += " --system-site-packages";
+                }
+                let o = ctx.conn.exec(&format!("{cmd} {}", q(&venv)))?;
+                if o.rc != 0 {
+                    return Ok(fail(format!("{}{}", o.stdout.trim(), o.stderr.trim())));
+                }
+            }
+            venv_created = true;
+        }
+        format!("{venv}/bin/pip")
+    } else {
+        st(a, "executable").unwrap_or_else(|| "pip3".into())
+    };
     let state = st(a, "state").unwrap_or_else(|| "present".into());
     let mut names = list(a, "name");
     if let Some(r) = st(a, "requirements") {
@@ -193,7 +215,9 @@ pub(super) fn pip(a: &Args, ctx: &Ctx) -> Result<Res> {
         if o.rc != 0 {
             return Ok(fail(o.stderr.trim().to_string()));
         }
-        return Ok(res(o.stdout.contains("Successfully installed")));
+        return Ok(res(
+            venv_created || o.stdout.contains("Successfully installed")
+        ));
     }
     let ver = st(a, "version");
     if names.len() == 1
@@ -201,7 +225,7 @@ pub(super) fn pip(a: &Args, ctx: &Ctx) -> Result<Res> {
     {
         names[0] = format!("{}=={}", names[0], v);
     }
-    let mut changed = false;
+    let mut changed = venv_created;
     for n in &names {
         let base = n.split(|c| "=<>!~[ ".contains(c)).next().unwrap_or(n);
         let have = ctx

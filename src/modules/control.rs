@@ -4,6 +4,27 @@ use super::*;
 
 pub(super) fn debug(a: &Args, ctx: &Ctx) -> Result<Res> {
     let mut r = res(false);
+    let need = a
+        .get("verbosity")
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+        .unwrap_or(0);
+    let have = ctx
+        .vars
+        .get("ansible_verbosity")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    if need > have {
+        r.insert("skipped".into(), true.into());
+        r.insert(
+            "skipped_reason".into(),
+            "Verbosity threshold not met.".into(),
+        );
+        r.insert("failed".into(), false.into());
+        return Ok(r);
+    }
     if let Some(v) = st(a, "var") {
         let expr = format!("{{{{ {v} }}}}");
         let val = ctx
