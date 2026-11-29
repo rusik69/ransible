@@ -806,6 +806,12 @@ fn rp(mut r: Res) -> Res {
     r
 }
 
+/// Marks a result as coming from ini_file.
+pub(crate) fn ini_style(mut r: Res) -> Res {
+    r.insert("__ini".into(), true.into());
+    r
+}
+
 pub(crate) fn write_text(
     a: &Args,
     ctx: &Ctx,
@@ -815,14 +821,28 @@ pub(crate) fn write_text(
     mut r: Res,
 ) -> Result<Res> {
     // result style of the calling module (see `lb`, `bl`, `rp`): lineinfile, blockinfile, replace
+    let ini = r.shift_remove("__ini").is_some();
     let line = r.remove("__lb").is_some();
     let block = r.remove("__bl").is_some();
     let replace = r.remove("__rp").is_some();
     let styled = line || block || replace;
     let changed = old != Some(new);
     let mut backup_path = String::new();
+    if ini {
+        // community.general.ini_file: one diff dict, contents only shown in diff mode
+        let show = ctx.diff;
+        r.insert(
+            "diff".into(),
+            json!({
+                "before": if show { old.unwrap_or("") } else { "" },
+                "after": if show { new } else { "" },
+                "before_header": format!("{path} (content)"),
+                "after_header": format!("{path} (content)"),
+            }),
+        );
+    }
     if changed {
-        if ctx.diff && !styled {
+        if ctx.diff && !styled && !ini {
             r.insert("diff".into(), diff_entry(old, new, path, true));
         }
         if !ctx.check {
@@ -914,6 +934,9 @@ pub(crate) fn write_text(
             }
         }
     } else if !ctx.check || old.is_some() {
+        if ini {
+            r.insert("path".into(), path.into());
+        }
         add_file_facts(ctx, &mut r, path);
     }
     Ok(r)

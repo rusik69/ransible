@@ -6,19 +6,19 @@ TASK [shell] *******************************************************************
 changed: [localhost]
 
 TASK [async_status] ************************************************************
-FAILED - RETRYING: [localhost]: async_status (9 retries left).
+FAILED - RETRYING: [localhost]: async_status (11 retries left).
 changed: [localhost]
 
 TASK [shell] *******************************************************************
-ASYNC OK on localhost: jid=j17651426831.74131
+ASYNC OK on localhost: jid=j714791713743.79326
 changed: [localhost]
 
 TASK [shell] *******************************************************************
-ASYNC OK on localhost: jid=j486788593838.74176
+ASYNC OK on localhost: jid=j232296971294.79370
 changed: [localhost]
 
 TASK [shell] *******************************************************************
-ASYNC FAILED on localhost: jid=j298895835388.74217
+ASYNC FAILED on localhost: jid=j950715203296.79406
 [ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
 Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/async.yml:21:7
 
@@ -27,7 +27,7 @@ Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/asy
 21     - shell: "exit 3"
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"ansible_job_id": "j298895835388.74217", "changed": true, "cmd": "exit 3", "delta": "0:00:00.009669", "end": "2026-11-29 17:21:22.741435", "finished": true, "msg": "The command exited with a non-zero return code.", "rc": 3, "results_file": "/Users/rusik/.ansible_async/j298895835388.74217", "start": "2026-11-29 17:21:22.731766", "started": true, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+fatal: [localhost]: FAILED! => {"ansible_job_id": "j950715203296.79406", "changed": true, "cmd": "exit 3", "delta": "0:00:00.006824", "end": "2026-11-29 17:24:23.614676", "finished": true, "msg": "The command exited with a non-zero return code.", "rc": 3, "results_file": "/Users/rusik/.ansible_async/j950715203296.79406", "start": "2026-11-29 17:24:23.607852", "started": true, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
 ...ignoring
 
 TASK [shell] *******************************************************************
@@ -37,6 +37,8 @@ TASK [async_status] ************************************************************
 ok: [localhost]
 
 TASK [async_status] ************************************************************
+FAILED - RETRYING: [localhost]: async_status (11 retries left).
+FAILED - RETRYING: [localhost]: async_status (10 retries left).
 FAILED - RETRYING: [localhost]: async_status (9 retries left).
 changed: [localhost]
 

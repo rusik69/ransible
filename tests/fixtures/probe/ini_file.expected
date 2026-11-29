@@ -1,0 +1,86 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+changed: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+ok: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+changed: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+changed: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+changed: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+changed: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+changed: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+changed: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+changed: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+[ERROR]: Task failed: Module failed: Destination /tmp/ransible-probe/ini/nofile.ini does not exist!
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/ini_file.yml:25:7
+
+23     - community.general.ini_file: {path: "{{ d }}/b.ini", option: top, value: 1}
+24       register: r9
+25     - community.general.ini_file: {path: "{{ d }}/nofile.ini", section: s, option: o, value: v, create: false}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Destination /tmp/ransible-probe/ini/nofile.ini does not exist!", "rc": 257}
+...ignoring
+
+TASK [community.general.ini_file] **********************************************
+changed: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+changed: [localhost]
+
+TASK [community.general.ini_file] **********************************************
+changed: [localhost]
+
+TASK [shell] *******************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[[\"changed\", \"diff\", \"failed\", \"gid\", \"group\", \"mode\", \"msg\", \"owner\", \"path\", \"size\", \"state\", \"uid\"], true, false, true, true, true, true, true, true, true, \"Destination /tmp/ransible-probe/ini/nofile.ini does not exist!\", true, true, true, \"section and option added\", \"option changed\", \"option changed\", \"option added\"]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "out.stdout_lines": [
+        "",
+        "[main]",
+        "multi = a",
+        "multi = b",
+        "multi = c",
+        "ins = v",
+        "exc = e",
+        "[new]",
+        "o = v",
+        "==",
+        "top = 1"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=18   changed=13   unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

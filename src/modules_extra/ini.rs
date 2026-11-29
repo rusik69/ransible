@@ -196,5 +196,12 @@ pub(super) fn ini_file(a: &Args, ctx: &Ctx) -> Result<Res> {
     );
     let mut r0 = res(false);
     r0.insert("msg".into(), msg.into());
-    write_text(a, ctx, &path, old.as_deref(), &new, r0)
+    write_text(
+        a,
+        ctx,
+        &path,
+        old.as_deref(),
+        &new,
+        crate::modules::ini_style(r0),
+    )
 }

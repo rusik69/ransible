@@ -8,7 +8,7 @@
     - async_status: {jid: "{{ j1.ansible_job_id }}"}
       register: s1
       until: s1.finished
-      retries: 10
+      retries: 12
       delay: 1
     - shell: "echo fast"
       async: 30
@@ -23,7 +23,7 @@
       poll: 1
       register: j4
       ignore_errors: true
-    - shell: "sleep 1; echo x"
+    - shell: "sleep 3; echo x"
       async: 30
       poll: 0
       register: j5
@@ -32,7 +32,7 @@
     - async_status: {jid: "{{ j5.ansible_job_id }}"}
       register: s5b
       until: s5b.finished
-      retries: 10
+      retries: 12
       delay: 1
     - async_status: {jid: "{{ j5.ansible_job_id }}", mode: cleanup}
       register: s5c

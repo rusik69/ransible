@@ -1,0 +1,37 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/ini}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - community.general.ini_file: {path: "{{ d }}/a.ini", section: main, option: key, value: v1}
+      register: r1
+    - community.general.ini_file: {path: "{{ d }}/a.ini", section: main, option: key, value: v1}
+      register: r2
+    - community.general.ini_file: {path: "{{ d }}/a.ini", section: main, option: key, value: v2}
+      register: r3
+    - community.general.ini_file: {path: "{{ d }}/a.ini", section: other, option: k2, value: "x y", no_extra_spaces: true}
+      register: r4
+    - community.general.ini_file: {path: "{{ d }}/a.ini", section: other, option: flag, allow_no_value: true}
+      register: r5
+    - community.general.ini_file: {path: "{{ d }}/a.ini", section: main, option: multi, values: [a, b, c]}
+      register: r6
+    - community.general.ini_file: {path: "{{ d }}/a.ini", section: main, option: key, state: absent}
+      register: r7
+    - community.general.ini_file: {path: "{{ d }}/a.ini", section: other, state: absent}
+      register: r8
+    - community.general.ini_file: {path: "{{ d }}/b.ini", option: top, value: 1}
+      register: r9
+    - community.general.ini_file: {path: "{{ d }}/nofile.ini", section: s, option: o, value: v, create: false}
+      register: r10
+      ignore_errors: true
+    - community.general.ini_file: {path: "{{ d }}/a.ini", section: main, option: ins, value: v}
+      register: r11
+    - community.general.ini_file: {path: "{{ d }}/a.ini", section: new, option: o, value: v, backup: true}
+      register: r12
+    - community.general.ini_file: {path: "{{ d }}/a.ini", section: main, option: exc, value: e, mode: "0600"}
+      register: r13
+    - shell: "cat {{ d }}/a.ini; echo ==; cat {{ d }}/b.ini"
+      register: out
+    - debug: msg="{{ [r1.keys()|sort|list, r1.changed, r2.changed, r3.changed, r4.changed, r5.changed, r6.changed, r7.changed, r8.changed, r9.changed, r10.msg|default('-'), r11.changed, r12.changed, r13.changed, r1.msg, r3.msg, r7.msg, r9.msg] | to_json }}"
+    - debug: var=out.stdout_lines
