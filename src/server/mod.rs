@@ -1741,7 +1741,7 @@ fn html_escape(s: &str) -> String {
 async fn config_info(_u: AuthUser) -> Json<Value> {
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
-        "ansible_version": "2.16.0",
+        "ansible_version": "2.21.1",
         "project_base_dir": "projects",
         "time_zone": "UTC",
         "license_info": {"license_type": "open", "valid_key": true, "subscription_name": "ransible (Apache-2.0)"},

@@ -160,7 +160,7 @@ impl Runner {
         );
         v.insert(
             "ansible_version".into(),
-            json!({"full": "2.16.0", "major": 2, "minor": 16, "revision": 0, "string": "2.16.0"}),
+            json!({"full": "2.21.1", "major": 2, "minor": 21, "revision": 1, "string": "2.21.1"}),
         );
         v.insert(
             "role_names".into(),
