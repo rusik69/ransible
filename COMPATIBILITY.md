@@ -66,3 +66,17 @@ All 71 `ansible.builtin` modules are supported (import_*/include_* are handled b
 `include_vars` dir options (`files_matching`, `extensions`, `ignore_files`, `depth`), `pip virtualenv*`,
 `debug verbosity`. Known remaining ignored options: SELinux `seuser/serole/selevel`, `unsafe_writes`,
 `find limit/age_stamp`, `set_stats aggregate/per_host`, `wait_for search_regex`, some `git`/`dnf` advanced flags.
+
+## Round 4: depth audit (in progress)
+- **Argument validation** (`src/modules/specs.rs`, generated from `ansible-doc -j` by `tests/tools/genspec.py`):
+  unknown options, missing required options and invalid `choices` fail with Ansible's wording
+  (`Unsupported parameters for (X) module: ...`, `missing required arguments: ...`, `value of state must be one of: ...`).
+- **Option audit** (`tests/tools/optaudit.baseline`): a unit test fails when a documented option is neither handled in
+  code nor on the baseline list (the backlog of options still ignored; shrink it, never grow it).
+- **Probe fixtures** (`tests/fixtures/probe/*.yml` + `.expected`, frozen with `tests/tools/freeze.sh` from real Ansible):
+  blockinfile, fetch, wait_for, find, git, copy, file, lineinfile, command, template. `probe_fixtures_match_ansible` replays them.
+- Result-shape fixes found by probing: `exception` placeholder on failures, `changed_when_result`, `diff` lists,
+  copy/lineinfile/blockinfile/replace/command/raw/fetch/find/wait_for keys, template newline handling and custom
+  delimiters, registered values are never re-templated (Ansible marks them unsafe).
+- Known deviations: unquoted decimal `mode: 640` is treated as octal 0640 (Ansible: 01200); Python-regex error
+  texts differ; `copy` of a directory reports the quirky Ansible result only approximately.
