@@ -205,11 +205,16 @@ pub fn validate_args(module: &str, a: &Args) -> Option<String> {
         return None;
     }
     let spec = specs::SPECS.iter().find(|s| s.module == short)?;
+    // `shell` runs the command module's argument spec
+    let extra = (short == "shell")
+        .then(|| specs::SPECS.iter().find(|s| s.module == "command"))
+        .flatten();
     let norm = |s: &str| s.replace('-', "_");
     let find = |k: &str| {
         let k = norm(k);
         spec.opts
             .iter()
+            .chain(extra.iter().flat_map(|e| e.opts.iter()))
             .find(|o| o.n == k || o.aliases.iter().any(|al| norm(al) == k))
     };
     let mut unknown: Vec<&str> = a
@@ -231,7 +236,11 @@ pub fn validate_args(module: &str, a: &Args) -> Option<String> {
             sup.push("_original_basename".into());
         }
         let mut al: Vec<&str> = Vec::new();
-        for o in spec.opts {
+        for o in spec
+            .opts
+            .iter()
+            .chain(extra.iter().flat_map(|e| e.opts.iter()))
+        {
             sup.push(o.n.to_string());
             al.extend(o.aliases.iter().copied());
         }

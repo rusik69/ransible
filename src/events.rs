@@ -327,7 +327,7 @@ impl ConsoleSink {
                     if let Some(Value::String(lv)) = obj.get("ansible_loop_var") {
                         r.remove(lv.as_str());
                     }
-                    for k in ["changed", "failed", "item", "ansible_loop_var"] {
+                    for k in ["changed", "failed", "item", "ansible_loop_var", "changed_when_result"] {
                         r.remove(k);
                     }
                     if yaml {

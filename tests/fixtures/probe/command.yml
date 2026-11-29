@@ -1,0 +1,53 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/command}
+  tasks:
+    - file: {path: "{{ d }}", state: directory}
+    - command: echo hi
+      register: r1
+    - command: {argv: [echo, "a b", c]}
+      register: r2
+    - command: {cmd: "echo x", chdir: "{{ d }}"}
+      register: r3
+    - command: {cmd: "echo x", chdir: /nonexistent}
+      register: r4
+      ignore_errors: true
+    - command: {cmd: "echo x", creates: /tmp}
+      register: r5
+    - command: {cmd: "echo x", removes: /nonexistent-zzz}
+      register: r6
+    - command: {cmd: "cat", stdin: "hello"}
+      register: r7
+    - command: {cmd: "cat", stdin: "hello", stdin_add_newline: false}
+      register: r8
+    - shell: "printf 'a\\r\\nb\\n\\n'; echo err >&2"
+      register: r9
+    - shell: "printf 'a\\n\\n\\n'"
+      args: {strip_empty_ends: false}
+      register: r10
+    - shell: "exit 3"
+      register: r11
+      ignore_errors: true
+    - command: /nonexistent/bin
+      register: r12
+      ignore_errors: true
+    - shell: "echo $0"
+      args: {executable: /bin/bash}
+      register: r13
+    - command: "echo {{ '$RS_PROBE' }} $RS_UNSET_ZZ"
+      environment: {RS_PROBE: abc}
+      register: r14
+    - command: {cmd: "echo $RS_PROBE", expand_argument_vars: false}
+      environment: {RS_PROBE: abc}
+      register: r15
+    - shell: "echo hi"
+      register: r16
+      changed_when: false
+    - raw: "echo raw"
+      register: r17
+    - command:
+      register: r19
+      ignore_errors: true
+    - debug: msg="{{ item.keys() | sort | list }} {{ item.changed }} {{ item.rc | default('-') }} {{ item.msg | default('-') }} {{ item.stdout | default('-') | to_json }} {{ item.stdout_lines | default('-') }} {{ item.stderr | default('-') | to_json }}"
+      loop: "{{ [r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12,r13,r14,r15,r16,r17,r19] }}"
+      loop_control: {label: x}

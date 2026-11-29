@@ -39,7 +39,11 @@ pub(crate) fn attrs_follow(
 
 /// Apply mode/owner/group; returns whether something changed.
 pub(crate) fn apply_attrs(a: &Args, ctx: &Ctx, path: &str) -> Result<bool> {
-    let mode = a.get("mode").filter(|v| !v.is_null()).map(mode_s);
+    let mode = a
+        .get("mode")
+        .filter(|v| !v.is_null())
+        .map(mode_s)
+        .filter(|m| m != "preserve");
     let owner = st(a, "owner");
     let grp = st(a, "group");
     if mode.is_none() && owner.is_none() && grp.is_none() {
@@ -102,8 +106,17 @@ pub(crate) fn apply_attrs(a: &Args, ctx: &Ctx, path: &str) -> Result<bool> {
                 }
             }
         } else if !numeric && !ctx.check {
-            ctx.conn
+            // symbolic modes: changed only if the resulting permissions differ
+            let o = ctx
+                .conn
                 .exec(&format!("chmod {rec}{} {}", q(&m), q(path)))?;
+            if o.rc != 0 {
+                bail!("chmod failed: {}", o.stderr.trim());
+            }
+            let now = attrs_follow(ctx.conn, path, !nofollow);
+            if now.as_ref().map(|c| c.0.clone()) != cur.as_ref().map(|c| c.0.clone()) {
+                changed = true;
+            }
         }
     }
     for (kind, want, idx) in [("owner", owner, 1), ("group", grp, 2)] {
@@ -624,7 +637,12 @@ pub(super) fn file(a: &Args, ctx: &Ctx) -> Result<Res> {
             );
             changed = true;
             if !ctx.check {
-                sh(format!("touch {}", q(&path)))?;
+                let o = ctx.conn.exec(&format!("touch {}", q(&path)))?;
+                if o.rc != 0 {
+                    let mut f = fail("Error, could not touch target.");
+                    f.insert("path".into(), path.clone().into());
+                    return Ok(f);
+                }
                 if let Some(m) = mt.filter(|m| !m.is_empty()) {
                     sh(format!("touch -m {m} {}", q(&path)))?;
                 }
@@ -681,9 +699,10 @@ pub(super) fn file(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         _ => {
             if !exists {
-                return Ok(fail(format!(
-                    "file ({path}) is absent, cannot continue; use state=touch or state=directory"
-                )));
+                let mut f = fail(format!("file ({path}) is absent, cannot continue"));
+                f.insert("path".into(), path.clone().into());
+                f.insert("state".into(), "absent".into());
+                return Ok(f);
             }
         }
     }
@@ -738,6 +757,16 @@ pub(super) fn file(a: &Args, ctx: &Ctx) -> Result<Res> {
     Ok(r)
 }
 
+/// Ansible's failure for a missing target of lineinfile/blockinfile/replace.
+fn missing_target(ctx: &Ctx, path: &str, word: &str) -> Result<Option<Res>> {
+    if ctx.conn.exec(&format!("test -e {}", q(path)))?.rc == 0 {
+        return Ok(None);
+    }
+    let mut f = fail(format!("{word} {path} does not exist !"));
+    f.insert("rc".into(), 257.into());
+    Ok(Some(f))
+}
+
 pub(crate) fn read_text(ctx: &Ctx, path: &str, create: bool) -> Result<Option<String>> {
     match ctx.conn.get_bytes(path)? {
         Some(b) => Ok(Some(String::from_utf8_lossy(&b).into_owned())),
@@ -752,6 +781,16 @@ fn lb(mut r: Res) -> Res {
     r
 }
 
+fn bl(mut r: Res) -> Res {
+    r.insert("__bl".into(), true.into());
+    r
+}
+
+fn rp(mut r: Res) -> Res {
+    r.insert("__rp".into(), true.into());
+    r
+}
+
 pub(crate) fn write_text(
     a: &Args,
     ctx: &Ctx,
@@ -760,9 +799,15 @@ pub(crate) fn write_text(
     new: &str,
     mut r: Res,
 ) -> Result<Res> {
+    // result style of the calling module (see `lb`, `bl`, `rp`): lineinfile, blockinfile, replace
+    let line = r.remove("__lb").is_some();
+    let block = r.remove("__bl").is_some();
+    let replace = r.remove("__rp").is_some();
+    let styled = line || block || replace;
     let changed = old != Some(new);
+    let mut backup_path = String::new();
     if changed {
-        if ctx.diff {
+        if ctx.diff && !styled {
             r.insert("diff".into(), diff_entry(old, new, path, true));
         }
         if !ctx.check {
@@ -773,20 +818,87 @@ pub(crate) fn write_text(
             if old.is_some()
                 && let Some(b) = make_backup(a, ctx, path)?
             {
-                let key = if r.contains_key("__lb") {
-                    "backup"
-                } else {
-                    "backup_file"
-                };
-                r.insert(key.into(), b.into());
+                backup_path = b.clone();
+                if !line {
+                    r.insert("backup_file".into(), b.into());
+                }
             }
             ctx.conn.put(path, new.as_bytes(), None)?;
         }
     }
-    r.remove("__lb");
+    let before_attrs = attrs(ctx.conn, path);
     let ac = apply_attrs(a, ctx, path)?;
     r.insert("changed".into(), (changed || ac).into());
-    if !ctx.check || old.is_some() {
+    if styled {
+        let after_attrs = attrs(ctx.conn, path);
+        let mut attr_entry = Map::new();
+        if ac && let (Some(b), Some(n)) = (&before_attrs, &after_attrs) {
+            let (mut bm, mut am) = (Map::new(), Map::new());
+            for (k, bv, nv) in [
+                ("mode", &b.0, &n.0),
+                ("owner", &b.1, &n.1),
+                ("group", &b.2, &n.2),
+            ] {
+                if bv != nv {
+                    let fix = |v: &str| {
+                        if k == "mode" {
+                            format!("{v:0>4}")
+                        } else {
+                            v.to_string()
+                        }
+                    };
+                    bm.insert(k.into(), fix(bv).into());
+                    am.insert(k.into(), fix(nv).into());
+                }
+            }
+            if !bm.is_empty() {
+                attr_entry.insert("before".into(), Value::Object(bm));
+                attr_entry.insert("after".into(), Value::Object(am));
+            }
+        }
+        attr_entry.insert(
+            "before_header".into(),
+            format!("{path} (file attributes)").into(),
+        );
+        attr_entry.insert(
+            "after_header".into(),
+            format!("{path} (file attributes)").into(),
+        );
+        if line || block {
+            let show = ctx.diff;
+            let mut content = Map::new();
+            content.insert(
+                "before".into(),
+                if show { old.unwrap_or("") } else { "" }.into(),
+            );
+            content.insert("after".into(), if show { new } else { "" }.into());
+            content.insert("before_header".into(), format!("{path} (content)").into());
+            content.insert("after_header".into(), format!("{path} (content)").into());
+            r.insert(
+                "diff".into(),
+                Value::Array(vec![Value::Object(content), Value::Object(attr_entry)]),
+            );
+            if line {
+                r.insert("backup".into(), backup_path.into());
+            }
+            if !changed
+                && ac
+                && r.get("msg")
+                    .and_then(|m| m.as_str())
+                    .is_none_or(str::is_empty)
+            {
+                r.insert(
+                    "msg".into(),
+                    "ownership, perms or SE linux context changed".into(),
+                );
+            }
+        } else if replace {
+            r.insert("rc".into(), 0.into());
+            if changed && ctx.diff {
+                r.insert("diff".into(), diff_entry(old, new, path, false));
+            }
+        }
+    } else if !ctx.check || old.is_some() {
         add_file_facts(ctx, &mut r, path);
     }
     Ok(r)
@@ -795,6 +907,9 @@ pub(crate) fn write_text(
 pub(super) fn lineinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
     let path = st_any(a, &["path", "dest", "name"]).ok_or_else(|| anyhow!("missing path"))?;
     let create = bo(a, "create", false);
+    if !create && let Some(f) = missing_target(ctx, &path, "Destination")? {
+        return Ok(f);
+    }
     let old = read_text(ctx, &path, create)?;
     let text = old.clone().unwrap_or_default();
     let mut ls: Vec<String> = text.lines().map(String::from).collect();
@@ -806,6 +921,7 @@ pub(super) fn lineinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
         .transpose()
         .map_err(|e| anyhow!("bad regexp: {e}"))?;
     let mut msg = String::new();
+    let mut found = 0usize;
     if state == "absent" {
         let before = ls.len();
         ls.retain(|l| match (&re, &line) {
@@ -813,6 +929,7 @@ pub(super) fn lineinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
             (None, Some(x)) => l != x,
             _ => true,
         });
+        found = before - ls.len();
         if ls.len() != before {
             msg = format!("{} line(s) removed", before - ls.len());
         }
@@ -880,11 +997,19 @@ pub(super) fn lineinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
     }
     let mut r = res(false);
     r.insert("msg".into(), msg.into());
+    if state == "absent" {
+        r.insert("found".into(), found.into());
+    }
     write_text(a, ctx, &path, old.as_deref(), &new, lb(r))
 }
 
 pub(super) fn blockinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
     let path = st_any(a, &["path", "dest", "name"]).ok_or_else(|| anyhow!("missing path"))?;
+    if !bo(a, "create", false)
+        && let Some(f) = missing_target(ctx, &path, "Path")?
+    {
+        return Ok(f);
+    }
     let old = read_text(ctx, &path, bo(a, "create", false))?;
     let text = old.clone().unwrap_or_default();
     let marker = st(a, "marker").unwrap_or_else(|| "# {mark} ANSIBLE MANAGED BLOCK".into());
@@ -982,11 +1107,14 @@ pub(super) fn blockinfile(a: &Args, ctx: &Ctx) -> Result<Res> {
         "Block inserted"
     };
     r0.insert("msg".into(), msg.into());
-    write_text(a, ctx, &path, old.as_deref(), &new, lb(r0))
+    write_text(a, ctx, &path, old.as_deref(), &new, bl(r0))
 }
 
 pub(super) fn replace(a: &Args, ctx: &Ctx) -> Result<Res> {
     let path = st_any(a, &["path", "dest", "name"]).ok_or_else(|| anyhow!("missing path"))?;
+    if let Some(f) = missing_target(ctx, &path, "Path")? {
+        return Ok(f);
+    }
     let old = read_text(ctx, &path, false)?.unwrap_or_default();
     let re = regex::RegexBuilder::new(&st(a, "regexp").ok_or_else(|| anyhow!("missing regexp"))?)
         .multi_line(true)
@@ -1029,7 +1157,7 @@ pub(super) fn replace(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         .into(),
     );
-    write_text(a, ctx, &path, Some(&old), &new, r0)
+    write_text(a, ctx, &path, Some(&old), &new, rp(r0))
 }
 
 pub(super) fn stat(a: &Args, ctx: &Ctx) -> Result<Res> {

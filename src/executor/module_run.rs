@@ -241,7 +241,10 @@ impl Runner {
                 })
             };
             match ev("changed_when", &v2) {
-                Some(Ok(b)) => changed = b,
+                Some(Ok(b)) => {
+                    changed = b;
+                    res.insert("changed_when_result".into(), b.into());
+                }
                 Some(Err(e)) => return fail(format!("{e:#}"), false),
                 None => {}
             }

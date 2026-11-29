@@ -8,6 +8,19 @@ pub(super) fn out_to_res(
     started: std::time::SystemTime,
     as_list: bool,
 ) -> Res {
+    out_to_res_ex(o, cmd, started, as_list, true, false)
+}
+
+/// `strip`: drop trailing CR/LF from stdout/stderr (command's `strip_empty_ends`);
+/// `empty_msg`: command/shell report `msg: ""` on success.
+pub(super) fn out_to_res_ex(
+    o: crate::conn::Output,
+    cmd: &str,
+    started: std::time::SystemTime,
+    as_list: bool,
+    strip: bool,
+    empty_msg: bool,
+) -> Res {
     let mut r = res(true);
     let fmt = |t: std::time::SystemTime| {
         let secs = t
@@ -53,10 +66,21 @@ pub(super) fn out_to_res(
         r.insert("cmd".into(), cmd.into());
     }
     r.insert("rc".into(), o.rc.into());
-    r.insert("stdout".into(), o.stdout.trim_end_matches('\n').into());
-    r.insert("stderr".into(), o.stderr.trim_end_matches('\n').into());
-    r.insert("stdout_lines".into(), lines(&o.stdout));
-    r.insert("stderr_lines".into(), lines(&o.stderr));
+    let cut = |t: &str| -> String {
+        if strip {
+            t.trim_end_matches(['\r', '\n']).to_string()
+        } else {
+            t.to_string()
+        }
+    };
+    let (so, se) = (cut(&o.stdout), cut(&o.stderr));
+    r.insert("stdout".into(), so.clone().into());
+    r.insert("stderr".into(), se.clone().into());
+    r.insert("stdout_lines".into(), lines(&so));
+    r.insert("stderr_lines".into(), lines(&se));
+    if empty_msg && o.rc == 0 {
+        r.insert("msg".into(), "".into());
+    }
     if o.rc != 0 {
         r.insert("failed".into(), true.into());
         r.insert(
@@ -81,13 +105,19 @@ pub(super) fn command(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
             .collect::<Vec<_>>()
             .join(" ")
     } else {
-        let raw = raw.ok_or_else(|| anyhow!("no command given"))?;
+        let Some(raw) = raw else {
+            let mut f = fail("one of the following is required: _raw_params, cmd, argv");
+            f.insert("changed".into(), false.into());
+            return Ok(f);
+        };
         match module {
-            "command" => split_args(&raw)
-                .iter()
-                .map(|x| q(x))
-                .collect::<Vec<_>>()
-                .join(" "),
+            "command" => {
+                let mut parts = split_args(&raw);
+                if bo(a, "expand_argument_vars", true) && parts.iter().any(|p| p.contains('$')) {
+                    expand_vars(ctx, &mut parts)?;
+                }
+                parts.iter().map(|x| q(x)).collect::<Vec<_>>().join(" ")
+            }
             _ => raw,
         }
     };
@@ -148,6 +178,28 @@ pub(super) fn command(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         );
         return Ok(r);
     }
+    if let Some(d) = st(a, "chdir")
+        && module != "raw"
+        && ctx.conn.exec(&format!("test -d {}", q(&d)))?.rc != 0
+    {
+        let started = std::time::SystemTime::now();
+        let mut r = out_to_res_ex(
+            Default::default(),
+            &cmdline,
+            started,
+            module == "command",
+            true,
+            false,
+        );
+        r.remove("rc");
+        r.insert("changed".into(), false.into());
+        r.insert("failed".into(), true.into());
+        r.insert(
+            "msg".into(),
+            "Unable to change directory before execution.".into(),
+        );
+        return Ok(r);
+    }
     let mut full = match st(a, "chdir") {
         Some(d) => format!("cd {} && {cmdline}", q(&d)),
         None => cmdline.clone(),
@@ -162,7 +214,48 @@ pub(super) fn command(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         Some(s) => ctx.conn.exec_stdin(&full, s.as_bytes())?,
         None => ctx.conn.exec(&full)?,
     };
-    Ok(out_to_res(o, &cmdline, started, module == "command"))
+    if module == "raw" {
+        // raw: only the exit code and the untouched streams
+        let mut r = res(true);
+        r.insert("rc".into(), o.rc.into());
+        r.insert("stdout".into(), o.stdout.clone().into());
+        r.insert("stderr".into(), o.stderr.clone().into());
+        r.insert("stdout_lines".into(), lines(&o.stdout));
+        r.insert("stderr_lines".into(), lines(&o.stderr));
+        return Ok(r);
+    }
+    let strip = bo(a, "strip_empty_ends", true);
+    let mut r = out_to_res_ex(o, &cmdline, started, module == "command", strip, true);
+    if module == "command" && r.get("rc").and_then(|v| v.as_i64()) == Some(127) {
+        // the program could not be executed at all
+        for k in ["start", "end", "delta"] {
+            r.remove(k);
+        }
+        r.insert("changed".into(), false.into());
+        r.insert("rc".into(), 2.into());
+        r.insert("msg".into(), "Error executing command.".into());
+        r.insert("stderr".into(), "".into());
+        r.insert("stderr_lines".into(), Value::Array(vec![]));
+    }
+    Ok(r)
+}
+
+/// `os.path.expandvars` over argv using the target's environment (unknown variables stay literal).
+fn expand_vars(ctx: &Ctx, parts: &mut [String]) -> Result<()> {
+    let o = ctx.conn.exec("env")?;
+    let env: std::collections::HashMap<&str, &str> =
+        o.stdout.lines().filter_map(|l| l.split_once('=')).collect();
+    let re = regex::Regex::new(r"\$(\w+)|\$\{([^}]+)\}").unwrap();
+    for p in parts.iter_mut() {
+        *p = re
+            .replace_all(p, |c: &regex::Captures| {
+                let name = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
+                env.get(name)
+                    .map_or_else(|| c[0].to_string(), |v| v.to_string())
+            })
+            .into_owned();
+    }
+    Ok(())
 }
 
 pub(super) fn script(a: &Args, ctx: &Ctx) -> Result<Res> {

@@ -1,0 +1,48 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/file}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory, mode: "0755"}
+      register: r1
+    - file: {path: "{{ d }}", state: directory, mode: "0755"}
+      register: r2
+    - file: {path: "{{ d }}/t", state: touch}
+      register: r3
+    - file: {path: "{{ d }}/t", state: touch, modification_time: "202001010000.00", access_time: preserve}
+      register: r4
+    - file: {path: "{{ d }}/t", mode: "u+x,g-r"}
+      register: r5
+    - file: {src: "{{ d }}/t", dest: "{{ d }}/l", state: link}
+      register: r6
+    - file: {src: "{{ d }}/t", dest: "{{ d }}/l", state: link}
+      register: r7
+    - file: {src: "{{ d }}/t", dest: "{{ d }}/h", state: hard}
+      register: r8
+    - file: {path: "{{ d }}/t", state: absent}
+      register: r9
+    - file: {path: "{{ d }}/t", state: absent}
+      register: r10
+    - file: {path: "{{ d }}/missing", state: file}
+      register: r11
+      ignore_errors: true
+    - file: {path: "{{ d }}/missing/x", state: touch}
+      register: r12
+      ignore_errors: true
+    - file: {path: "{{ d }}/a/b/c", state: directory, recurse: true, mode: "0750"}
+      register: r14
+    - file: {path: "{{ d }}/a", state: directory, recurse: true, mode: "0700"}
+      register: r15
+    - file: {path: "{{ d }}/a", state: directory, recurse: true, mode: "0700"}
+      register: r16
+    - file: {path: "{{ d }}/nl2", src: "{{ d }}/nowhere", state: link}
+      register: r18
+      ignore_errors: true
+    - file: {path: "{{ d }}/bad", state: bogus}
+      register: r19
+      ignore_errors: true
+    - file: {path: "{{ d }}/f", state: touch, mode: "0600"}
+      register: r20
+    - debug: msg="{{ item.keys() | sort | list }} {{ item.changed }} {{ item.msg | default('-') }} {{ item.mode | default('-') }} {{ item.state | default('-') }}"
+      loop: "{{ [r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12,r14,r15,r16,r18,r19,r20] }}"
+      loop_control: {label: x}

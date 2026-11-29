@@ -1,0 +1,71 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/lineinfile}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy: {dest: "{{ d }}/a", content: "alpha\nbeta=1\ngamma\nbeta=2\n# tail\n"}
+    - lineinfile: {path: "{{ d }}/a", regexp: "^beta=", line: "beta=9"}
+      register: r1
+    - lineinfile: {path: "{{ d }}/a", regexp: "^beta=", line: "beta=9"}
+      register: r2
+    - lineinfile: {path: "{{ d }}/a", regexp: "^beta=", line: "beta=0", firstmatch: true}
+      register: r3
+    - lineinfile: {path: "{{ d }}/a", line: "new", insertafter: "^gamma"}
+      register: r4
+    - lineinfile: {path: "{{ d }}/a", line: "top", insertbefore: BOF}
+      register: r5
+    - lineinfile: {path: "{{ d }}/a", line: "pre", insertbefore: "^# tail"}
+      register: r6
+    - lineinfile: {path: "{{ d }}/a", regexp: "^(?P<k>gam)ma$", line: 'G-\g<k>', backrefs: true}
+      register: r7
+    - lineinfile: {path: "{{ d }}/a", regexp: "^(alpha)$", line: '\1-\1', backrefs: true}
+      register: r8
+    - lineinfile: {path: "{{ d }}/a", regexp: "^nomatch(.)", line: 'x\1', backrefs: true}
+      register: r9
+    - lineinfile: {path: "{{ d }}/a", regexp: "^top$", state: absent}
+      register: r10
+    - lineinfile: {path: "{{ d }}/a", line: "new", state: absent}
+      register: r11
+    - lineinfile: {path: "{{ d }}/a", line: "new", state: absent}
+      register: r12
+    - lineinfile: {path: "{{ d }}/nofile", line: "x"}
+      register: r13
+      ignore_errors: true
+    - lineinfile: {path: "{{ d }}/nofile", line: "x", create: true}
+      register: r14
+    - lineinfile: {path: "{{ d }}/a", search_string: "pre", line: "PRE"}
+      register: r15
+    - lineinfile: {path: "{{ d }}/a", line: "back", backup: true}
+      register: r16
+    - lineinfile: {path: "{{ d }}/a", line: "val", validate: "false %s"}
+      register: r17
+      ignore_errors: true
+    - lineinfile: {path: "{{ d }}/a", line: "a\nb"}
+      register: r19
+    - lineinfile: {path: "{{ d }}/a", line: "nonl", insertafter: EOF}
+      register: r20
+    - copy: {dest: "{{ d }}/b", content: "no newline at end"}
+    - lineinfile: {path: "{{ d }}/b", line: "added"}
+      register: r21
+    - copy: {dest: "{{ d }}/c", content: "one\ntwo\n"}
+    - replace: {path: "{{ d }}/c", regexp: "o", replace: "0"}
+      register: s1
+    - replace: {path: "{{ d }}/c", regexp: "o", replace: "0"}
+      register: s2
+    - replace: {path: "{{ d }}/c", regexp: "^(t)(w)", replace: '\2\1'}
+      register: s3
+    - replace: {path: "{{ d }}/c", after: "^0ne", before: "$", regexp: "w", replace: "W"}
+      register: s4
+    - replace: {path: "{{ d }}/c", regexp: "(?P<x>n)", replace: '[\g<x>]'}
+      register: s5
+    - replace: {path: "{{ d }}/c", regexp: "zzz", replace: "y"}
+      register: s6
+    - replace: {path: "{{ d }}/c", regexp: "\\d+", replace: "N", backup: true}
+      register: s7
+    - shell: "cat {{ d }}/a; echo ==; cat {{ d }}/b; echo ==; cat {{ d }}/c; echo ==; cat {{ d }}/nofile"
+      register: out
+    - debug: msg="{{ item.changed }} {{ item.msg | default('-') }} {{ item.keys() | sort | list }}"
+      loop: "{{ [r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12,r13,r14,r15,r16,r17,r19,r20,r21,s1,s2,s3,s4,s5,s6,s7] }}"
+      loop_control: {label: x}
+    - debug: var=out.stdout_lines
