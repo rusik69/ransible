@@ -46,7 +46,7 @@ ok: [localhost] => {
 
 TASK [debug] *******************************************************************
 ok: [localhost] => {
-    "msg": "[true, \"/private/tmp/ransible-probe/stat/a.txt\", false, true, false, true, \"0755\"]"
+    "msg": "[true, \"a.txt\", \"/tmp/ransible-probe/stat/a.txt\", false, true, false, true, \"0755\"]"
 }
 
 TASK [debug] *******************************************************************

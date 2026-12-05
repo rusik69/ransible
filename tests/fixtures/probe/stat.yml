@@ -20,5 +20,5 @@
       register: s6
     - debug: msg="{{ (s1.stat.keys() | reject('in', ['birthtime', 'flags', 'generation']) | sort | list) | to_json }}"
     - debug: msg="{{ [s1.stat.exists, s1.stat.isreg, s1.stat.isdir, s1.stat.islnk, s1.stat.size, s1.stat.mode, s1.stat.uid == lookup('pipe', 'id -u') | int, s1.stat.checksum] | to_json }}"
-    - debug: msg="{{ [s2.stat.islnk, s2.stat.lnk_source | default('-'), s3.stat.islnk, s3.stat.isreg, s4.stat.exists, s5.stat.isdir, s5.stat.mode] | to_json }}"
+    - debug: msg="{{ [s2.stat.islnk, s2.stat.lnk_source | default('-') | basename, s2.stat.lnk_target | default('-'), s3.stat.islnk, s3.stat.isreg, s4.stat.exists, s5.stat.isdir, s5.stat.mode] | to_json }}"
     - debug: msg="{{ s6.keys() | sort | list | to_json }} {{ s6.stat | type_debug }}"
