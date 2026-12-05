@@ -36,12 +36,12 @@ ok: [localhost]
 
 TASK [debug] *******************************************************************
 ok: [localhost] => {
-    "msg": "[\"atime\", \"birthtime\", \"block_size\", \"blocks\", \"charset\", \"checksum\", \"ctime\", \"dev\", \"device_type\", \"disk_usage_bytes\", \"executable\", \"exists\", \"flags\", \"generation\", \"gid\", \"gr_name\", \"inode\", \"isblk\", \"ischr\", \"isdir\", \"isfifo\", \"isgid\", \"islnk\", \"isreg\", \"issock\", \"isuid\", \"mimetype\", \"mode\", \"mtime\", \"nlink\", \"path\", \"pw_name\", \"readable\", \"rgrp\", \"roth\", \"rusr\", \"size\", \"uid\", \"wgrp\", \"woth\", \"writeable\", \"wusr\", \"xgrp\", \"xoth\", \"xusr\"]"
+    "msg": "[\"atime\", \"block_size\", \"blocks\", \"charset\", \"checksum\", \"ctime\", \"dev\", \"device_type\", \"disk_usage_bytes\", \"executable\", \"exists\", \"gid\", \"gr_name\", \"inode\", \"isblk\", \"ischr\", \"isdir\", \"isfifo\", \"isgid\", \"islnk\", \"isreg\", \"issock\", \"isuid\", \"mimetype\", \"mode\", \"mtime\", \"nlink\", \"path\", \"pw_name\", \"readable\", \"rgrp\", \"roth\", \"rusr\", \"size\", \"uid\", \"wgrp\", \"woth\", \"writeable\", \"wusr\", \"xgrp\", \"xoth\", \"xusr\"]"
 }
 
 TASK [debug] *******************************************************************
 ok: [localhost] => {
-    "msg": "[true, true, false, false, 6, \"0644\", 501, \"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03\"]"
+    "msg": "[true, true, false, false, 6, \"0644\", true, \"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03\"]"
 }
 
 TASK [debug] *******************************************************************
