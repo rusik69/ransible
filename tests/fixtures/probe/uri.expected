@@ -1,9 +1,11 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
 
 PLAY [localhost] ***************************************************************
 
 TASK [file] ********************************************************************
-[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
-ok: [localhost]
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
 
 TASK [file] ********************************************************************
 changed: [localhost]
@@ -38,7 +40,7 @@ Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/uri
 19     - uri: {url: "http://127.0.0.1:18766/nope"}
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"changed": false, "connection": "close", "content_length": "460", "content_type": "text/html;charset=utf-8", "date": "Sun, 29 Nov 2026 14:00:12 GMT", "elapsed": 0, "msg": "Status code was 404 and not [200]: HTTP Error 404: File not found", "redirected": false, "server": "SimpleHTTP/0.6 Python/3.14.6", "status": 404, "url": "http://127.0.0.1:18766/nope"}
+fatal: [localhost]: FAILED! => {"changed": false, "connection": "close", "content_length": "460", "content_type": "text/html;charset=utf-8", "date": "Sat, 05 Dec 2026 10:44:57 GMT", "elapsed": 0, "msg": "Status code was 404 and not [200]: HTTP Error 404: File not found", "redirected": false, "server": "SimpleHTTP Python/3.15.2", "status": 404, "url": "http://127.0.0.1:18766/nope"}
 ...ignoring
 
 TASK [uri] *********************************************************************
@@ -69,7 +71,7 @@ TASK [get_url] *****************************************************************
 ok: [localhost]
 
 TASK [get_url] *****************************************************************
-[ERROR]: Task failed: Module failed: The checksum for /Users/rusik/.ansible/tmp/ansible-tmp-1795960814.5346172-53219-62673273242757/tmp8oemq_gw did not match 0000; it was 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03.
+[ERROR]: Task failed: Module failed: The checksum for /Users/rusik/.ansible/tmp/ansible-tmp-1796467499.8235269-32972-233754194152283/tmp4gsol8w8 did not match 0000; it was 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03.
 Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/uri.yml:35:7
 
 33     - get_url: {url: "http://127.0.0.1:18766/t.txt", dest: /tmp/ransible-probe/http/gu.out}
@@ -77,11 +79,11 @@ Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/uri
 35     - get_url: {url: "http://127.0.0.1:18766/t.txt", dest: /tmp/ransible-probe/http/gu.out, checksum: "sha256:0000"}
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"changed": false, "checksum_dest": "f572d396fae9206628714fb2ce00f72e94f2258f", "checksum_src": "f572d396fae9206628714fb2ce00f72e94f2258f", "dest": "/tmp/ransible-probe/http/gu.out", "elapsed": 0, "gid": 20, "group": "staff", "mode": "0644", "msg": "The checksum for /Users/rusik/.ansible/tmp/ansible-tmp-1795960814.5346172-53219-62673273242757/tmp8oemq_gw did not match 0000; it was 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03.", "owner": "rusik", "size": 6, "src": "/Users/rusik/.ansible/tmp/ansible-tmp-1795960814.5346172-53219-62673273242757/tmp8oemq_gw", "state": "file", "uid": 501, "url": "http://127.0.0.1:18766/t.txt"}
+fatal: [localhost]: FAILED! => {"changed": false, "checksum_dest": "f572d396fae9206628714fb2ce00f72e94f2258f", "checksum_src": "f572d396fae9206628714fb2ce00f72e94f2258f", "dest": "/tmp/ransible-probe/http/gu.out", "elapsed": 0, "gid": 20, "group": "staff", "mode": "0644", "msg": "The checksum for /Users/rusik/.ansible/tmp/ansible-tmp-1796467499.8235269-32972-233754194152283/tmp4gsol8w8 did not match 0000; it was 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03.", "owner": "rusik", "size": 6, "src": "/Users/rusik/.ansible/tmp/ansible-tmp-1796467499.8235269-32972-233754194152283/tmp4gsol8w8", "state": "file", "uid": 501, "url": "http://127.0.0.1:18766/t.txt"}
 ...ignoring
 
 TASK [get_url] *****************************************************************
-[ERROR]: Task failed: Module failed: Request failed
+[ERROR]: Task failed: Module failed: Request failed with msg HTTP Error 404: File not found
 Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/uri.yml:38:7
 
 36       register: g3
@@ -89,7 +91,7 @@ Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/uri
 38     - get_url: {url: "http://127.0.0.1:18766/nope", dest: /tmp/ransible-probe/http/gu2.out}
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"changed": false, "dest": "/tmp/ransible-probe/http/gu2.out", "elapsed": 0, "msg": "Request failed", "response": "HTTP Error 404: File not found", "status_code": 404, "url": "http://127.0.0.1:18766/nope"}
+fatal: [localhost]: FAILED! => {"changed": false, "dest": "/tmp/ransible-probe/http/gu2.out", "elapsed": 0, "msg": "Request failed with msg HTTP Error 404: File not found", "response": "HTTP Error 404: File not found", "status_code": 404, "url": "http://127.0.0.1:18766/nope"}
 ...ignoring
 
 TASK [command] *****************************************************************
@@ -97,42 +99,42 @@ changed: [localhost]
 
 TASK [debug] *******************************************************************
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'content', 'content_length', 'content_type', 'cookies', 'cookies_string', 'date', 'elapsed', 'failed', 'json', 'last_modified', 'msg', 'redirected', 'server', 'status', 'url'] 200 OK (9 bytes) False"
+    "msg": "['ansible_parsed', 'changed', 'content', 'content_length', 'content_type', 'cookies', 'cookies_string', 'date', 'elapsed', 'failed', 'json', 'last_modified', 'msg', 'redirected', 'server', 'status', 'url'] 200 OK (9 bytes) False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'content', 'content_length', 'content_type', 'cookies', 'cookies_string', 'date', 'elapsed', 'failed', 'last_modified', 'msg', 'redirected', 'server', 'status', 'url'] 200 OK (6 bytes) False"
+    "msg": "['ansible_parsed', 'changed', 'content', 'content_length', 'content_type', 'cookies', 'cookies_string', 'date', 'elapsed', 'failed', 'last_modified', 'msg', 'redirected', 'server', 'status', 'url'] 200 OK (6 bytes) False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['body', 'changed', 'connection', 'content_length', 'content_type', 'date', 'elapsed', 'failed', 'msg', 'redirected', 'server', 'status', 'url'] 404 HTTP Error 404:... False"
+    "msg": "['ansible_parsed', 'body', 'changed', 'connection', 'content_length', 'content_type', 'date', 'elapsed', 'failed', 'msg', 'redirected', 'server', 'status', 'url'] 404 HTTP Error 404:... False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'connection', 'content_length', 'content_type', 'date', 'elapsed', 'exception', 'failed', 'msg', 'redirected', 'server', 'status', 'url'] 404 Status code was... False"
+    "msg": "['ansible_parsed', 'changed', 'connection', 'content_length', 'content_type', 'date', 'elapsed', 'exception', 'failed', 'msg', 'redirected', 'server', 'status', 'url'] 404 Status code was... False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'content_length', 'content_type', 'cookies', 'cookies_string', 'date', 'elapsed', 'failed', 'last_modified', 'msg', 'redirected', 'server', 'status', 'url'] 200 OK (6 bytes) False"
+    "msg": "['ansible_parsed', 'changed', 'content_length', 'content_type', 'cookies', 'cookies_string', 'date', 'elapsed', 'failed', 'last_modified', 'msg', 'redirected', 'server', 'status', 'url'] 200 OK (6 bytes) False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'elapsed', 'exception', 'failed', 'msg', 'redirected', 'status', 'url'] -1 Status code was... False"
+    "msg": "['ansible_parsed', 'changed', 'elapsed', 'exception', 'failed', 'msg', 'redirected', 'status', 'url'] -1 Status code was... False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'content_length', 'content_type', 'cookies', 'cookies_string', 'date', 'elapsed', 'failed', 'gid', 'group', 'last_modified', 'mode', 'msg', 'owner', 'path', 'redirected', 'server', 'size', 'state', 'status', 'uid', 'url'] 200 OK (6 bytes) True"
+    "msg": "['ansible_parsed', 'changed', 'content_length', 'content_type', 'cookies', 'cookies_string', 'date', 'elapsed', 'failed', 'gid', 'group', 'last_modified', 'mode', 'msg', 'owner', 'path', 'redirected', 'server', 'size', 'state', 'status', 'uid', 'url'] 200 OK (6 bytes) True"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'failed', 'stdout', 'stdout_lines'] - - False"
+    "msg": "['ansible_parsed', 'changed', 'failed', 'stdout', 'stdout_lines'] - - False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'checksum_dest', 'checksum_src', 'dest', 'elapsed', 'failed', 'gid', 'group', 'md5sum', 'mode', 'msg', 'owner', 'size', 'src', 'state', 'status_code', 'uid', 'url'] - OK (6 bytes) True"
+    "msg": "['ansible_parsed', 'changed', 'checksum_dest', 'checksum_src', 'dest', 'elapsed', 'failed', 'gid', 'group', 'md5sum', 'mode', 'msg', 'owner', 'size', 'src', 'state', 'status_code', 'uid', 'url'] - OK (6 bytes) True"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'dest', 'elapsed', 'failed', 'gid', 'group', 'mode', 'msg', 'owner', 'size', 'state', 'status_code', 'uid', 'url'] - HTTP Error 304:... False"
+    "msg": "['ansible_parsed', 'changed', 'dest', 'elapsed', 'failed', 'gid', 'group', 'mode', 'msg', 'owner', 'size', 'state', 'status_code', 'uid', 'url'] - HTTP Error 304:... False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'checksum_dest', 'checksum_src', 'dest', 'elapsed', 'exception', 'failed', 'gid', 'group', 'mode', 'msg', 'owner', 'size', 'src', 'state', 'uid', 'url'] - The checksum for... False"
+    "msg": "['ansible_parsed', 'changed', 'checksum_dest', 'checksum_src', 'dest', 'elapsed', 'exception', 'failed', 'gid', 'group', 'mode', 'msg', 'owner', 'size', 'src', 'state', 'uid', 'url'] - The checksum for... False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'dest', 'elapsed', 'exception', 'failed', 'msg', 'response', 'status_code', 'url'] - Request failed False"
+    "msg": "['ansible_parsed', 'changed', 'dest', 'elapsed', 'exception', 'failed', 'msg', 'response', 'status_code', 'url'] - Request failed... False"
 }
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=20   changed=7    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+localhost                  : ok=20   changed=8    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
 

@@ -1,9 +1,11 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
 
 PLAY [localhost] ***************************************************************
 
 TASK [file] ********************************************************************
-[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
-ok: [localhost]
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
 
 TASK [file] ********************************************************************
 changed: [localhost]
@@ -76,7 +78,7 @@ changed: [localhost]
 
 TASK [debug] *******************************************************************
 ok: [localhost] => {
-    "msg": "[[\"changed\", \"checksum\", \"dest\", \"failed\", \"gid\", \"group\", \"md5sum\", \"mode\", \"msg\", \"owner\", \"size\", \"src\", \"state\", \"uid\"], true, false, true, true, \"Source (/tmp/ransible-probe/assemble/nosuch) does not exist\", [\"changed\", \"content\", \"encoding\", \"failed\", \"source\"], \"base64\", \"aGlkCm9uZQp0d28KdGhyZWUK\", \"File not found: /tmp/ransible-probe/assemble/nosuch\", \"Source is a directory and must be a file: /tmp/ransible-probe/assemble/frag\"]"
+    "msg": "[[\"ansible_parsed\", \"changed\", \"checksum\", \"dest\", \"failed\", \"gid\", \"group\", \"md5sum\", \"mode\", \"msg\", \"owner\", \"size\", \"src\", \"state\", \"uid\"], true, false, true, true, \"Source (/tmp/ransible-probe/assemble/nosuch) does not exist\", [\"ansible_parsed\", \"changed\", \"content\", \"encoding\", \"failed\", \"source\"], \"base64\", \"aGlkCm9uZQp0d28KdGhyZWUK\", \"File not found: /tmp/ransible-probe/assemble/nosuch\", \"Source is a directory and must be a file: /tmp/ransible-probe/assemble/frag\"]"
 }
 
 TASK [debug] *******************************************************************
@@ -96,6 +98,7 @@ ok: [localhost] => {
 TASK [debug] *******************************************************************
 ok: [localhost] => {
     "msg": [
+        "ansible_parsed",
         "changed",
         "checksum",
         "dest",
@@ -114,5 +117,5 @@ ok: [localhost] => {
 }
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=18   changed=9    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+localhost                  : ok=18   changed=10   unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
 

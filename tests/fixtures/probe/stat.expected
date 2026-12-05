@@ -1,0 +1,59 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[\"atime\", \"birthtime\", \"block_size\", \"blocks\", \"charset\", \"checksum\", \"ctime\", \"dev\", \"device_type\", \"disk_usage_bytes\", \"executable\", \"exists\", \"flags\", \"generation\", \"gid\", \"gr_name\", \"inode\", \"isblk\", \"ischr\", \"isdir\", \"isfifo\", \"isgid\", \"islnk\", \"isreg\", \"issock\", \"isuid\", \"mimetype\", \"mode\", \"mtime\", \"nlink\", \"path\", \"pw_name\", \"readable\", \"rgrp\", \"roth\", \"rusr\", \"size\", \"uid\", \"wgrp\", \"woth\", \"writeable\", \"wusr\", \"xgrp\", \"xoth\", \"xusr\"]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[true, true, false, false, 6, \"0644\", 501, \"5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03\"]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[true, \"/private/tmp/ransible-probe/stat/a.txt\", false, true, false, true, \"0755\"]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[\"ansible_parsed\", \"changed\", \"failed\", \"stat\"] dict"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

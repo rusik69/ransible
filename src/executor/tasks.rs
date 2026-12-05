@@ -71,28 +71,62 @@ impl Runner {
                 }
             }
         }
-        let max_tries = if t.kw.contains_key("until") {
-            t.kw.get("retries").and_then(|v| v.as_u64()).unwrap_or(3) + 1
-        } else {
-            1
-        };
-        let delay = t.kw.get("delay").and_then(|v| v.as_u64()).unwrap_or(5);
+        // `retries` (default 3) is the total number of attempts; without `until` the task is
+        // retried until it no longer fails
+        let retrying = t.kw.contains_key("until") || t.kw.contains_key("retries");
+        let retries =
+            t.kw.get("retries")
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(3);
+        let max_tries = if retrying { retries.max(1) } else { 1 };
+        let delay =
+            t.kw.get("delay")
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(5);
         let mut tries = 0;
         loop {
             tries += 1;
             let mut out = self.run_module_once(h, t, env, &mut vars);
-            if let Some(until) = t.kw.get("until") {
-                let reg = t.kw.get("register").and_then(|r| r.as_str()).unwrap_or("_");
-                let mut v2 = vars.clone();
-                v2.insert(reg.into(), Value::Object(out.res.clone()));
-                let done = match until {
-                    Value::String(s) => self.templar.eval_bool(s, &v2).unwrap_or(false),
-                    o => loose_bool(o).unwrap_or(true),
+            if retrying {
+                let done = match t.kw.get("until") {
+                    Some(until) => {
+                        let reg = t.kw.get("register").and_then(|r| r.as_str()).unwrap_or("_");
+                        let mut v2 = vars.clone();
+                        v2.insert(reg.into(), Value::Object(out.res.clone()));
+                        match until {
+                            Value::String(s) => self.templar.eval_bool(s, &v2).unwrap_or(false),
+                            o => loose_bool(o).unwrap_or(true),
+                        }
+                    }
+                    None => out.kind != Kind::Failed && out.kind != Kind::Unreachable,
                 };
                 out.res.insert("attempts".into(), tries.into());
-                if !done && tries < max_tries {
-                    std::thread::sleep(std::time::Duration::from_secs(delay));
-                    continue;
+                if !done && out.kind != Kind::Unreachable {
+                    let label = match (&t.role, &t.name) {
+                        (Some(r), Some(n)) => format!("{r} : {n}"),
+                        (None, Some(n)) => n.clone(),
+                        (_, None) => t.module.clone(),
+                    };
+                    self.sink.emit(&Event::Message {
+                        text: format!(
+                            "FAILED - RETRYING: [{}]: {label} ({} retries left).",
+                            h.name,
+                            retries.saturating_sub(tries)
+                        ),
+                    });
+                    if tries < max_tries {
+                        std::thread::sleep(std::time::Duration::from_secs(delay));
+                        continue;
+                    }
+                }
+                if done {
+                    return out;
                 }
                 if !done && out.kind != Kind::Unreachable {
                     out.kind = Kind::Failed;

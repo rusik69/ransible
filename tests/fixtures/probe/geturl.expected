@@ -1,0 +1,62 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [get_url] *****************************************************************
+changed: [localhost]
+
+TASK [get_url] *****************************************************************
+ok: [localhost]
+
+TASK [get_url] *****************************************************************
+changed: [localhost]
+
+TASK [get_url] *****************************************************************
+[ERROR]: Task failed: Module failed: The checksum for /Users/rusik/.ansible/tmp/ansible-tmp-1796467425.302839-28713-234445337190545/tmp47d471xu did not match 0000000000000000000000000000000000000000000000000000000000000000; it was d4e4877bac978b7952f0d544fc52ebff5411d351d129f1f056fa43f11da9af2b.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/geturl.yml:14:7
+
+12     - get_url: {url: "file://{{ d }}/src.txt", dest: "{{ d }}/chk.txt", checksum: "sha256:d4e4877bac978b7952f0d544...
+13       register: r3
+14     - get_url: {url: "file://{{ d }}/src.txt", dest: "{{ d }}/bad.txt", checksum: "sha256:000000000000000000000000...
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "checksum_dest": null, "checksum_src": "997e49bbf4ad5ee847d0e77aa30648c70c71323c", "dest": "/tmp/ransible-probe/geturl/bad.txt", "elapsed": 0, "msg": "The checksum for /Users/rusik/.ansible/tmp/ansible-tmp-1796467425.302839-28713-234445337190545/tmp47d471xu did not match 0000000000000000000000000000000000000000000000000000000000000000; it was d4e4877bac978b7952f0d544fc52ebff5411d351d129f1f056fa43f11da9af2b.", "src": "/Users/rusik/.ansible/tmp/ansible-tmp-1796467425.302839-28713-234445337190545/tmp47d471xu", "url": "file:///tmp/ransible-probe/geturl/src.txt"}
+...ignoring
+
+TASK [get_url] *****************************************************************
+[ERROR]: Task failed: Module failed: failed to create temporary content file: 'NoneType' object has no attribute 'read'
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/geturl.yml:17:7
+
+15       register: r4
+16       ignore_errors: true
+17     - get_url: {url: "file://{{ d }}/nosuch.txt", dest: "{{ d }}/miss.txt"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 0, "msg": "failed to create temporary content file: 'NoneType' object has no attribute 'read'"}
+...ignoring
+
+TASK [get_url] *****************************************************************
+[ERROR]: Task failed: Module failed: Destination /tmp/ransible-probe/geturl/sub/dir does not exist
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/geturl.yml:20:7
+
+18       register: r5
+19       ignore_errors: true
+20     - get_url: {url: "file://{{ d }}/src.txt", dest: "{{ d }}/sub/dir/out.txt", mode: "0644"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "checksum_dest": null, "checksum_src": "997e49bbf4ad5ee847d0e77aa30648c70c71323c", "dest": "/tmp/ransible-probe/geturl/sub/dir/out.txt", "elapsed": 0, "msg": "Destination /tmp/ransible-probe/geturl/sub/dir does not exist", "src": "/Users/rusik/.ansible/tmp/ansible-tmp-1796467425.916667-28746-97899399430525/tmpqy_kms98", "url": "file:///tmp/ransible-probe/geturl/src.txt"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=5    unreachable=0    failed=1    skipped=0    rescued=0    ignored=2   
+

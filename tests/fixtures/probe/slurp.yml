@@ -1,0 +1,19 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/slurp}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy: {dest: "{{ d }}/a.txt", content: "hello\nworld\n"}
+    - slurp: {src: "{{ d }}/a.txt"}
+      register: r1
+    - slurp: {src: "{{ d }}/nope.txt"}
+      register: r2
+      ignore_errors: true
+    - slurp: {src: "{{ d }}" }
+      register: r3
+      ignore_errors: true
+    - debug: msg="{{ r1.content | b64decode }}"
+    - debug: msg="{{ [r1.keys() | sort | list, r1.encoding | default('-')] | to_json }}"
+    - debug: msg="{{ r2.failed }} {{ r2.msg | default('-') | truncate(80) }}"
+    - debug: msg="{{ r3.failed }} {{ r3.msg | default('-') | truncate(80) }}"

@@ -1,9 +1,11 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
 
 PLAY [localhost] ***************************************************************
 
 TASK [file] ********************************************************************
-[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
-changed: [localhost]
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+ok: [localhost]
 
 TASK [command] *****************************************************************
 changed: [localhost]
@@ -53,7 +55,7 @@ Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/com
 28     - shell: "exit 3"
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"changed": true, "cmd": "exit 3", "delta": "0:00:00.006902", "end": "2026-11-29 14:47:22.506931", "msg": "The command exited with a non-zero return code.", "rc": 3, "start": "2026-11-29 14:47:22.500029", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+fatal: [localhost]: FAILED! => {"changed": true, "cmd": "exit 3", "delta": "0:00:00.011401", "end": "2026-12-05 11:43:06.922861", "msg": "The command exited with a non-zero return code.", "rc": 3, "start": "2026-12-05 11:43:06.911460", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
 ...ignoring
 
 TASK [command] *****************************************************************
@@ -65,7 +67,7 @@ Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/com
 31     - command: /nonexistent/bin
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"changed": false, "cmd": "/nonexistent/bin", "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["/nonexistent/bin"], "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
 ...ignoring
 
 TASK [shell] *******************************************************************
@@ -97,60 +99,60 @@ fatal: [localhost]: FAILED! => {"changed": false, "msg": "one of the following i
 
 TASK [debug] *******************************************************************
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"hi\" ['hi'] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"hi\" ['hi'] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"a b c\" ['a b c'] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"a b c\" ['a b c'] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"x\" ['x'] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"x\" ['x'] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'exception', 'failed', 'msg', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] False - Unable to change directory before execution. \"\" [] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'exception', 'failed', 'msg', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] False - Unable to change directory before execution. \"\" [] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] False 0 Did not run command since '/tmp' exists \"skipped, since /tmp exists\" ['skipped, since /tmp exists'] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] False 0 Did not run command since '/tmp' exists \"skipped, since /tmp exists\" ['skipped, since /tmp exists'] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] False 0 Did not run command since '/nonexistent-zzz' does not exist \"skipped, since /nonexistent-zzz does not exist\" ['skipped, since /nonexistent-zzz does not exist'] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] False 0 Did not run command since '/nonexistent-zzz' does not exist \"skipped, since /nonexistent-zzz does not exist\" ['skipped, since /nonexistent-zzz does not exist'] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"hello\" ['hello'] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"hello\" ['hello'] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"hello\" ['hello'] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"hello\" ['hello'] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"a\\r\\nb\" ['a', 'b'] \"err\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"a\\r\\nb\" ['a', 'b'] \"err\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"a\\n\\n\\n\" ['a', '', ''] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"a\\n\\n\\n\" ['a', '', ''] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'exception', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 3 The command exited with a non-zero return code. \"\" [] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'exception', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 3 The command exited with a non-zero return code. \"\" [] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'exception', 'failed', 'msg', 'rc', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] False 2 Error executing command. \"\" [] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'exception', 'failed', 'msg', 'rc', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] False 2 Error executing command. \"\" [] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"/bin/bash\" ['/bin/bash'] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"/bin/bash\" ['/bin/bash'] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"abc $RS_UNSET_ZZ\" ['abc $RS_UNSET_ZZ'] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"abc $RS_UNSET_ZZ\" ['abc $RS_UNSET_ZZ'] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"$RS_PROBE\" ['$RS_PROBE'] \"\""
+    "msg": "['ansible_parsed', 'changed', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0  \"$RS_PROBE\" ['$RS_PROBE'] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'changed_when_result', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] False 0  \"hi\" ['hi'] \"\""
+    "msg": "['ansible_parsed', 'changed', 'changed_when_result', 'cmd', 'delta', 'end', 'failed', 'msg', 'rc', 'start', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] False 0  \"hi\" ['hi'] \"\""
 }
 ok: [localhost] => (item=x) => {
     "msg": "['changed', 'failed', 'rc', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] True 0 - \"raw\\n\" ['raw'] \"\""
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'exception', 'failed', 'msg'] False - one of the following is required: _raw_params, cmd, argv \"-\" - \"-\""
+    "msg": "['ansible_parsed', 'changed', 'exception', 'failed', 'msg'] False - one of the following is required: _raw_params, cmd, argv \"-\" - \"-\""
 }
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=20   changed=13   unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+localhost                  : ok=20   changed=12   unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
 

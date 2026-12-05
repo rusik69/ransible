@@ -1,0 +1,39 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/unarchive}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}/src/sub", state: directory}
+    - copy: {dest: "{{ d }}/src/a.txt", content: "aaa\n"}
+    - copy: {dest: "{{ d }}/src/b.log", content: "bbb\n"}
+    - copy: {dest: "{{ d }}/src/sub/c.txt", content: "ccc\n"}
+    - command: tar czf {{ d }}/src.tgz -C {{ d }}/src .
+      changed_when: false
+    - command: tar cf {{ d }}/src.tar -C {{ d }}/src .
+      changed_when: false
+    - file: {path: "{{ item }}", state: directory}
+      loop: ["{{ d }}/out1", "{{ d }}/out2", "{{ d }}/out3", "{{ d }}/out4"]
+    - unarchive: {src: "{{ d }}/src.tgz", dest: "{{ d }}/out1", remote_src: true, creates: "{{ d }}/out1/a.txt"}
+      register: r1
+    - unarchive: {src: "{{ d }}/src.tgz", dest: "{{ d }}/out1", remote_src: true, creates: "{{ d }}/out1/a.txt"}
+      register: r2
+    - unarchive: {src: "{{ d }}/src.tgz", dest: "{{ d }}/out2", remote_src: true, exclude: ["*b*"]}
+      register: r3
+    - unarchive: {src: "{{ d }}/src.tar", dest: "{{ d }}/out3", remote_src: true, mode: "0700"}
+      register: r4
+    - unarchive: {src: "{{ d }}/nosuch.tgz", dest: "{{ d }}/out4", remote_src: true}
+      register: r5
+      ignore_errors: true
+    - unarchive: {src: "{{ d }}/src.tgz", dest: "{{ d }}/out4"}
+      register: r6
+    - find: {paths: "{{ d }}/out1", file_type: any, recurse: true}
+      register: f1
+    - find: {paths: "{{ d }}/out2", file_type: any, recurse: true}
+      register: f2
+    - find: {paths: "{{ d }}/out3", file_type: any, recurse: true}
+      register: f3
+    - debug: msg="{{ [r1.changed, r2.changed, r3.changed, r4.changed, r5.changed | default('-'), r6.changed] | to_json }}"
+    - debug: msg="{{ r1.keys() | sort | list | to_json }}"
+    - debug: msg="{{ f1.files | map(attribute='path') | map('basename') | sort | join(',') }}"
+    - debug: msg="{{ f2.files | map(attribute='path') | map('basename') | sort | join(',') }}"
+    - debug: msg="{{ f3.files | map(attribute='path') | map('basename') | sort | join(',') }}"

@@ -1,9 +1,11 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
 
 PLAY [localhost] ***************************************************************
 
 TASK [file] ********************************************************************
-[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
-ok: [localhost]
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
 
 TASK [file] ********************************************************************
 changed: [localhost]
@@ -61,7 +63,7 @@ changed: [localhost]
 
 TASK [debug] *******************************************************************
 ok: [localhost] => {
-    "msg": "[[\"changed\", \"diff\", \"failed\", \"gid\", \"group\", \"mode\", \"msg\", \"owner\", \"path\", \"size\", \"state\", \"uid\"], true, false, true, true, true, true, true, true, true, \"Destination /tmp/ransible-probe/ini/nofile.ini does not exist!\", true, true, true, \"section and option added\", \"option changed\", \"option changed\", \"option added\"]"
+    "msg": "[[\"ansible_parsed\", \"changed\", \"diff\", \"failed\", \"gid\", \"group\", \"mode\", \"msg\", \"owner\", \"path\", \"size\", \"state\", \"uid\"], true, false, true, true, true, true, true, true, true, \"Destination /tmp/ransible-probe/ini/nofile.ini does not exist!\", true, true, true, \"section and option added\", \"option changed\", \"option changed\", \"option added\"]"
 }
 
 TASK [debug] *******************************************************************
@@ -82,5 +84,5 @@ ok: [localhost] => {
 }
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=18   changed=13   unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+localhost                  : ok=18   changed=14   unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
 

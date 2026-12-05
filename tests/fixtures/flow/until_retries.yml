@@ -1,0 +1,30 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - shell: "test -f /tmp/ransible-flow-untilflag || (touch /tmp/ransible-flow-untilflag; exit 1)"
+      register: r
+      until: r.rc == 0
+      retries: 3
+      delay: 0
+    - debug: msg="{{ r.attempts }}"
+    - file: {path: /tmp/ransible-flow-untilflag, state: absent}
+    - command: "false"
+      register: r2
+      until: r2.rc == 0
+      retries: 2
+      delay: 0
+      ignore_errors: true
+    - debug: msg="{{ r2.attempts }} {{ r2.failed }} {{ r2.msg | default('-') }}"
+    - command: "false"
+      register: r3
+      retries: 5
+      delay: 0
+      ignore_errors: true
+    - debug: msg="{{ r3.attempts | default('none') }}"
+    - command: "echo {{ item }}"
+      loop: [1, 2]
+      register: r4
+      until: r4.rc == 0
+      retries: 1
+      delay: 0
+    - debug: msg="{{ r4.results | map(attribute='attempts') | list }}"

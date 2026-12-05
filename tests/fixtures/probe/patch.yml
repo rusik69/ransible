@@ -1,0 +1,27 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/patch}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy: {dest: "{{ d }}/f.txt", content: "line1\nline2\nline3\n"}
+    - copy:
+        dest: "{{ d }}/p.diff"
+        content: |
+          --- a/f.txt
+          +++ b/f.txt
+          @@ -1,3 +1,4 @@
+           line1
+          +inserted
+           line2
+           line3
+    - patch: {src: "{{ d }}/p.diff", dest: "{{ d }}/f.txt", strip: 1}
+      register: r1
+    - patch: {src: "{{ d }}/p.diff", dest: "{{ d }}/f.txt", strip: 1}
+      register: r2
+      ignore_errors: true
+    - slurp: {src: "{{ d }}/f.txt"}
+      register: s1
+    - debug: msg="{{ [r1.changed, r2.changed | default('-')] | to_json }}"
+    - debug: msg="{{ r1.keys() | sort | list | to_json }}"
+    - debug: msg="{{ s1.content | b64decode }}"

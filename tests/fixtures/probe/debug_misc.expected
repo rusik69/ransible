@@ -1,3 +1,5 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
 
 PLAY [localhost] ***************************************************************
 
@@ -55,7 +57,7 @@ TASK [debug] *******************************************************************
 skipping: [localhost]
 
 TASK [ping] ********************************************************************
-[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
 ok: [localhost]
 
 TASK [ping] ********************************************************************
@@ -83,7 +85,7 @@ ok: [localhost]
 
 TASK [debug] *******************************************************************
 ok: [localhost] => {
-    "msg": "[[\"changed\", \"failed\", \"msg\"], \"Hello world!\", [\"changed\", \"failed\", \"msg\"], [\"changed\", \"failed\", \"lst\"], [1, 2], \"<< error 1 - 'undefined_zz' is undefined >>\", [\"changed\", \"dd.a\", \"failed\"], 1, [\"a\", \"str\"], [\"changed\", \"failed\", \"s | upper\"], \"STR\", [\"changed\", \"failed\", \"skipped\", \"skipped_reason\"], \"pong\", \"Task failed: Module failed: boom\", {\"changed\": true, \"failed\": false, \"add_host\": {\"host_name\": \"newh\", \"groups\": [\"g1\", \"g2\"], \"host_vars\": {\"foo\": \"bar\"}}}, {\"changed\": false, \"failed\": false, \"ansible_facts\": {\"cf\": 1}}, [\"changed\", \"elapsed\", \"failed\"], [\"newh\"]]"
+    "msg": "[[\"changed\", \"failed\", \"msg\"], \"Hello world!\", [\"changed\", \"failed\", \"msg\"], [\"changed\", \"failed\", \"lst\"], [1, 2], \"<< error 1 - 'undefined_zz' is undefined >>\", [\"changed\", \"dd.a\", \"failed\"], 1, [\"a\", \"str\"], [\"changed\", \"failed\", \"s | upper\"], \"STR\", [\"changed\", \"failed\", \"msg\", \"skipped\", \"skipped_reason\"], \"pong\", \"Task failed: Module failed: boom\", {\"changed\": true, \"failed\": false, \"add_host\": {\"host_name\": \"newh\", \"groups\": [\"g1\", \"g2\"], \"host_vars\": {\"foo\": \"bar\"}}}, {\"changed\": false, \"failed\": false, \"ansible_facts\": {\"cf\": 1}}, [\"changed\", \"elapsed\", \"failed\"], [\"newh\"]]"
 }
 
 TASK [debug] *******************************************************************

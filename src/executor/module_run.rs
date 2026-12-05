@@ -2,6 +2,29 @@
 #![allow(unused_imports)]
 use super::*;
 
+/// Modules whose results never carry `ansible_parsed` (ansible-core 2.22):
+/// these are implemented as action plugins only (no module JSON is parsed),
+/// plus the command family members that bypass module execution (raw, script).
+const UNPARSED_MODULES: &[&str] = &[
+    "debug",
+    "set_fact",
+    "add_host",
+    "meta",
+    "gather_facts",
+    "noop",
+    "group_by",
+    "include_vars",
+    "assert",
+    "fail",
+    "pause",
+    "set_stats",
+    "validate_argument_spec",
+    "wait_for_connection",
+    "fetch",
+    "script",
+    "raw",
+];
+
 impl Runner {
     pub(super) fn run_module_once(
         &self,
@@ -272,15 +295,23 @@ impl Runner {
             }
         }
         res.entry("changed").or_insert(false.into());
+        let skipped = res
+            .get("skipped")
+            .and_then(|f| f.as_bool())
+            .unwrap_or(false);
+        // ansible-core 2.22 marks results of executed modules with `ansible_parsed: true`;
+        // action-plugin-only tasks never get the key, and skipped tasks don't either
+        // (the module was not executed, so there was no JSON to parse).
+        let short = t.module.rsplit('.').next().unwrap_or(&t.module);
+        let no_parsed = res.remove(crate::modules::NO_PARSED_MARKER).is_some();
+        if !UNPARSED_MODULES.contains(&short) && !skipped && !no_parsed {
+            res.insert("ansible_parsed".into(), true.into());
+        }
         let mut failed = res.get("failed").and_then(|f| f.as_bool()).unwrap_or(false);
         if failed && !res.contains_key("exception") {
             // Ansible adds this placeholder to every module failure
             res.insert("exception".into(), "(traceback unavailable)".into());
         }
-        let skipped = res
-            .get("skipped")
-            .and_then(|f| f.as_bool())
-            .unwrap_or(false);
         let mut changed = res
             .get("changed")
             .and_then(|f| f.as_bool())

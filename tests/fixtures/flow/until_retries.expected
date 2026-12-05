@@ -1,0 +1,43 @@
+PLAY [localhost] ***************************************************************
+TASK [shell] *******************************************************************
+FAILED - RETRYING: [localhost]: shell (2 retries left).
+changed: [localhost]
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": 2
+}
+TASK [file] ********************************************************************
+changed: [localhost]
+TASK [command] *****************************************************************
+FAILED - RETRYING: [localhost]: command (1 retries left).
+FAILED - RETRYING: [localhost]: command (0 retries left).
+fatal: [localhost]: FAILED! => {"attempts": 2, "changed": true, "cmd": ["false"], "delta": "X", "end": "X", "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "X", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "2 True The command exited with a non-zero return code."
+}
+TASK [command] *****************************************************************
+FAILED - RETRYING: [localhost]: command (4 retries left).
+FAILED - RETRYING: [localhost]: command (3 retries left).
+FAILED - RETRYING: [localhost]: command (2 retries left).
+FAILED - RETRYING: [localhost]: command (1 retries left).
+FAILED - RETRYING: [localhost]: command (0 retries left).
+fatal: [localhost]: FAILED! => {"attempts": 5, "changed": true, "cmd": ["false"], "delta": "X", "end": "X", "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "X", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": 5
+}
+TASK [command] *****************************************************************
+changed: [localhost] => (item=1)
+changed: [localhost] => (item=2)
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        1,
+        1
+    ]
+}
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   

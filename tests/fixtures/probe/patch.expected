@@ -1,0 +1,45 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [patch] *******************************************************************
+changed: [localhost]
+
+TASK [patch] *******************************************************************
+ok: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[true, false]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[\"ansible_parsed\", \"changed\", \"failed\"]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "line1\ninserted\nline2\nline3\n"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

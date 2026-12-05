@@ -1,0 +1,77 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=[{'n': 'a'}, 1]) => {
+    "msg": "a=1"
+}
+ok: [localhost] => (item=[{'n': 'a'}, 2]) => {
+    "msg": "a=2"
+}
+ok: [localhost] => (item=[{'n': 'b'}, 3]) => {
+    "msg": "b=3"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=1) => {
+    "msg": 1
+}
+ok: [localhost] => (item=2) => {
+    "msg": 2
+}
+ok: [localhost] => (item=3) => {
+    "msg": 3
+}
+ok: [localhost] => (item=4) => {
+    "msg": 4
+}
+ok: [localhost] => (item=5) => {
+    "msg": 5
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=[0, 'x']) => {
+    "msg": "0:x"
+}
+ok: [localhost] => (item=[1, 'y']) => {
+    "msg": "1:y"
+}
+ok: [localhost] => (item=[2, 'z']) => {
+    "msg": "2:z"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/loops.yml) => {
+    "msg": "loops.yml"
+}
+
+TASK [debug] *******************************************************************
+skipping: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=[1, 'a']) => {
+    "msg": "1-a"
+}
+ok: [localhost] => (item=[2, 'b']) => {
+    "msg": "2-b"
+}
+ok: [localhost] => (item=[3, None]) => {
+    "msg": "3-"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=1) => {
+    "msg": 1
+}
+ok: [localhost] => (item=2) => {
+    "msg": 2
+}
+ok: [localhost] => (item=3) => {
+    "msg": 3
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

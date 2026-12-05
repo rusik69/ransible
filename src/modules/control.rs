@@ -22,6 +22,8 @@ pub(super) fn debug(a: &Args, ctx: &Ctx) -> Result<Res> {
             "skipped_reason".into(),
             "Verbosity threshold not met.".into(),
         );
+        // ansible-core 2.22 also reports the reason through `msg`
+        r.insert("msg".into(), "Verbosity threshold not met.".into());
         r.insert("failed".into(), false.into());
         return Ok(r);
     }

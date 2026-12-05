@@ -1,0 +1,30 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/replace}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy: {dest: "{{ d }}/f.txt", content: "alpha\nbeta beta\ngamma\ndelta\n"}
+    - replace: {path: "{{ d }}/f.txt", regexp: "^beta", replace: "BETA"}
+      register: r1
+    - replace: {path: "{{ d }}/f.txt", regexp: "^beta", replace: "BETA"}
+      register: r2
+    - replace: {path: "{{ d }}/f.txt", regexp: "\\w+", replace: "X", backup: true}
+      register: r3
+    - replace: {path: "{{ d }}/f.txt", regexp: "gamma", after: "nope", replace: "G"}
+      register: r4
+    - replace: {path: "{{ d }}/f.txt", regexp: "zzz", replace: "G"}
+      register: r5
+    - replace: {path: "{{ d }}/nope.txt", regexp: "x", replace: "y"}
+      register: r6
+      ignore_errors: true
+    - replace: {path: "{{ d }}/f.txt", regexp: "(a+)", replace: "\\1\\1"}
+      register: r7
+    - slurp: {src: "{{ d }}/f.txt"}
+      register: s1
+    - find: {paths: "{{ d }}", file_type: any, use_regex: false}
+      register: f1
+    - debug: msg="{{ [r1.changed, r2.changed, r3.changed, r4.changed, r5.changed, r6.changed | default('-'), r7.changed] | to_json }}"
+    - debug: msg="{{ r1.keys() | sort | list | to_json }} {{ r6.msg | default('-') | truncate(60) }}"
+    - debug: msg="{{ s1.content | b64decode }}"
+    - debug: msg="{{ f1.matched }} {{ f1.files | length }}"

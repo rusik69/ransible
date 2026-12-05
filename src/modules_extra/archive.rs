@@ -115,6 +115,16 @@ pub(super) fn assemble(a: &Args, ctx: &Ctx) -> Result<Res> {
     Ok(r)
 }
 
+/// community.general.archive `is_archive()`: extension check on the basename.
+fn archive_name(p: &str) -> bool {
+    let base = p.rsplit('/').next().unwrap_or(p).to_ascii_lowercase();
+    [
+        ".tar", ".tar.gz", ".tar.bz2", ".tar.xz", ".tar.zst", ".tgz", ".tbz2", ".tzst", ".zip",
+    ]
+    .iter()
+    .any(|e| base.ends_with(e))
+}
+
 pub(super) fn archive(a: &Args, ctx: &Ctx) -> Result<Res> {
     let paths = list(a, "path");
     let dest = st(a, "dest").ok_or_else(|| anyhow!("missing required arguments: dest"))?;
@@ -195,7 +205,7 @@ pub(super) fn archive(a: &Args, ctx: &Ctx) -> Result<Res> {
         let ls = |flag: &str| -> Vec<String> {
             run_sh(
                 ctx,
-                &format!("cd {} && find . -maxdepth 1 -mindepth 1 {flag} -printf '%f\\n' 2>/dev/null | sort", q(dir)),
+                &format!("cd {} && find . -maxdepth 1 -mindepth 1 {flag} 2>/dev/null | sed 's|^\\./||' | sort", q(dir)),
             )
             .map(|o| o.stdout.lines().map(String::from).collect())
             .unwrap_or_default()
@@ -299,13 +309,31 @@ pub(super) fn archive(a: &Args, ctx: &Ctx) -> Result<Res> {
     };
     let removing = bo(a, "remove", false);
     if present.is_empty() {
-        if !missing.is_empty() && !dest_exists {
-            return Ok(fail(format!(
-                "Error, no source paths were found: {}",
-                missing.join(", ")
-            )));
+        // community.general.archive fails only when the expanded path list itself
+        // is empty (no input paths, everything excluded, or no glob matches);
+        // literal paths that do not exist merely land in `missing` and the module
+        // exits changed=false.
+        if expanded.is_empty() || expanded.iter().all(|p| excluded.contains(p)) {
+            return Ok(fail("Error, no source paths were found"));
         }
-        r.insert("state".into(), "absent".into());
+        // dest_state describes the untouched destination: "absent" when it does
+        // not exist, else "archive"/"compress" by extension (is_archive).
+        let ds = if dest_exists {
+            if archive_name(&dest) {
+                "archive"
+            } else {
+                "compress"
+            }
+        } else {
+            "absent"
+        };
+        r.insert("dest_state".into(), ds.into());
+        if dest_exists {
+            // ansible-core 2.22 add_path_info supplements results carrying a
+            // path/dest key with file facts when the file exists.
+            crate::modules::add_file_facts(ctx, &mut r, &dest);
+            r.remove("path");
+        }
         return Ok(r);
     }
     let changed = !dest_exists || (stale && force);

@@ -1,0 +1,24 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/stat}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory, mode: "0755"}
+    - copy: {dest: "{{ d }}/a.txt", content: "hello\n", mode: "0644"}
+    - file: {src: "{{ d }}/a.txt", dest: "{{ d }}/lnk", state: link}
+    - stat: {path: "{{ d }}/a.txt", get_checksum: true, checksum_algorithm: sha256, get_mime: true, get_attributes: false}
+      register: s1
+    - stat: {path: "{{ d }}/lnk", follow: false}
+      register: s2
+    - stat: {path: "{{ d }}/lnk", follow: true}
+      register: s3
+    - stat: {path: "{{ d }}/nope"}
+      register: s4
+    - stat: {path: "{{ d }}"}
+      register: s5
+    - stat: {path: ["{{ d }}/a.txt", "{{ d }}/nope"]}
+      register: s6
+    - debug: msg="{{ s1.stat.keys() | sort | list | to_json }}"
+    - debug: msg="{{ [s1.stat.exists, s1.stat.isreg, s1.stat.isdir, s1.stat.islnk, s1.stat.size, s1.stat.mode, s1.stat.uid, s1.stat.checksum] | to_json }}"
+    - debug: msg="{{ [s2.stat.islnk, s2.stat.lnk_source | default('-'), s3.stat.islnk, s3.stat.isreg, s4.stat.exists, s5.stat.isdir, s5.stat.mode] | to_json }}"
+    - debug: msg="{{ s6.keys() | sort | list | to_json }} {{ s6.stat | type_debug }}"

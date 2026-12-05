@@ -1,8 +1,10 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
 
 PLAY [localhost] ***************************************************************
 
 TASK [file] ********************************************************************
-[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
 changed: [localhost]
 
 TASK [file] ********************************************************************
@@ -97,58 +99,58 @@ changed: [localhost]
 
 TASK [debug] *******************************************************************
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] True - 0755 directory"
+    "msg": "['ansible_parsed', 'changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] True - 0755 directory"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] False - 0755 directory"
+    "msg": "['ansible_parsed', 'changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] False - 0755 directory"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'state', 'uid'] True - 0644 file"
+    "msg": "['ansible_parsed', 'changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'state', 'uid'] True - 0644 file"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'state', 'uid'] True - 0644 file"
+    "msg": "['ansible_parsed', 'changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'state', 'uid'] True - 0644 file"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] True - 0704 file"
+    "msg": "['ansible_parsed', 'changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] True - 0704 file"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - - link"
+    "msg": "['ansible_parsed', 'changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - - link"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] False - - link"
+    "msg": "['ansible_parsed', 'changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] False - - link"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0704 hard"
+    "msg": "['ansible_parsed', 'changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0704 hard"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'failed', 'path', 'state'] True - - absent"
+    "msg": "['ansible_parsed', 'changed', 'failed', 'path', 'state'] True - - absent"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'failed', 'path', 'state'] False - - absent"
+    "msg": "['ansible_parsed', 'changed', 'failed', 'path', 'state'] False - - absent"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'exception', 'failed', 'msg', 'path', 'state'] False file (/tmp/ransible-probe/file/missing) is absent, cannot continue - absent"
+    "msg": "['ansible_parsed', 'changed', 'exception', 'failed', 'msg', 'path', 'state'] False file (/tmp/ransible-probe/file/missing) is absent, cannot continue - absent"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'exception', 'failed', 'msg', 'path'] False Error, could not touch target. - -"
+    "msg": "['ansible_parsed', 'changed', 'exception', 'failed', 'msg', 'path'] False Error, could not touch target. - -"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] True - 0750 directory"
+    "msg": "['ansible_parsed', 'changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] True - 0750 directory"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] True - 0700 directory"
+    "msg": "['ansible_parsed', 'changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] True - 0700 directory"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] False - 0700 directory"
+    "msg": "['ansible_parsed', 'changed', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] False - 0700 directory"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'exception', 'failed', 'msg', 'path', 'src'] False src file does not exist, use 'force=yes' if you really want to create the link: /tmp/ransible-probe/file/nowhere - -"
+    "msg": "['ansible_parsed', 'changed', 'exception', 'failed', 'msg', 'path', 'src'] False src file does not exist, use 'force=yes' if you really want to create the link: /tmp/ransible-probe/file/nowhere - -"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'exception', 'failed', 'msg'] False value of state must be one of: absent, directory, file, hard, link, touch, got: bogus - -"
+    "msg": "['ansible_parsed', 'changed', 'exception', 'failed', 'msg'] False value of state must be one of: absent, directory, file, hard, link, touch, got: bogus - -"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'state', 'uid'] True - 0600 file"
+    "msg": "['ansible_parsed', 'changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'state', 'uid'] True - 0600 file"
 }
 
 PLAY RECAP *********************************************************************

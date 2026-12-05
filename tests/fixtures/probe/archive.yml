@@ -1,0 +1,32 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/archive}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}/src/sub", state: directory}
+    - copy: {dest: "{{ d }}/src/a.txt", content: "aaa\n"}
+    - copy: {dest: "{{ d }}/src/b.log", content: "bbb\n"}
+    - copy: {dest: "{{ d }}/src/sub/c.txt", content: "ccc\n"}
+    - archive: {path: ["{{ d }}/src"], dest: "{{ d }}/out1.tar.gz"}
+      register: a1
+    - archive: {path: ["{{ d }}/src"], dest: "{{ d }}/out1.tar.gz"}
+      register: a2
+    - archive: {path: ["{{ d }}/src/a.txt"], dest: "{{ d }}/single.gz"}
+      register: a3
+    - archive: {path: ["{{ d }}/src"], dest: "{{ d }}/out4.zip", format: zip}
+      register: a4
+    - archive: {path: ["{{ d }}/src"], dest: "{{ d }}/out5.tar.gz", exclude_path: ["{{ d }}/src/b.log"]}
+      register: a5
+    - archive: {path: ["{{ d }}/src/a.txt", "{{ d }}/src/b.log"], dest: "{{ d }}/out7.tar.gz"}
+      register: a7
+    - archive: {path: ["{{ d }}/nope"], dest: "{{ d }}/out6.tar.gz"}
+      register: a6
+      ignore_errors: true
+    - debug: msg="{{ a1.keys() | sort | list | to_json }} {{ a1.changed }} {{ a1.dest_state }}"
+    - debug: msg="{{ a1.archived | sort | to_json }}"
+    - debug: msg="{{ [a2.changed, a1.missing | sort | to_json, a1.expanded_paths | sort | to_json] | to_json }}"
+    - debug: msg="{{ [a3.changed, a3.dest_state] | to_json }}"
+    - debug: msg="{{ [a4.changed, a4.dest_state, a4.archived | sort | to_json] | to_json }}"
+    - debug: msg="{{ [a5.changed, a5.archived | sort | to_json, a5.expanded_exclude_paths | sort | to_json] | to_json }}"
+    - debug: msg="{{ [a7.changed, a7.archived | sort | to_json] | to_json }}"
+    - debug: msg="{{ [a6.changed, a6.failed | default(false)] | to_json }}"

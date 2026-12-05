@@ -1,0 +1,22 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    lst: [{n: a, v: [1, 2]}, {n: b, v: [3]}]
+    nested: [[1, [2, 3]], [4, [5]]]
+  tasks:
+    - debug: msg="{{ item.0.n }}={{ item.1 }}"
+      with_subelements:
+        - "{{ lst }}"
+        - v
+    - debug: msg="{{ item }}"
+      with_flattened: "{{ nested }}"
+    - debug: msg="{{ item.0 }}:{{ item.1 }}"
+      with_indexed_items: [x, y, z]
+    - debug: msg="{{ item | basename }}"
+      with_first_found: ["nosuch.yml", "loops.yml", "replace.yml"]
+    - debug: msg="{{ item | default('skipped') }}"
+      with_first_found: {files: ["nosuch.yml"], skip: true}
+    - debug: msg="{{ item.0 }}-{{ item.1 | default('none') }}"
+      with_together: [[1, 2, 3], [a, b]]
+    - debug: msg="{{ item }}"
+      loop: "{{ lst | map(attribute='v') | flatten(levels=1) | list }}"

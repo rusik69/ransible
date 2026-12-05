@@ -4233,7 +4233,7 @@ pub static SPECS: &[Spec] = &[
                 n: "follow_redirects",
                 aliases: &[],
                 required: false,
-                choices: &["all", "no", "none", "safe", "urllib2", "yes"],
+                choices: &["all", "none", "safe", "urllib2"],
             },
             O {
                 n: "force",
@@ -4782,12 +4782,6 @@ pub static SPECS: &[Spec] = &[
         free_form: false,
         opts: &[
             O {
-                n: "async",
-                aliases: &[],
-                required: false,
-                choices: &[],
-            },
-            O {
                 n: "attributes",
                 aliases: &["attr"],
                 required: false,
@@ -4813,12 +4807,6 @@ pub static SPECS: &[Spec] = &[
             },
             O {
                 n: "countme",
-                aliases: &[],
-                required: false,
-                choices: &[],
-            },
-            O {
-                n: "deltarpm_metadata_percentage",
                 aliases: &[],
                 required: false,
                 choices: &[],
@@ -4866,12 +4854,6 @@ pub static SPECS: &[Spec] = &[
                 choices: &[],
             },
             O {
-                n: "gpgcakey",
-                aliases: &[],
-                required: false,
-                choices: &[],
-            },
-            O {
                 n: "gpgcheck",
                 aliases: &[],
                 required: false,
@@ -4888,12 +4870,6 @@ pub static SPECS: &[Spec] = &[
                 aliases: &[],
                 required: false,
                 choices: &[],
-            },
-            O {
-                n: "http_caching",
-                aliases: &[],
-                required: false,
-                choices: &["all", "packages", "none"],
             },
             O {
                 n: "include",
@@ -4914,27 +4890,10 @@ pub static SPECS: &[Spec] = &[
                 choices: &["4", "6", "IPv4", "IPv6", "whatever"],
             },
             O {
-                n: "keepalive",
-                aliases: &[],
-                required: false,
-                choices: &[],
-            },
-            O {
                 n: "metadata_expire",
                 aliases: &[],
                 required: false,
                 choices: &[],
-            },
-            O {
-                n: "metadata_expire_filter",
-                aliases: &[],
-                required: false,
-                choices: &[
-                    "never",
-                    "read-only:past",
-                    "read-only:present",
-                    "read-only:future",
-                ],
             },
             O {
                 n: "metalink",
@@ -4944,12 +4903,6 @@ pub static SPECS: &[Spec] = &[
             },
             O {
                 n: "mirrorlist",
-                aliases: &[],
-                required: false,
-                choices: &[],
-            },
-            O {
-                n: "mirrorlist_expire",
                 aliases: &[],
                 required: false,
                 choices: &[],
@@ -4986,12 +4939,6 @@ pub static SPECS: &[Spec] = &[
             },
             O {
                 n: "priority",
-                aliases: &[],
-                required: false,
-                choices: &[],
-            },
-            O {
-                n: "protect",
                 aliases: &[],
                 required: false,
                 choices: &[],
@@ -5069,12 +5016,6 @@ pub static SPECS: &[Spec] = &[
                 choices: &[],
             },
             O {
-                n: "ssl_check_cert_permissions",
-                aliases: &[],
-                required: false,
-                choices: &[],
-            },
-            O {
                 n: "sslcacert",
                 aliases: &["ca_cert"],
                 required: false,
@@ -5112,12 +5053,6 @@ pub static SPECS: &[Spec] = &[
             },
             O {
                 n: "timeout",
-                aliases: &[],
-                required: false,
-                choices: &[],
-            },
-            O {
-                n: "ui_repoid_vars",
                 aliases: &[],
                 required: false,
                 choices: &[],

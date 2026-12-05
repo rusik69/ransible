@@ -1,3 +1,5 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
 [WARNING]: Found variable using reserved name 'name'.
 Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/tpl.yml:3:43
 
@@ -10,7 +12,7 @@ Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/tpl
 PLAY [localhost] ***************************************************************
 
 TASK [file] ********************************************************************
-[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
 changed: [localhost]
 
 TASK [file] ********************************************************************
@@ -35,29 +37,18 @@ TASK [template] ****************************************************************
 changed: [localhost]
 
 TASK [template] ****************************************************************
-[ERROR]: Task failed: Could not find or access 'nonexistent.j2'
+[ERROR]: Task failed: Action failed: Could not find or access 'nonexistent.j2'
 Searched in:
 	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/templates/nonexistent.j2
 	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/nonexistent.j2
 	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/templates/nonexistent.j2
 	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/nonexistent.j2 on the Ansible Controller.
-
-Task failed.
 Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/tpl.yml:20:7
 
 18     - template: {src: a.j2, dest: "{{ d }}/e", mode: "0600", backup: true}
 19       register: r6
 20     - template: {src: nonexistent.j2, dest: "{{ d }}/f"}
          ^ column 7
-
-<<< caused by >>>
-
-Could not find or access 'nonexistent.j2'
-Searched in:
-	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/templates/nonexistent.j2
-	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/nonexistent.j2
-	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/templates/nonexistent.j2
-	/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/nonexistent.j2 on the Ansible Controller.
 
 fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not find or access 'nonexistent.j2'\nSearched in:\n\t/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/templates/nonexistent.j2\n\t/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/nonexistent.j2\n\t/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/templates/nonexistent.j2\n\t/Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/nonexistent.j2 on the Ansible Controller."}
 ...ignoring
@@ -76,31 +67,31 @@ changed: [localhost]
 
 TASK [debug] *******************************************************************
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
+    "msg": "['ansible_parsed', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] False - 0644"
+    "msg": "['ansible_parsed', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] False - 0644"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
+    "msg": "['ansible_parsed', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
+    "msg": "['ansible_parsed', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
+    "msg": "['ansible_parsed', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0600"
+    "msg": "['ansible_parsed', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0600"
 }
 ok: [localhost] => (item=x) => {
     "msg": "['changed', 'exception', 'failed', 'msg'] False Could not find or access 'nonexistent.j2'\nSearched... -"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
+    "msg": "['ansible_parsed', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "['changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
+    "msg": "['ansible_parsed', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] True - 0644"
 }
 ok: [localhost] => (item=x) => {
     "msg": "['changed', 'dest', 'failed', 'src'] False - -"

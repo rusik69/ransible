@@ -1,0 +1,65 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [slurp] *******************************************************************
+[ERROR]: Task failed: Module failed: File not found: /tmp/ransible-probe/slurp/nope.txt: [Errno 2] No such file or directory: '/tmp/ransible-probe/slurp/nope.txt'
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/slurp.yml:10:7
+
+ 8     - slurp: {src: "{{ d }}/a.txt"}
+ 9       register: r1
+10     - slurp: {src: "{{ d }}/nope.txt"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "File not found: /tmp/ransible-probe/slurp/nope.txt"}
+...ignoring
+
+TASK [slurp] *******************************************************************
+[ERROR]: Task failed: Module failed: Source is a directory and must be a file: /tmp/ransible-probe/slurp: [Errno 21] Is a directory: '/tmp/ransible-probe/slurp'
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/slurp.yml:13:7
+
+11       register: r2
+12       ignore_errors: true
+13     - slurp: {src: "{{ d }}" }
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Source is a directory and must be a file: /tmp/ransible-probe/slurp"}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "hello\nworld\n"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[[\"ansible_parsed\", \"changed\", \"content\", \"encoding\", \"failed\", \"source\"], \"base64\"]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True File not found: /tmp/ransible-probe/slurp/nope.txt"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True Source is a directory and must be a file: /tmp/ransible-probe/slurp"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

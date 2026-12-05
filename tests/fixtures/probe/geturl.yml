@@ -1,0 +1,29 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/geturl}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy: {dest: "{{ d }}/src.txt", content: "payload\n", mode: "0644"}
+    - get_url: {url: "file://{{ d }}/src.txt", dest: "{{ d }}/out.txt", mode: "0600"}
+      register: r1
+    - get_url: {url: "file://{{ d }}/src.txt", dest: "{{ d }}/out.txt", mode: "0600"}
+      register: r2
+    - get_url: {url: "file://{{ d }}/src.txt", dest: "{{ d }}/chk.txt", checksum: "sha256:d4e4877bac978b7952f0d544fc52ebff5411d351d129f1f056fa43f11da9af2b"}
+      register: r3
+    - get_url: {url: "file://{{ d }}/src.txt", dest: "{{ d }}/bad.txt", checksum: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+      register: r4
+      ignore_errors: true
+    - get_url: {url: "file://{{ d }}/nosuch.txt", dest: "{{ d }}/miss.txt"}
+      register: r5
+      ignore_errors: true
+    - get_url: {url: "file://{{ d }}/src.txt", dest: "{{ d }}/sub/dir/out.txt", mode: "0644"}
+      register: r6
+    - slurp: {src: "{{ d }}/out.txt"}
+      register: s1
+    - stat: {path: "{{ d }}/out.txt"}
+      register: t1
+    - debug: msg="{{ [r1.changed, r2.changed, r3.changed, r4.changed | default('-'), r5.changed | default('-'), r6.changed] | to_json }}"
+    - debug: msg="{{ r1.keys() | sort | list | to_json }}"
+    - debug: msg="{{ [r4.failed | default('-'), r5.failed | default('-')] | to_json }}"
+    - debug: msg="{{ s1.content | b64decode }} {{ t1.stat.mode }}"

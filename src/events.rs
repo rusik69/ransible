@@ -285,6 +285,9 @@ impl ConsoleSink {
         };
         let no_log = obj.remove("_ansible_no_log").is_some();
         obj.remove("ansible_index_var");
+        // ansible-core 2.22: `ansible_parsed` is Destination.NOT_CALLBACK — the
+        // callback never prints it (the registered variable still carries it).
+        obj.remove("ansible_parsed");
         // the callback prints diffs and tracebacks separately, never inside the result
         obj.remove("diff");
         obj.remove("exception");

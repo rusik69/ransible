@@ -603,12 +603,16 @@ pub(super) fn get_url(a: &Args, ctx: &Ctx) -> Result<Res> {
     }
     if h.err.is_some() || h.status >= 400 || h.status < 200 {
         r.insert("failed".into(), true.into());
-        r.insert("msg".into(), "Request failed".into());
         r.insert("status_code".into(), h.status.into());
         let resp = match &h.err {
-            Some(e) if h.status == -1 => format!("Request failed: {e}"),
+            Some(e) if h.status == -1 => format!("<urlopen error {e}>"),
             _ => format!("HTTP Error {}: {}", h.status, h.reason),
         };
+        // ansible's get_url fails with msg="Request failed with msg {info['msg']}"
+        r.insert(
+            "msg".into(),
+            format!("Request failed with msg {resp}").into(),
+        );
         r.insert("response".into(), resp.into());
         let _ = ctx.conn.exec(&format!("rm -f {}", q(&tmp)));
         return Ok(r);

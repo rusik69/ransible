@@ -405,6 +405,9 @@ pub(crate) fn put_content_ex(
     if !bo(a, "force", true) && cur.is_some() {
         // force: no and the file exists: nothing is transferred
         let mut r = res(false);
+        // the real copy/template action plugin answers this on the controller
+        // without executing the module, so the result carries no `ansible_parsed`
+        r.insert(NO_PARSED_MARKER.into(), true.into());
         r.insert("dest".into(), dest.into());
         r.insert(
             "src".into(),
@@ -1357,6 +1360,7 @@ if [ -e "$p" ] || [ -L "$p" ]; then
   echo ctime=$(stat {l}-c %.9Z "$p" 2>/dev/null || stat {l}-f %c "$p")
   echo inode=$(stat {l}-c %i "$p" 2>/dev/null || stat {l}-f %i "$p")
   echo nlink=$(stat {l}-c %h "$p" 2>/dev/null || stat {l}-f %l "$p")
+  if stat {l}-c %s "$p" >/dev/null 2>&1; then :; else echo birthtime=$(stat {l}-f %B "$p" 2>/dev/null); echo flags=$(stat {l}-f %f "$p" 2>/dev/null); echo generation=$(stat {l}-f %v "$p" 2>/dev/null); fi
   echo dev=$(stat {l}-c %d "$p" 2>/dev/null)
   echo blocks=$(stat {l}-c %b "$p" 2>/dev/null)
   echo block_size=$(stat {l}-c %o "$p" 2>/dev/null)
@@ -1454,6 +1458,13 @@ else echo exists=0; fi"#,
     s.insert("blocks".into(), int("blocks"));
     s.insert("block_size".into(), int("block_size"));
     s.insert("device_type".into(), int("device_type"));
+    // Platform-dependent stat fields (ansible-core 2.22 maps them when the
+    // platform provides them: st_birthtime/st_flags/st_gen on BSD & macOS).
+    for k in ["birthtime", "flags", "generation"] {
+        if raw.contains_key(k) {
+            s.insert(k.into(), int(k));
+        }
+    }
     s.insert(
         "disk_usage_bytes".into(),
         int("blocks")

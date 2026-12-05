@@ -208,6 +208,13 @@ pub struct Spec {
 /// Modules that take arbitrary keyword arguments.
 const OPEN_ARGS: &[&str] = &["set_fact", "add_host", "include_vars", "set_stats", "meta"];
 
+/// Private marker set by module functions that short-circuit without executing
+/// the underlying module (e.g. copy/template with `force: false` over an
+/// existing destination, which the real action plugin answers on the
+/// controller). The runner consumes it: such results carry no
+/// `ansible_parsed`, matching ansible-core 2.22.
+pub(crate) const NO_PARSED_MARKER: &str = "_ansible_no_parsed";
+
 /// Documented options that are accepted but intentionally have no effect here
 /// (SELinux labels, python-dependency bootstrapping, TLS/auth knobs that curl handles itself,
 /// display-only switches).
@@ -388,7 +395,7 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
                     "remote module ({m}) does not support check mode"
                 )));
             }
-            "raw" => return skip(None),
+            "raw" => return skip(Some("Task `raw` did not execute due to check_mode".into())),
             "script" if a.get("creates").is_none() && a.get("removes").is_none() => {
                 return skip(Some("Check mode is not supported for this task.".into()));
             }

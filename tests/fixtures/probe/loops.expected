@@ -1,3 +1,5 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
 
 PLAY [localhost] ***************************************************************
 
@@ -108,7 +110,7 @@ ok: [localhost] => {
 }
 
 TASK [command] *****************************************************************
-[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
 ok: [localhost] => (item=1)
 changed: [localhost] => (item=2)
 
@@ -126,8 +128,8 @@ Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/loo
 39     - command: "false"
          ^ column 7
 
-failed: [localhost] (item=1) => {"ansible_loop_var": "item", "changed": true, "cmd": ["false"], "delta": "0:00:00.018554", "end": "2026-11-29 18:11:41.455396", "item": 1, "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "2026-11-29 18:11:41.436842", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
-failed: [localhost] (item=2) => {"ansible_loop_var": "item", "changed": true, "cmd": ["false"], "delta": "0:00:00.005316", "end": "2026-11-29 18:11:41.714722", "item": 2, "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "2026-11-29 18:11:41.709406", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+failed: [localhost] (item=1) => {"ansible_loop_var": "item", "changed": true, "cmd": ["false"], "delta": "0:00:00.012464", "end": "2026-12-05 11:44:18.790764", "item": 1, "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "2026-12-05 11:44:18.778300", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+failed: [localhost] (item=2) => {"ansible_loop_var": "item", "changed": true, "cmd": ["false"], "delta": "0:00:00.005122", "end": "2026-12-05 11:44:19.043532", "item": 2, "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "2026-12-05 11:44:19.038410", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
 ...ignoring
 
 TASK [debug] *******************************************************************

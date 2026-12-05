@@ -1039,28 +1039,93 @@ pub(super) fn mount_facts(a: &Args, ctx: &Ctx) -> Result<Res> {
 }
 
 pub(super) fn patch(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let dest = st(a, "basedir")
-        .or_else(|| st(a, "dest"))
-        .ok_or_else(|| anyhow!("missing required arguments: dest"))?;
-    let src = st(a, "src").ok_or_else(|| anyhow!("missing required arguments: src"))?;
+    // Mirrors ansible.posix.patch: `src` is required, one of `dest`/`basedir` is required.
+    let src_arg = match st_any(a, &["src", "patchfile"]) {
+        Some(s) => s,
+        None => return Ok(fail("missing required arguments: src")),
+    };
+    let dest = st_any(a, &["dest", "originalfile"]);
+    let basedir_arg = st(a, "basedir");
+    if dest.is_none() && basedir_arg.is_none() {
+        return Ok(fail("one of the following is required: dest, basedir"));
+    }
+    // remote_src=false: `src` is looked up on the controller (role files/ needle);
+    // remote_src=true: `src` names a path on the target.
+    let src = if bo(a, "remote_src", false) {
+        src_arg
+    } else {
+        find_src(ctx, "files", &src_arg)?
+            .to_string_lossy()
+            .into_owned()
+    };
+    // The real module checks readability/writability before doing anything else.
+    if sh(ctx, &format!("test -r {}", q(&src)))?.rc != 0 {
+        return Ok(fail(format!("src {} doesn't exist or not readable", src)));
+    }
+    if let Some(d) = &dest
+        && sh(ctx, &format!("test -w {}", q(d)))?.rc != 0
+    {
+        return Ok(fail(format!("dest {} doesn't exist or not writable", d)));
+    }
+    if let Some(b) = &basedir_arg
+        && sh(ctx, &format!("test -e {}", q(b)))?.rc != 0
+    {
+        return Ok(fail(format!("basedir {} doesn't exist", b)));
+    }
+    // Real semantics: `basedir` defaults to the directory containing `dest` (a file).
+    let base = basedir_arg
+        .clone()
+        .or_else(|| {
+            dest.as_deref().map(|d| {
+                d.rsplit_once('/')
+                    .map_or(String::new(), |(head, _)| head.to_string())
+            })
+        })
+        .unwrap_or_default();
     let strip = st(a, "strip").unwrap_or_else(|| "0".into());
     let rev = st(a, "state").as_deref() == Some("absent");
-    let r = if rev { "-R " } else { "-N " };
-    let base = format!("cd {} && patch -p{strip} {r}", q(&dest));
-    let dry = sh(ctx, &format!("{base}--dry-run -i {} 2>&1", q(&src)))?;
-    let text = format!("{}{}", dry.stdout, dry.stderr);
-    if !rev && text.contains("Reversed (or previously applied) patch detected") {
+    let mut flags = format!(
+        "--quiet --forward --strip={strip} --directory={} --input={}",
+        q(&base),
+        q(&src)
+    );
+    if bo(a, "binary", false) {
+        flags += " --binary";
+    }
+    if bo(a, "ignore_whitespace", false) {
+        flags += " --ignore-whitespace";
+    }
+    let dest_arg = dest
+        .as_ref()
+        .map(|d| format!(" {}", q(d)))
+        .unwrap_or_default();
+    // is_already_applied: a successful dry run means the desired end state already holds.
+    let mut dry = format!("patch {flags} --dry-run{dest_arg}");
+    if !rev {
+        dry += " --reverse";
+    }
+    if sh(ctx, &dry)?.rc == 0 {
         return Ok(res(false));
     }
-    if rev && (text.contains("Unreversed patch detected") || text.contains("previously applied")) {
-        return Ok(res(false));
+    // apply_patch
+    let mut cmd = format!("patch {flags} --batch --reject-file=-{dest_arg}");
+    if bo(a, "backup", false) {
+        cmd += " --backup --version-control=numbered";
     }
-    if dry.rc != 0 {
-        let mut f = fail("Patch does not apply cleanly");
-        f.insert("stdout".into(), dry.stdout.into());
-        return Ok(f);
+    if rev {
+        cmd += " --reverse";
     }
-    if let Some(f) = apply(ctx, &format!("{base}-i {}", q(&src)))? {
+    let o = if ctx.check {
+        sh(ctx, &format!("{cmd} --dry-run"))?
+    } else {
+        sh(ctx, &cmd)?
+    };
+    if o.rc != 0 {
+        let err = o.stderr.trim();
+        let out = o.stdout.trim();
+        let msg = if err.is_empty() { out } else { err };
+        let mut f = fail(if msg.is_empty() { "patch failed" } else { msg });
+        f.insert("stdout".into(), o.stdout.into());
         return Ok(f);
     }
     Ok(res(true))

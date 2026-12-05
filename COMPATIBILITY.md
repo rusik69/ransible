@@ -105,3 +105,35 @@ All 71 `ansible.builtin` modules are supported (import_*/include_* are handled b
   `fatal`); `async_status` job bookkeeping/cleanup; `csvfile`/`url` lookups, `subelements`, `combine(list_merge=...)`,
   `human_readable(unit=...)`, ~20 missing builtin filters/tests; `ansible_version` is 2.21.1.
 - e2e additions: `accounts-cron` (user aging, authorized_key, cron), `systemd-results`, `net-facts`, `facts-keys`, `pkg-misc`.
+
+### Round 5: ansible-core 2.22 alignment
+Homebrew upgraded ansible-core 2.21 → 2.22 (ansible 15.1.0, python3.15); all probe baselines were re-frozen
+against 2.22.1. Behaviour differences found and matched:
+- **`ansible_parsed`** (new in 2.22): the task executor marks results of *executed* modules with `ansible_parsed: true`.
+  It is absent from action-plugin-only tasks (`debug`, `set_fact`, `add_host`, `meta`, `gather_facts`, `noop`,
+  `group_by`, `include_vars`, `assert`, `fail`, `pause`, `set_stats`, `validate_argument_spec`,
+  `wait_for_connection`, `fetch`, `script`, `raw`), from skipped tasks, and from controller-answered results
+  (`copy`/`template` with `force: false` over an existing dest — the action plugin never runs the module).
+  The key is `Destination.NOT_CALLBACK`: registered variables carry it, callback output never prints it
+  (stripped in `src/events.rs`).
+- **`add_path_info`** (new in 2.22, `ansible.module_utils.basic`): every module result carrying a `path`/`dest`
+  key is supplemented with file facts (`uid`, `gid`, `owner`, `group`, `mode`, `state`, `size`) when the file
+  exists — e.g. `community.general.archive` results. Ransible mirrors this per module (`add_file_facts`).
+- **`yum_repository`**: 2.22 dropped 10 options (`async`, `deltarpm_metadata_percentage`, `gpgcakey`,
+  `http_caching`, `keepalive`, `metadata_expire_filter`, `mirrorlist_expire`, `protect`,
+  `ssl_check_cert_permissions`, `ui_repoid_vars`); `specs.rs` was regenerated from `ansible-doc`, so ransible
+  now rejects them with Ansible's wording.
+- **`stat`**: platform-dependent fields `birthtime`/`flags`/`generation` (BSD/macOS `st_birthtime`/`st_flags`/`st_gen`).
+- **`patch`** rewritten to `ansible.posix.patch` semantics: `src` required, `required_one_of` dest/basedir,
+  `os.access`-style error wording, `is_already_applied` via `patch --dry-run`, apply with `--batch --reject-file=-`.
+- **`get_url`**: HTTP failures report `msg: "Request failed with msg <response>"` (as `fetch_url`'s `info['msg']`).
+- **`archive`** (community.general 14.1.0 semantics): fails with `Error, no source paths were found` only when the
+  *expanded* path list is empty (everything excluded / no glob match); literal missing paths exit `changed: false`
+  with the paths listed in `missing`; `dest_state` is `absent`/`archive`/`compress` by destination state/extension.
+- Smaller 2.22 quirks: `debug` adds `msg: "Verbosity threshold not met."` when the task `verbosity` exceeds the
+  display verbosity; `raw` in check mode reports `Task \`raw\` did not execute due to check_mode`;
+  `with_together`/`with_zip` pad shorter lists with `None` like Python's `zip(*, strict=False)`.
+- `ansible_version` reported by ransible is now 2.22.1 (matching the real core).
+- New probe fixtures: replace, stat, slurp, unarchive, archive, patch, geturl, loops2 (+ flow fixture until_retries).
+- Environment note: freezing the `unarchive` probe on macOS needs GNU tar (`brew install gnu-tar`) — real
+  Ansible's `unarchive` refuses to handle tar archives without a GNU-flavoured `tar`/`gtar`.

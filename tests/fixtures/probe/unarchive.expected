@@ -1,0 +1,97 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [command] *****************************************************************
+ok: [localhost]
+
+TASK [command] *****************************************************************
+ok: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost] => (item=/tmp/ransible-probe/unarchive/out1)
+changed: [localhost] => (item=/tmp/ransible-probe/unarchive/out2)
+changed: [localhost] => (item=/tmp/ransible-probe/unarchive/out3)
+changed: [localhost] => (item=/tmp/ransible-probe/unarchive/out4)
+
+TASK [unarchive] ***************************************************************
+changed: [localhost]
+
+TASK [unarchive] ***************************************************************
+skipping: [localhost]
+
+TASK [unarchive] ***************************************************************
+changed: [localhost]
+
+TASK [unarchive] ***************************************************************
+changed: [localhost]
+
+TASK [unarchive] ***************************************************************
+[ERROR]: Task failed: Module failed: Source '/tmp/ransible-probe/unarchive/nosuch.tgz' does not exist
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/unarchive.yml:24:7
+
+22     - unarchive: {src: "{{ d }}/src.tar", dest: "{{ d }}/out3", remote_src: true, mode: "0700"}
+23       register: r4
+24     - unarchive: {src: "{{ d }}/nosuch.tgz", dest: "{{ d }}/out4", remote_src: true}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Source '/tmp/ransible-probe/unarchive/nosuch.tgz' does not exist"}
+...ignoring
+
+TASK [unarchive] ***************************************************************
+changed: [localhost]
+
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[true, false, true, true, false, true]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[\"ansible_parsed\", \"changed\", \"dest\", \"extract_results\", \"failed\", \"gid\", \"group\", \"handler\", \"mode\", \"owner\", \"size\", \"src\", \"state\", \"uid\"]"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "a.txt,b.log,c.txt,sub"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "a.txt"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "a.txt,b.log,c.txt,sub"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=21   changed=10   unreachable=0    failed=0    skipped=1    rescued=0    ignored=1   
+

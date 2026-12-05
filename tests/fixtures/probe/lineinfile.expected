@@ -1,9 +1,11 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
 
 PLAY [localhost] ***************************************************************
 
 TASK [file] ********************************************************************
-[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
-ok: [localhost]
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
 
 TASK [file] ********************************************************************
 changed: [localhost]
@@ -121,85 +123,85 @@ changed: [localhost]
 
 TASK [debug] *******************************************************************
 ok: [localhost] => (item=x) => {
-    "msg": "True line replaced ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line replaced ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "False  ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "False  ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line replaced ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line replaced ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line added ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line added ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line added ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line added ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line added ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line added ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line replaced ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line replaced ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line replaced ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line replaced ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "False  ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "False  ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True 1 line(s) removed ['backup', 'changed', 'diff', 'failed', 'found', 'msg']"
+    "msg": "True 1 line(s) removed ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'found', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True 1 line(s) removed ['backup', 'changed', 'diff', 'failed', 'found', 'msg']"
+    "msg": "True 1 line(s) removed ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'found', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "False  ['backup', 'changed', 'diff', 'failed', 'found', 'msg']"
+    "msg": "False  ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'found', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "False Destination /tmp/ransible-probe/lineinfile/nofile does not exist ! ['changed', 'exception', 'failed', 'msg', 'rc']"
+    "msg": "False Destination /tmp/ransible-probe/lineinfile/nofile does not exist ! ['ansible_parsed', 'changed', 'exception', 'failed', 'msg', 'rc']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line added ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line added ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line replaced ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line replaced ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line added ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line added ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "False failed to validate: rc:1 error: ['changed', 'exception', 'failed', 'msg']"
+    "msg": "False failed to validate: rc:1 error: ['ansible_parsed', 'changed', 'exception', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line added ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line added ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line added ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line added ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True line added ['backup', 'changed', 'diff', 'failed', 'msg']"
+    "msg": "True line added ['ansible_parsed', 'backup', 'changed', 'diff', 'failed', 'msg']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True 2 replacements made ['changed', 'failed', 'msg', 'rc']"
+    "msg": "True 2 replacements made ['ansible_parsed', 'changed', 'failed', 'msg', 'rc']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "False  ['changed', 'failed', 'msg', 'rc']"
+    "msg": "False  ['ansible_parsed', 'changed', 'failed', 'msg', 'rc']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True 1 replacements made ['changed', 'failed', 'msg', 'rc']"
+    "msg": "True 1 replacements made ['ansible_parsed', 'changed', 'failed', 'msg', 'rc']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True 1 replacements made ['changed', 'failed', 'msg', 'rc']"
+    "msg": "True 1 replacements made ['ansible_parsed', 'changed', 'failed', 'msg', 'rc']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True 1 replacements made ['changed', 'failed', 'msg', 'rc']"
+    "msg": "True 1 replacements made ['ansible_parsed', 'changed', 'failed', 'msg', 'rc']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "False  ['changed', 'failed', 'msg', 'rc']"
+    "msg": "False  ['ansible_parsed', 'changed', 'failed', 'msg', 'rc']"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "True 2 replacements made ['backup_file', 'changed', 'failed', 'msg', 'rc']"
+    "msg": "True 2 replacements made ['ansible_parsed', 'backup_file', 'changed', 'failed', 'msg', 'rc']"
 }
 
 TASK [debug] *******************************************************************
@@ -227,5 +229,5 @@ ok: [localhost] => {
 }
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=35   changed=25   unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+localhost                  : ok=35   changed=26   unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
 

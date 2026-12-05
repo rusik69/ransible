@@ -1,9 +1,11 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
 
 PLAY [localhost] ***************************************************************
 
 TASK [file] ********************************************************************
-[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.14', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
-ok: [localhost]
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
 
 TASK [file] ********************************************************************
 changed: [localhost]
@@ -44,7 +46,7 @@ Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/git
 29     - git: {repo: "{{ d }}/src", dest: "{{ d }}/c1", version: main}
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"before": "52a377457f93e6abc3a9619edcb97d379265964b", "changed": false, "msg": "Local modifications exist in the destination: /tmp/ransible-probe/git/c1 (force=no)."}
+fatal: [localhost]: FAILED! => {"before": "bdba1f33c028a54419a32131c1fcc620c7aed38e", "changed": false, "msg": "Local modifications exist in the destination: /tmp/ransible-probe/git/c1 (force=no)."}
 ...ignoring
 
 TASK [git] *********************************************************************
@@ -74,7 +76,7 @@ Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/git
 45     - git: {repo: "{{ d }}/src", dest: "{{ d }}/c7", version: "nonexist"}
          ^ column 7
 
-fatal: [localhost]: FAILED! => {"changed": false, "cmd": "/usr/bin/git checkout --force nonexist", "msg": "Failed to checkout nonexist", "rc": 1, "stderr": "error: pathspec 'nonexist' did not match any file(s) known to git\n", "stderr_lines": ["error: pathspec 'nonexist' did not match any file(s) known to git"], "stdout": "", "stdout_lines": []}
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["/usr/bin/git", "checkout", "--force", "nonexist"], "msg": "Failed to checkout nonexist", "rc": 1, "stderr": "error: pathspec 'nonexist' did not match any file(s) known to git\n", "stderr_lines": ["error: pathspec 'nonexist' did not match any file(s) known to git"], "stdout": "", "stdout_lines": []}
 ...ignoring
 
 TASK [git] *********************************************************************
@@ -124,52 +126,52 @@ ok: [localhost] => {
 
 TASK [debug] *******************************************************************
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed', 'submodules_changed'] | NoneFalse"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed', 'submodules_changed'] | NoneFalse"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed', 'remote_url_changed'] | True"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed', 'remote_url_changed'] | True"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed', 'remote_url_changed'] | False"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed', 'remote_url_changed'] | False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed', 'remote_url_changed'] | False"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed', 'remote_url_changed'] | False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed', 'remote_url_changed'] | False"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed', 'remote_url_changed'] | False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed'] | True"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed'] | True"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "Local modifications exist in the destination: /tmp/ransible-probe/git/c1 (force=no). | ['before', 'changed', 'exception', 'failed', 'msg'] | False"
+    "msg": "Local modifications exist in the destination: /tmp/ransible-probe/git/c1 (force=no). | ['ansible_parsed', 'before', 'changed', 'exception', 'failed', 'msg'] | False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "Local modifications exist in the destination: /tmp/ransible-probe/git/c1 | ['after', 'before', 'changed', 'failed', 'msg', 'remote_url_changed'] | False"
+    "msg": "Local modifications exist in the destination: /tmp/ransible-probe/git/c1 | ['after', 'ansible_parsed', 'before', 'changed', 'failed', 'msg', 'remote_url_changed'] | False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed', 'submodules_changed'] | NoneFalse"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed', 'submodules_changed'] | NoneFalse"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed'] | NoneFalse"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed'] | NoneFalse"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed'] | NoneFalse"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed'] | NoneFalse"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed'] | NoneFalse"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed'] | NoneFalse"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed'] | NoneFalse"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed'] | NoneFalse"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "Failed to checkout nonexist | ['changed', 'cmd', 'exception', 'failed', 'msg', 'rc', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] | -False"
+    "msg": "Failed to checkout nonexist | ['ansible_parsed', 'changed', 'cmd', 'exception', 'failed', 'msg', 'rc', 'stderr', 'stderr_lines', 'stdout', 'stdout_lines'] | -False"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "- | ['after', 'before', 'changed', 'failed', 'remote_url_changed'] | True"
+    "msg": "- | ['after', 'ansible_parsed', 'before', 'changed', 'failed', 'remote_url_changed'] | True"
 }
 ok: [localhost] => (item=x) => {
-    "msg": "Failed to download remote objects and refs:  fatal: '/tmp/ransible-probe/git/other' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n | ['changed', 'cmd', 'exception', 'failed', 'msg'] | -False"
+    "msg": "Failed to download remote objects and refs:  fatal: '/tmp/ransible-probe/git/other' does not appear to be a git repository\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n | ['ansible_parsed', 'changed', 'cmd', 'exception', 'failed', 'msg'] | -False"
 }
 
 TASK [debug] *******************************************************************
@@ -183,5 +185,5 @@ ok: [localhost] => {
 }
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=25   changed=16   unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+localhost                  : ok=25   changed=17   unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
 

@@ -119,10 +119,17 @@ pub(super) fn with_transform(kind: &str, v: Value, t: &Task, play: &Play) -> Res
             acc.into_iter().map(Value::Array).collect()
         }
         "together" | "zip" => {
+            // real Ansible pads shorter lists with null (itertools.zip_longest)
             let ls: Vec<Vec<Value>> = list(&v).iter().map(list).collect();
-            let n = ls.iter().map(|l| l.len()).min().unwrap_or(0);
+            let n = ls.iter().map(|l| l.len()).max().unwrap_or(0);
             (0..n)
-                .map(|i| Value::Array(ls.iter().map(|l| l[i].clone()).collect()))
+                .map(|i| {
+                    Value::Array(
+                        ls.iter()
+                            .map(|l| l.get(i).cloned().unwrap_or(Value::Null))
+                            .collect(),
+                    )
+                })
                 .collect()
         }
         "indexed_items" => list(&v)
