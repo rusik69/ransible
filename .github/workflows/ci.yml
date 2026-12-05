@@ -72,35 +72,46 @@ jobs:
     # Previous-version drift monitor: frozen probe fixtures (ansible-core 2.22.1, frozen on macOS)
     # vs ansible-core 2.21.1 on Linux. Informational until per-version expectations exist
     # (see COMPATIBILITY.md): ansible-core builds differ in result keys and defaults.
-    # NOTE: the ubuntu-latest image preinstalls ansible-core via pipx; a plain `pipx install`
-    # is a no-op when any version is already present, so the pin needs --force to take effect.
+    # NOTE: the ubuntu-latest image preinstalls ansible-core via pipx as root; a plain
+    # `pipx install` is a no-op and `--force` cannot replace the root-owned venv, so
+    # redirect pipx to a writable home (PIPX_HOME) to make the pin take effect.
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 20
+    env:
+      PIPX_HOME: ${{ github.workspace }}/.pipx
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
     steps:
       - uses: actions/checkout@v4
       - name: Install ansible and collections
         run: |
-          pipx install --force ansible-core==2.21.1
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          pipx install ansible-core==2.21.1
           pipx inject ansible-core jmespath
           ansible-galaxy collection install community.general ansible.posix
           ansible --version | head -2
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
       - run: tests/tools/probe_drift.py
   probe-drift-latest:
     # Parity monitor: the newest ansible-core from PyPI vs the frozen expectations.
     # Should be fully green; a failure means a new ansible-core release changed behaviour.
-    # (--force for the same preinstalled-pipx reason as above.)
+    # (PIPX_HOME redirect for the same preinstalled-pipx reason as above.)
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 20
+    env:
+      PIPX_HOME: ${{ github.workspace }}/.pipx
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
     steps:
       - uses: actions/checkout@v4
       - name: Install ansible and collections
         run: |
-          pipx install --force ansible-core
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          pipx install ansible-core
           pipx inject ansible-core jmespath
           ansible-galaxy collection install community.general ansible.posix
           ansible --version | head -2
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
       - run: tests/tools/probe_drift.py
   e2e:
     # Differential tests against real ansible-playbook using podman containers.
