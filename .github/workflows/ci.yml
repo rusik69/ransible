@@ -69,9 +69,11 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
       - run: cargo build --locked --target ${{ matrix.target }}
   probe-drift:
-    # Frozen probe fixtures (ansible-core 2.21.1) vs the Ansible on another platform (Linux CI).
-    # Informational until per-version expectations exist (see COMPATIBILITY.md): ansible-core builds
-    # differ in result keys and defaults.
+    # Previous-version drift monitor: frozen probe fixtures (ansible-core 2.22.1, frozen on macOS)
+    # vs ansible-core 2.21.1 on Linux. Informational until per-version expectations exist
+    # (see COMPATIBILITY.md): ansible-core builds differ in result keys and defaults.
+    # NOTE: the ubuntu-latest image preinstalls ansible-core via pipx; a plain `pipx install`
+    # is a no-op when any version is already present, so the pin needs --force to take effect.
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 20
@@ -79,13 +81,15 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install ansible and collections
         run: |
-          pipx install ansible-core==2.21.1
+          pipx install --force ansible-core==2.21.1
           pipx inject ansible-core jmespath
           ansible-galaxy collection install community.general ansible.posix
           ansible --version | head -2
       - run: tests/tools/probe_drift.py
   probe-drift-latest:
-    # Informational: how the newest ansible-core differs from the frozen expectations.
+    # Parity monitor: the newest ansible-core from PyPI vs the frozen expectations.
+    # Should be fully green; a failure means a new ansible-core release changed behaviour.
+    # (--force for the same preinstalled-pipx reason as above.)
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 20
@@ -93,9 +97,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install ansible and collections
         run: |
-          pipx install ansible-core
+          pipx install --force ansible-core
           pipx inject ansible-core jmespath
           ansible-galaxy collection install community.general ansible.posix
+          ansible --version | head -2
       - run: tests/tools/probe_drift.py
   e2e:
     # Differential tests against real ansible-playbook using podman containers.

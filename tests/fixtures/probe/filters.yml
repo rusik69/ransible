@@ -253,11 +253,15 @@
     - debug:
         msg: "{{ (\"abc\" | password_hash(\"sha512\", \"saltsalt\") | length) | to_json }}"
       ignore_errors: true
+    # password_hash with an explicit salt is platform-dependent in real ansible itself:
+    # Linux/libxcrypt's crypt_gensalt_rn mangles caller-supplied salt bytes (deterministically),
+    # macOS/passlib honours them. Assert only the platform-neutral length; full-hash correctness
+    # of ransible is covered by the p18 compat fixture (runs on both CI platforms).
     - debug:
-        msg: "{{ (\"abc\" | password_hash(\"sha256\", \"saltsalt\")) | to_json }}"
+        msg: "{{ (\"abc\" | password_hash(\"sha256\", \"saltsalt\") | length) | to_json }}"
       ignore_errors: true
     - debug:
-        msg: "{{ (\"abc\" | password_hash(\"md5\", \"salt\")) | to_json }}"
+        msg: "{{ (\"abc\" | password_hash(\"md5\", \"salt\") | length) | to_json }}"
       ignore_errors: true
     - debug:
         msg: "{{ (\"2024-01-02\" | to_datetime(\"%Y-%m-%d\") | string) | to_json }}"

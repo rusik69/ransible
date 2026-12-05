@@ -1,0 +1,94 @@
+# Compatibility plan: closing the gap with ansible-core 2.22+
+
+Working plan for the compatibility work on ransible (Rust reimplementation of Ansible,
+v0.3.0). Status snapshot: baseline aligned with **ansible-core 2.22.1** (see
+`COMPATIBILITY.md`, "Round 5"); 39 probe fixtures + compat fixtures + ~25 container
+e2e cases. Method is unchanged and probe-first: measure real `ansible-playbook`
+behaviour (freeze -> compare), implement, justify every change with a probe/e2e
+case, `make check` before every commit. Unsupported features fail loudly; never
+commit secrets.
+
+Workstreams are executed roughly in the order below; each one lands with its
+acceptance criteria met before the next starts.
+
+## A. Secret masking parity (2.22 headline) — planned, next
+
+ansible-core 2.22 registers secrets and masks them everywhere as `$REDACTED$`:
+vault passwords, `--ask-pass`/`--ask-become-pass`, `no_log` option values, and
+private `vars_prompt` results. Related 2.22 changes: `no_log` option values now
+keep their **real** value in results (old behaviour replaced it), `uri` response
+keys are no longer sanitized, `run_command` no longer rewrites password-like
+commands. New in 2.22: `register_secret`/`mask_secrets` filters and the
+`_SECRETS_INPUT_FILES` config.
+
+ransible currently has **none** of this (no `$REDACTED$`, no secret registry).
+
+Scope:
+- secret registry + output masking in all sinks (console/JSON/events)
+- the two new filters (`register_secret`, `mask_secrets`)
+- `_SECRETS_INPUT_FILES` config handling
+- `no_log` real-values-in-results, uri/run_command 2.22 semantics
+
+Acceptance: new `secrets` probe fixture frozen against real ansible 2.22.1
+matches byte-for-byte; `security` e2e case extended; masked output identical in
+console and JSON sinks.
+
+## B. Probe portability / CI matrix — done (2026-12-05)
+
+Goal: probe fixtures must be platform-neutral (CI runs the probe tests on both
+ubuntu and macos; the drift jobs compare against macOS-frozen baselines on Linux).
+
+Done:
+- `filters` fixture: `password_hash` with an explicit salt is platform-dependent
+  **in real ansible itself** — Linux/libxcrypt's `crypt_gensalt_rn` mangles
+  caller-supplied salt bytes (deterministically, length-preserving), macOS honours
+  them. Neutralised to length-only assertions; full-hash correctness of ransible
+  stays covered by the `p18` compat fixture (runs on both platforms).
+- CI: the `probe-drift` job pinned `ansible-core==2.21.1` but the ubuntu-latest
+  image preinstalls ansible-core via pipx, and `pipx install` without `--force`
+  is a no-op — the "pin" silently ran the image's version. Fixed with `--force`
+  on both drift jobs (pinned job = previous-version monitor, latest job = parity
+  monitor that should be fully green).
+- Remaining-fixture audit: CI probe-drift jobs ran every fixture on Linux; only
+  `filters` drifted -> all fixtures are now platform-neutral on Linux.
+
+## C. Silently-ignored options -> implement or fail loudly — planned
+
+Options ransible accepts but ignores (must become real behaviour or a loud error):
+`wait_for` `search_regex`, `find` `limit`/`age_stamp`, `set_stats`
+`aggregate`/`per_host`, `unsafe_writes`, SELinux `seuser`/`serole`/`selevel`.
+
+Acceptance: each option either produces the real ansible effect (probe/e2e case)
+or fails with Ansible's wording; `optaudit.baseline` stays empty-or-shrinking.
+
+## D. Module/facts coverage — planned
+
+- `setup` `device_links` by-path (2.22)
+- `git` CVE-2026-84503 param fix
+- `user` BusyBox `password_lock`
+- dnf5 parity (route to `dnf()`)
+- new probes: `cron`, `shell`, `tempfile`, `expect`
+
+Acceptance: per-module probe or e2e case matching real ansible.
+
+## E. Template engine audit — planned
+
+- audit against the 2.22 filter list; complete missing filters/tests/lookups
+- `mode: 640` decimal-vs-octal deviation (real ansible treats it as octal?)
+
+Acceptance: full filter/test/lookup parity list in `COMPATIBILITY.md`; probes cover
+every gap found.
+
+## F. CLI/config — planned
+
+- `ansible-config -t all` default (2.22)
+- `ANSIBLE_*` env audit (which ones ransible honours)
+
+Acceptance: config dump parity probe; documented env matrix.
+
+## G. Forward-looking: ansible-core 2.24/2.25 — planned
+
+- 2.24: removal of rc-based failure inference
+- 2.25: removal of `skipped` from module results
+
+Acceptance: behaviour tracked in `COMPATIBILITY.md` before it lands upstream.

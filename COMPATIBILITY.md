@@ -137,3 +137,10 @@ against 2.22.1. Behaviour differences found and matched:
 - New probe fixtures: replace, stat, slurp, unarchive, archive, patch, geturl, loops2 (+ flow fixture until_retries).
 - Environment note: freezing the `unarchive` probe on macOS needs GNU tar (`brew install gnu-tar`) — real
   Ansible's `unarchive` refuses to handle tar archives without a GNU-flavoured `tar`/`gtar`.
+- **`password_hash` platform dependence (measured):** with an explicit salt, real ansible's output differs by
+  platform. On Linux (libxcrypt) `crypt_gensalt_rn` mangles the caller-supplied salt bytes (deterministically,
+  length-preserving: `saltsalt` -> `n34PoBLM`); on macOS (Apple libcrypt has no `crypt_gensalt_rn`, so ansible
+  builds the saltstring directly) the salt is honoured. Plain `crypt()` honours an explicit salt string on both.
+  ransible honours the salt everywhere (matching macOS/passlib semantics — the portable, documented behaviour);
+  the `filters` probe fixture asserts only the platform-neutral length, and full-hash correctness is covered by
+  the `p18` compat fixture on both CI platforms.

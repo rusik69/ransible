@@ -425,12 +425,12 @@ ok: [localhost] => {
 
 TASK [debug] *******************************************************************
 ok: [localhost] => {
-    "msg": "\"$5$rounds=535000$saltsalt$E.iC6oTI0yaUc/idi0XfnY.ep5pFMqnfIbB2X8bXHf5\""
+    "msg": "69"
 }
 
 TASK [debug] *******************************************************************
 ok: [localhost] => {
-    "msg": "\"$1$salt$Ix0K7gMcCieLMZGthf6yT1\""
+    "msg": "30"
 }
 
 TASK [debug] *******************************************************************
@@ -587,21 +587,21 @@ TASK [debug] *******************************************************************
 [ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No test named 'startswith'.
 
 Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
-Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/filters.yml:352:7
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/filters.yml:356:7
 
-350         msg: "{{ ([1,2,3] is superset([1,2])) | to_json }}"
-351       ignore_errors: true
-352     - debug:
+354         msg: "{{ ([1,2,3] is superset([1,2])) | to_json }}"
+355       ignore_errors: true
+356     - debug:
           ^ column 7
 
 <<< caused by >>>
 
 Error while resolving value for 'msg': Syntax error in template: No test named 'startswith'.
-Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/filters.yml:353:14
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/filters.yml:357:14
 
-351       ignore_errors: true
-352     - debug:
-353         msg: "{{ (\"abc\" is startswith(\"a\")) | to_json }}"
+355       ignore_errors: true
+356     - debug:
+357         msg: "{{ (\"abc\" is startswith(\"a\")) | to_json }}"
                  ^ column 14
 
 fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No test named 'startswith'."}
@@ -611,21 +611,21 @@ TASK [debug] *******************************************************************
 [ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No test named 'endswith'.
 
 Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
-Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/filters.yml:355:7
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/filters.yml:359:7
 
-353         msg: "{{ (\"abc\" is startswith(\"a\")) | to_json }}"
-354       ignore_errors: true
-355     - debug:
+357         msg: "{{ (\"abc\" is startswith(\"a\")) | to_json }}"
+358       ignore_errors: true
+359     - debug:
           ^ column 7
 
 <<< caused by >>>
 
 Error while resolving value for 'msg': Syntax error in template: No test named 'endswith'.
-Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/filters.yml:356:14
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/filters.yml:360:14
 
-354       ignore_errors: true
-355     - debug:
-356         msg: "{{ (\"abc\" is endswith(\"c\")) | to_json }}"
+358       ignore_errors: true
+359     - debug:
+360         msg: "{{ (\"abc\" is endswith(\"c\")) | to_json }}"
                  ^ column 14
 
 fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': Syntax error in template: No test named 'endswith'."}
