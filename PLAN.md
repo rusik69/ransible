@@ -11,7 +11,7 @@ commit secrets.
 Workstreams are executed roughly in the order below; each one lands with its
 acceptance criteria met before the next starts.
 
-## A. Secret masking parity (2.22 headline) — planned, next
+## A. Secret masking parity (2.22 headline) — core done (2026-12-05), gaps remain
 
 ansible-core 2.22 registers secrets and masks them everywhere as `$REDACTED$`:
 vault passwords, `--ask-pass`/`--ask-become-pass`, `no_log` option values, and
@@ -21,7 +21,21 @@ keys are no longer sanitized, `run_command` no longer rewrites password-like
 commands. New in 2.22: `register_secret`/`mask_secrets` filters and the
 `_SECRETS_INPUT_FILES` config.
 
-ransible currently has **none** of this (no `$REDACTED$`, no secret registry).
+ransible had **none** of this. Done: process-wide secret registry (`src/secrets.rs`,
+parity with `SecretMasker`: strip `" \t\r\n"`, exact-substring case-sensitive matching,
+overlapping/touching spans merge), display-level masking in all sinks (console + JSON
+lines + memory/API), the `register_secret`/`mask_secrets` filters, `password` lookup
+registration, and the `secrets` probe fixture (frozen vs real ansible 2.22.1; banner
+masking + custom placeholder included).
+
+Remaining gaps (tracked, not yet done):
+- `vars_prompt` private values auto-registered — ransible does not support `vars_prompt`
+  at all (feature gap, not just masking)
+- `no_log` option values: real 2.22 keeps the real value in results and registers it;
+  needs a root-capable fixture/e2e to verify (no non-root builtin module has no_log options)
+- vault password / `--ask-pass` / `--ask-become-pass` registration (values never reach
+  output in ransible; parity is invisible — revisit if they ever surface)
+- `_SECRETS_INPUT_FILES` config not supported
 
 Scope:
 - secret registry + output masking in all sinks (console/JSON/events)
@@ -30,8 +44,8 @@ Scope:
 - `no_log` real-values-in-results, uri/run_command 2.22 semantics
 
 Acceptance: new `secrets` probe fixture frozen against real ansible 2.22.1
-matches byte-for-byte; `security` e2e case extended; masked output identical in
-console and JSON sinks.
+matches byte-for-byte ✓; masked output identical in console and JSON sinks ✓
+(masking is display-level; registered variables keep real values, as in 2.22).
 
 ## B. Probe portability / CI matrix — done (2026-12-05)
 

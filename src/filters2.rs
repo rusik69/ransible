@@ -1433,6 +1433,35 @@ fn register_builtin_rest(env: &mut Environment<'static>) {
 pub fn register(env: &mut Environment<'static>) {
     register_ip(env);
     register_builtin_rest(env);
+    // ansible-core 2.22 secret masking: register_secret stores the value in the
+    // process-wide secret registry and returns it unchanged (the display layer then
+    // masks every occurrence as $REDACTED$); mask_secrets explicitly masks all
+    // registered secrets found in the value.
+    env.add_filter(
+        "register_secret",
+        |v: MValue, _kw: Kwargs| -> Result<MValue, Error> {
+            let s = match tj(&v) {
+                Value::String(s) => s,
+                _ => return Err(err("Secret must be a string")),
+            };
+            if s.trim_matches([' ', '\t', '\r', '\n']).is_empty() {
+                return Err(err("Secret must not be empty after trimming whitespace"));
+            }
+            crate::secrets::register_secret(&s);
+            Ok(v)
+        },
+    );
+    env.add_filter(
+        "mask_secrets",
+        |v: MValue, placeholder: Option<String>, _kw: Kwargs| -> Result<MValue, Error> {
+            let s = match tj(&v) {
+                Value::String(s) => s,
+                _ => return Err(err("Secret must be a string")),
+            };
+            let ph = placeholder.unwrap_or_else(|| "$REDACTED$".into());
+            Ok(fj(&Value::String(crate::secrets::mask_secrets(&s, &ph))))
+        },
+    );
     env.add_filter(
         "password_hash",
         |pw: String,

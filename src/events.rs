@@ -52,6 +52,55 @@ pub enum Event {
     },
 }
 
+impl Event {
+    /// Mask registered secrets in every string field. Display-level parity with
+    /// ansible-core 2.22: real ansible masks at the Display layer, so every rendered
+    /// string (task banners, result bodies, free-form lines) is masked, while the
+    /// variable store keeps real values.
+    pub fn masked(&self) -> Event {
+        if !crate::secrets::has_secrets() {
+            return self.clone();
+        }
+        let m = |s: &str| crate::secrets::mask_secrets(s, "$REDACTED$");
+        match self {
+            Event::PlaybookStart { playbook } => Event::PlaybookStart {
+                playbook: m(playbook),
+            },
+            Event::Banner { kind, name, role } => Event::Banner {
+                kind: m(kind),
+                name: m(name),
+                role: role.as_deref().map(m),
+            },
+            Event::HostResult {
+                host,
+                status,
+                module,
+                item,
+                ignored,
+                result,
+            } => Event::HostResult {
+                host: m(host),
+                status: m(status),
+                module: m(module),
+                item: item.as_deref().map(m),
+                ignored: *ignored,
+                result: crate::secrets::mask_value(result),
+            },
+            Event::Message { text } => Event::Message { text: m(text) },
+            Event::Recap { stats } => Event::Recap {
+                stats: stats
+                    .iter()
+                    .map(|s| HostStat {
+                        host: m(&s.host),
+                        ..s.clone()
+                    })
+                    .collect(),
+            },
+            Event::PlaybookEnd { rc } => Event::PlaybookEnd { rc: *rc },
+        }
+    }
+}
+
 pub trait Sink: Send + Sync {
     fn emit(&self, e: &Event);
 }
@@ -75,7 +124,7 @@ pub struct MemorySink(pub Mutex<Vec<Event>>);
 
 impl Sink for MemorySink {
     fn emit(&self, e: &Event) {
-        self.0.lock().unwrap().push(e.clone());
+        self.0.lock().unwrap().push(e.masked());
     }
 }
 
@@ -85,7 +134,7 @@ pub struct JsonSink<W: Write + Send>(pub Mutex<W>);
 impl<W: Write + Send> Sink for JsonSink<W> {
     fn emit(&self, e: &Event) {
         if let Ok(mut w) = self.0.lock() {
-            let _ = serde_json::to_writer(&mut *w, e);
+            let _ = serde_json::to_writer(&mut *w, &e.masked());
             let _ = w.write_all(b"\n");
             let _ = w.flush();
         }
@@ -505,7 +554,7 @@ impl ConsoleSink {
 
 impl Sink for ConsoleSink {
     fn emit(&self, e: &Event) {
-        print!("{}", self.render(e));
+        print!("{}", self.render(&e.masked()));
     }
 }
 

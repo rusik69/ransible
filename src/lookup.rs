@@ -582,13 +582,15 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
             if path != "/dev/null"
                 && let Ok(t) = std::fs::read_to_string(p)
             {
-                return Ok(vec![Value::String(
-                    t.trim_end_matches('\n')
-                        .split(" salt=")
-                        .next()
-                        .unwrap_or("")
-                        .to_string(),
-                )]);
+                // parity: real ansible registers the loaded password as a secret
+                let pw = t
+                    .trim_end_matches('\n')
+                    .split(" salt=")
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                crate::secrets::register_secret(&pw);
+                return Ok(vec![Value::String(pw)]);
             }
             let mut set = String::new();
             for c in chars.split(',') {
@@ -618,6 +620,8 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
                 std::fs::write(p, format!("{pw}\n"))
                     .map_err(|e| format!("password: cannot write {path}: {e}"))?;
             }
+            // parity: real ansible registers the generated password as a secret
+            crate::secrets::register_secret(&pw);
             Ok(vec![Value::String(pw)])
         }
         other => Err(format!("unsupported lookup plugin '{other}'")),

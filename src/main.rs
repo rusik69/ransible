@@ -12,6 +12,7 @@ mod mysql;
 mod playbook;
 mod pyfmt;
 mod pyre;
+mod secrets;
 #[cfg(feature = "server")]
 mod server;
 mod template;

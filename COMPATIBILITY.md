@@ -144,3 +144,19 @@ against 2.22.1. Behaviour differences found and matched:
   ransible honours the salt everywhere (matching macOS/passlib semantics — the portable, documented behaviour);
   the `filters` probe fixture asserts only the platform-neutral length, and full-hash correctness is covered by
   the `p18` compat fixture on both CI platforms.
+
+### Secret masking (ansible-core 2.22)
+ansible-core 2.22 registers secrets and masks every occurrence as `$REDACTED$` in display output
+(console + json callbacks). Measured and matched:
+- `register_secret` filter: validates (non-string -> "Secret must be a string"; empty-after-trim ->
+  "Secret must not be empty after trimming whitespace"), registers the value, returns it **unchanged** —
+  the `$REDACTED$` seen in output comes from display-layer masking, not the filter.
+- `mask_secrets` filter: replaces every registered secret found in the value; optional `mask_placeholder`.
+- Masking is **display-level**: registered variables keep their real value (a `no_log` task's registered
+  result is complete); task banners/task names are masked too (verified via the `secrets` probe fixture).
+- Registry semantics mirror `SecretMasker`: values stripped of `" \t\r\n"` before registration, empty-after-strip
+  ignored, exact-substring case-sensitive matching, overlapping/touching spans merge into one placeholder.
+- `password` lookup registers the generated/loaded password (as real ansible does).
+- Still missing (tracked in `PLAN.md` workstream A): `vars_prompt` private auto-registration (ransible has no
+  `vars_prompt` support at all), `no_log` *option*-value registration (needs a root-capable fixture), vault/
+  `--ask-pass` registration (invisible in output), `_SECRETS_INPUT_FILES` config.
