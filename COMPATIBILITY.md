@@ -160,3 +160,33 @@ ansible-core 2.22 registers secrets and masks every occurrence as `$REDACTED$` i
 - Still missing (tracked in `PLAN.md` workstream A): `vars_prompt` private auto-registration (ransible has no
   `vars_prompt` support at all), `no_log` *option*-value registration (needs a root-capable fixture), vault/
   `--ask-pass` registration (invisible in output), `_SECRETS_INPUT_FILES` config.
+
+### Workstream C: accepted-but-ignored options audit (NOOP_OPTS)
+Every documented option ansible accepts that ransible used to ignore is now either implemented
+(probe-verified against real ansible) or a measured no-op. Semantics were measured against
+ansible-core 2.22.1 sources (`ansible-doc -s` + module code), one option at a time:
+
+- **Implemented:**
+  - `slurp.armor` (2.21+, default true): `false` -> content is the file as a utf-8 string,
+    `encoding: utf-8` (probe `slurp`).
+  - `stat.get_selinux_context` (default false): `true` -> `selinux_context: [null, null, null]`
+    on non-SELinux hosts, matching `selinux_initial_context()` (probe `stat`). Real SELinux
+    hosts would get real contexts — not reachable on macOS/CI; tracked in PLAN.md.
+  - `find.read_whole_file` (default false) with `contains`: `false` -> pattern anchored at the
+    beginning of each line (`re.match`); `true` -> search anywhere (`re.search`) (probe `find`).
+  - `include_vars` dir-mode extension validation: unknown-extension files **fail the task**
+    with ansible's wording by default; `ignore_unknown_extensions: true` skips them; the
+    `extensions` option widens the accepted set; single-file mode never validates
+    (probe `include_vars`).
+  - `include_vars.hash_behaviour: merge`: deep-merges loaded hashes into existing host vars
+    for keys that already exist (`combine_vars(merge=True)`; probe `include_vars`).
+  - `copy.local_follow` (default true dereferences): `false` recreates source symlinks as
+    symlinks on the destination (controller-side sources; probe `copy`).
+- **Measured no-ops (= parity), documented in `NOOP_OPTS`:** python-bootstrap options
+  (`apt.auto_install_module_deps`, `dnf5.auto_install_module_deps`,
+  `apt_repository.install_python_apt`, `deb822_repository.install_python_debian` — ransible
+  modules are native, nothing to bootstrap), platform-restricted options (`user.authorization`
+  Illumos-only, `user.login_class` BSD-only), perf knobs (`gather_facts.parallel`,
+  `unarchive.io_buffer_size`), display-only switches (`pause.echo`, `expect.echo`,
+  `assert.quiet`), and `set_fact.key_value` (the `key=value' notation is parsed by the
+  playbook parser, not the module).

@@ -215,27 +215,33 @@ const OPEN_ARGS: &[&str] = &["set_fact", "add_host", "include_vars", "set_stats"
 /// `ansible_parsed`, matching ansible-core 2.22.
 pub(crate) const NO_PARSED_MARKER: &str = "_ansible_no_parsed";
 
-/// Documented options that are accepted but intentionally have no effect here
-/// (SELinux labels, python-dependency bootstrapping, TLS/auth knobs that curl handles itself,
-/// display-only switches).
+/// Documented options that are accepted but intentionally have no effect here.
+/// Every entry is a measured no-op on Linux/macOS (see COMPATIBILITY.md, workstream C);
+/// options with observable behaviour (armor, read_whole_file, local_follow,
+/// hash_behaviour, ignore_unknown_extensions, get_selinux_context,
+/// expand_argument_vars, quiet, key_value) are implemented in their modules.
 #[allow(dead_code)]
 pub const NOOP_OPTS: &[&str] = &[
+    // apt.auto_install_module_deps, dnf5.auto_install_module_deps,
+    // apt_repository.install_python_apt, deb822_repository.install_python_debian:
+    // bootstrap ansible's own python dependencies on the managed host; ransible
+    // modules are native, so there is nothing to bootstrap (playbook results identical).
     "auto_install_module_deps",
     "install_python_apt",
     "install_python_debian",
-    "expand_argument_vars",
-    "armor",
+    // user.authorization (Illumos/Solaris only) and user.login_class (BSD only):
+    // documented as "does nothing" on other platforms; no-op on Linux/macOS = parity.
     "authorization",
     "login_class",
+    // set_fact.key_value: the `key=value' notation is parsed by the playbook
+    // parser (stats_groupby probe), not by the module.
     "key_value",
-    "local_follow",
-    "read_whole_file",
-    "get_selinux_context",
-    "hash_behaviour",
-    "ignore_unknown_extensions",
+    // gather_facts.parallel and unarchive.io_buffer_size: performance knobs,
+    // results are identical either way.
     "parallel",
     "io_buffer_size",
-    "quiet",
+    // pause.echo / expect.echo: control interactive keyboard/response echoing,
+    // never affect the result payload.
     "echo",
 ];
 

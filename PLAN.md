@@ -66,14 +66,51 @@ Done:
 - Remaining-fixture audit: CI probe-drift jobs ran every fixture on Linux; only
   `filters` drifted -> all fixtures are now platform-neutral on Linux.
 
-## C. Silently-ignored options -> implement or fail loudly — planned
+## C. Silently-ignored options -> implement or fail loudly — done (2026-12-05)
 
-Options ransible accepts but ignores (must become real behaviour or a loud error):
-`wait_for` `search_regex`, `find` `limit`/`age_stamp`, `set_stats`
-`aggregate`/`per_host`, `unsafe_writes`, SELinux `seuser`/`serole`/`selevel`.
+Original list (`wait_for` `search_regex`, `find` `limit`/`age_stamp`, `set_stats`
+`aggregate`/`per_host`, `unsafe_writes`, SELinux `seuser`/`serole`/`selevel`) was already
+implemented (verified: literals referenced in module code, `optaudit.baseline` empty).
 
-Acceptance: each option either produces the real ansible effect (probe/e2e case)
-or fails with Ansible's wording; `optaudit.baseline` stays empty-or-shrinking.
+The `NOOP_OPTS` audit list (17 entries) was classified against `ansible-doc -s` and the
+module sources (ansible 15.1.0 / core 2.22.1); every entry is now either implemented
+(probe-verified) or a documented, measured no-op:
+
+- **Implemented** (probe fixtures `slurp`, `stat`, `find`, `copy`, `include_vars`):
+  - `slurp.armor` (new in 2.21, default true): `armor: false` returns the file as a
+    utf-8 string with `encoding: utf-8` (was: always base64).
+  - `stat.get_selinux_context`: `true` adds `selinux_context: [null, null, null]`
+    (parity on non-SELinux hosts; real SELinux hosts would get real contexts — tracked below).
+  - `find.read_whole_file` + `contains`: default `false` now anchors the pattern at the
+    beginning of each line (`re.match` semantics, as real ansible); `true` searches anywhere
+    (`re.search`). Previously the pattern was always unanchored.
+  - `include_vars` dir mode: unknown-extension files now **fail the task** with ansible's
+    wording (`'…' does not have a valid extension: yaml, yml, json`) unless
+    `ignore_unknown_extensions: true` skips them (previously silently skipped always).
+  - `include_vars.hash_behaviour: merge`: deep-merges loaded hashes into the existing host
+    vars for keys that already exist (ansible `combine_vars(merge=True)` semantics).
+  - `copy.local_follow` (default true): `false` recreates source symlinks as symlinks on the
+    destination instead of dereferencing them (controller-side sources; the `remote_src`
+    branch keeps listing only regular files/dirs, matching the previous behaviour).
+  - Already implemented & now probe-verified: `command.expand_argument_vars` (probe
+    `command` r14/r15), `set_fact` `key=value' notation (probe `stats_groupby`),
+    `assert.quiet` (display-only knob).
+- **Documented no-ops (= parity on Linux/macOS)**, kept in `NOOP_OPTS` with rationale:
+  `apt.auto_install_module_deps`, `dnf5.auto_install_module_deps`,
+  `apt_repository.install_python_apt`, `deb822_repository.install_python_debian`
+  (bootstrap ansible's own python deps; ransible modules are native),
+  `user.authorization` (Illumos-only), `user.login_class` (BSD-only),
+  `set_fact.key_value` (k=v notation, parsed by the playbook parser),
+  `gather_facts.parallel`, `unarchive.io_buffer_size` (perf knobs),
+  `pause.echo`/`expect.echo` (interactive echo, never in the result payload).
+
+Acceptance met: `optaudit.baseline` stays empty; every implemented option has a probe
+fixture diffed against real ansible.
+
+Remaining, tracked for later workstreams: `stat.get_selinux_context` on real SELinux hosts
+(would need libselinux); recursive-copy result *shape* quirk (ansible returns the module
+result when the source tree has exactly one regular file, else a minimal
+`{dest, src, changed}` — see workstream D).
 
 ## D. Module/facts coverage — planned
 

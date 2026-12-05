@@ -1,0 +1,39 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    a: {b: 1, d: 3}
+    d: /tmp/ransible-probe/include_vars
+  tasks:
+    - file: {path: "{{ d }}/vars", state: absent}
+    - file: {path: "{{ d }}/vars", state: directory}
+    - copy: {dest: "{{ d }}/vars/main.yml", content: "a:\n  b: 1\n"}
+    - copy: {dest: "{{ d }}/vars/extra.yml", content: "a:\n  c: 2\n"}
+    - copy: {dest: "{{ d }}/vars/notes.txt", content: "q: 1\n"}
+    - copy: {dest: "{{ d }}/vars/weird.unknownext", content: "z: 9\n"}
+    - copy: {dest: "{{ d }}/vars/.hidden", content: "h: 1\n"}
+    # default dir mode fails loudly on unknown extensions (ansible validate_extensions)
+    - include_vars: {dir: "{{ d }}/vars"}
+      register: r1
+      ignore_errors: true
+    - debug: msg="{{ [r1.failed | default('-'), (r1.message | default('-')) | replace('/tmp/ransible-probe/include_vars', 'D')] | to_json }}"
+    # hash_behaviour: merge deep-merges into the existing host vars (runs first,
+    # while the play var `a' is still {b: 1, d: 3})
+    - include_vars: {dir: "{{ d }}/vars", ignore_unknown_extensions: true, hash_behaviour: merge}
+      register: r5
+    - debug: msg="{{ r5.ansible_facts.a | default({}) | to_json }}"
+    # ignore_unknown_extensions skips them instead
+    - include_vars: {dir: "{{ d }}/vars", ignore_unknown_extensions: true}
+      register: r2
+    - debug: msg="{{ [r2.failed | default('-'), r2.ansible_facts | default({}) | to_json, r2.ansible_included_var_files | default([]) | length] | to_json }}"
+    # extensions option widens the accepted set
+    - include_vars: {dir: "{{ d }}/vars", extensions: [yaml, yml, json, txt], ignore_unknown_extensions: true}
+      register: r3
+    - debug: msg="{{ [r3.failed | default('-'), r3.ansible_facts | default({}) | to_json] | to_json }}"
+    # single-file mode never validates extensions
+    - include_vars: {file: "{{ d }}/vars/notes.txt"}
+      register: r4
+    - debug: msg="{{ [r4.failed | default('-'), r4.ansible_facts | default({}) | to_json] | to_json }}"
+    # default replace behaviour: loaded hash overwrites the host var
+    - include_vars: {dir: "{{ d }}/vars", ignore_unknown_extensions: true}
+      register: r6
+    - debug: msg="{{ r6.ansible_facts.a | default({}) | to_json }}"

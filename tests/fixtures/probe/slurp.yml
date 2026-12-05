@@ -17,3 +17,6 @@
     - debug: msg="{{ [r1.keys() | sort | list, r1.encoding | default('-')] | to_json }}"
     - debug: msg="{{ r2.failed }} {{ r2.msg | default('-') | truncate(80) }}"
     - debug: msg="{{ r3.failed }} {{ r3.msg | default('-') | truncate(80) }}"
+    - slurp: {src: "{{ d }}/a.txt", armor: false}
+      register: r4
+    - debug: msg="{{ [r4.content | default('-'), r4.encoding | default('-')] | to_json }}"

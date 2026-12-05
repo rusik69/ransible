@@ -131,6 +131,44 @@ ok: [localhost] => {
     "ls.stdout": "./dd/srcdir/a.txt ./dd/srcdir/sub/b.txt ./dd2/a.txt ./dd2/sub/b.txt ./f1 ./f2 ./f2. ./f3 ./f4 ./f7 ./srcdir/a.txt ./srcdir/sub/b.txt {\"a\": 1}"
 }
 
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [stat] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[false, true, true, \"f.txt\"]"
+}
+
 PLAY RECAP *********************************************************************
-localhost                  : ok=20   changed=13   unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+localhost                  : ok=32   changed=21   unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
 

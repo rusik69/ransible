@@ -611,27 +611,43 @@ fn copy_dir(a: &Args, ctx: &Ctx, src: &str, dest: &str, remote: bool) -> Result<
     };
     // (relative path, is_dir)
     let mut entries: Vec<(String, bool)> = vec![];
+    // `local_follow` (default true): with false, source symlinks are recreated
+    // as symlinks instead of being dereferenced (controller-side sources only).
+    let local_follow = bo(a, "local_follow", true);
+    let mut symlinks: Vec<(String, String)> = vec![]; // (relative path, link target)
     let local_root = if remote {
         None
     } else {
         Some(find_src(ctx, "files", src)?)
     };
     if let Some(root) = &local_root {
-        fn walk(dir: &std::path::Path, rel: &str, out: &mut Vec<(String, bool)>) -> Result<()> {
+        fn walk(
+            dir: &std::path::Path,
+            rel: &str,
+            out: &mut Vec<(String, bool)>,
+            symlinks: &mut Vec<(String, String)>,
+            local_follow: bool,
+        ) -> Result<()> {
             let mut names: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
             names.sort_by_key(|e| e.file_name());
             for e in names {
                 let r = format!("{rel}{}", e.file_name().to_string_lossy());
+                let md = std::fs::symlink_metadata(e.path())?;
+                if md.file_type().is_symlink() && !local_follow {
+                    let tgt = std::fs::read_link(e.path())?;
+                    symlinks.push((r, tgt.to_string_lossy().into_owned()));
+                    continue;
+                }
                 if e.path().is_dir() {
                     out.push((r.clone(), true));
-                    walk(&e.path(), &format!("{r}/"), out)?;
+                    walk(&e.path(), &format!("{r}/"), out, symlinks, local_follow)?;
                 } else {
                     out.push((r, false));
                 }
             }
             Ok(())
         }
-        walk(root, "", &mut entries)?;
+        walk(root, "", &mut entries, &mut symlinks, local_follow)?;
     } else {
         let o = ctx.conn.exec(&format!(
             "cd {} && find . -mindepth 1 \\( -type d -o -type f \\) | sort",
@@ -681,6 +697,23 @@ fn copy_dir(a: &Args, ctx: &Ctx, src: &str, dest: &str, remote: bool) -> Result<
         };
         let r = put_content(a, ctx, &target, &data)?;
         changed |= r.get("changed").and_then(Value::as_bool).unwrap_or(false);
+    }
+    for (rel, target) in &symlinks {
+        let path = format!("{top}/{rel}");
+        let parent = path.rsplit_once('/').map_or(".", |(p, _)| p);
+        let cur = ctx
+            .conn
+            .exec(&format!("test -L {} && readlink {}", q(&path), q(&path)))?;
+        let same = cur.rc == 0 && cur.stdout.trim() == *target;
+        if !same && !ctx.check {
+            ctx.conn.exec(&format!(
+                "mkdir -p {} && ln -sfn {} {}",
+                q(parent),
+                q(target),
+                q(&path)
+            ))?;
+        }
+        changed |= !same;
     }
     let mut r = res(changed);
     // Ansible reports the requested dest on the first copy and the landing directory afterwards
@@ -1497,6 +1530,11 @@ else echo exists=0; fi"#,
             s.insert("charset".into(), enc.stdout.trim().into());
         }
     }
+    if bo(a, "get_selinux_context", false) {
+        // Parity on non-SELinux hosts: ansible's selinux_initial_context()
+        // returns [None, None, None] (a fourth None when SELinux MLS is on).
+        s.insert("selinux_context".into(), json!([null, null, null]));
+    }
     if bo(a, "get_attributes", true) {
         // lsattr-derived flags; `[]`/"" when the filesystem or tool does not provide them
         let la = ctx
@@ -1532,15 +1570,38 @@ pub(super) fn slurp(a: &Args, ctx: &Ctx) -> Result<Res> {
     match ctx.conn.get_bytes(&path)? {
         Some(b) => {
             let mut r = res(false);
-            r.insert(
-                "content".into(),
-                base64::engine::general_purpose::STANDARD.encode(b).into(),
-            );
-            r.insert("encoding".into(), "base64".into());
+            // `armor` (default true) base64-encodes the content; `armor: false`
+            // returns the file as a utf-8 string (ansible-core 2.21+).
+            if bo(a, "armor", true) {
+                r.insert(
+                    "content".into(),
+                    base64::engine::general_purpose::STANDARD.encode(b).into(),
+                );
+                r.insert("encoding".into(), "base64".into());
+            } else {
+                r.insert("content".into(), String::from_utf8_lossy(&b).into());
+                r.insert("encoding".into(), "utf-8".into());
+            }
             r.insert("source".into(), path.into());
             Ok(r)
         }
         None => Ok(fail(format!("File not found: {path}"))),
+    }
+}
+
+/// ansible `combine_vars(..., merge=True)`: dicts merge recursively, anything
+/// else is overwritten by the incoming value.
+fn deep_merge(base: &Value, over: &Value) -> Value {
+    match (base, over) {
+        (Value::Object(b), Value::Object(o)) => {
+            let mut m = b.clone();
+            for (k, v) in o {
+                let e = m.entry(k.clone()).or_insert(Value::Null);
+                *e = deep_merge(e, v);
+            }
+            Value::Object(m)
+        }
+        _ => over.clone(),
     }
 }
 
@@ -1576,13 +1637,16 @@ pub(super) fn include_vars(a: &Args, ctx: &Ctx) -> Result<Res> {
         let exts: Vec<String> = {
             let e = list(a, "extensions");
             if e.is_empty() {
-                vec!["yml".into(), "yaml".into(), "json".into()]
+                // ansible's VALID_FILE_EXTENSIONS order, used verbatim in the
+                // "does not have a valid extension" failure message
+                vec!["yaml".into(), "yml".into(), "json".into()]
             } else {
                 e.into_iter()
                     .map(|x| x.trim_start_matches('.').to_string())
                     .collect()
             }
         };
+        let ignore_unknown = bo(a, "ignore_unknown_extensions", false);
         let matching = st(a, "files_matching")
             .map(|r| regex::Regex::new(&r))
             .transpose()
@@ -1620,27 +1684,64 @@ pub(super) fn include_vars(a: &Args, ctx: &Ctx) -> Result<Res> {
             .into_iter()
             .filter(|f| {
                 let n = f.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                let ext_ok = exts
-                    .iter()
-                    .any(|e| f.extension().and_then(|x| x.to_str()) == Some(e));
-                ext_ok
-                    && !n.starts_with('.')
-                    && matching.as_ref().is_none_or(|m| m.is_match(n))
+                matching.as_ref().is_none_or(|m| m.is_match(n))
                     && !ignore_re.iter().any(|r| r.is_match(n))
             })
             .collect();
         fs.sort();
         for f in fs {
+            // ansible validates extensions in dir mode (validate_extensions=True):
+            // a file whose extension is not listed fails the task, unless
+            // `ignore_unknown_extensions` skips it.
+            let ext = f.extension().and_then(|x| x.to_str()).unwrap_or("");
+            if !exts.iter().any(|e| e == ext) {
+                if ignore_unknown {
+                    continue;
+                }
+                let mut r = fail("Task failed: Action failed: Unknown error.");
+                r.insert("ansible_facts".into(), json!({}));
+                r.insert(
+                    "ansible_included_var_files".into(),
+                    Value::Array(included.iter().cloned().map(Value::from).collect()),
+                );
+                r.insert(
+                    "message".into(),
+                    format!(
+                        "'{}' does not have a valid extension: {}",
+                        f.display(),
+                        exts.join(", ")
+                    )
+                    .into(),
+                );
+                return Ok(r);
+            }
             crate::inventory::try_load_vars_file(&f, &mut out)?;
             included.push(abs(&f));
         }
     }
+    // `hash_behaviour: merge` deep-merges the loaded hashes into the existing
+    // host variables for keys that already exist (ansible combine_vars).
+    let out = if st(a, "hash_behaviour").as_deref() == Some("merge") {
+        let mut merged = Map::new();
+        for (k, v) in out {
+            let v = match (ctx.vars.get(&k), v) {
+                (Some(Value::Object(base)), Value::Object(over)) => {
+                    deep_merge(&Value::Object(base.clone()), &Value::Object(over))
+                }
+                (_, v) => v,
+            };
+            merged.insert(k, v);
+        }
+        Value::Object(merged)
+    } else {
+        Value::Object(out)
+    };
     let out = match st(a, "name") {
-        Some(n) => Map::from_iter([(n, Value::Object(out))]),
+        Some(n) => Value::Object(Map::from_iter([(n, out)])),
         None => out,
     };
     let mut r = res(false);
-    r.insert("ansible_facts".into(), Value::Object(out));
+    r.insert("ansible_facts".into(), out);
     r.insert(
         "ansible_included_var_files".into(),
         Value::Array(included.into_iter().map(Value::from).collect()),
@@ -2001,16 +2102,17 @@ pub(super) fn find(a: &Args, ctx: &Ctx) -> Result<Res> {
             continue;
         }
         if let Some(c) = st(a, "contains")
-            && (ftype != "file"
-                || ctx
-                    .conn
-                    .exec(&format!(
-                        "grep -qE {} {}",
-                        q(&c.replace("\\s", "[[:space:]]")),
-                        q(p)
-                    ))?
-                    .rc
-                    != 0)
+            && (ftype != "file" || {
+                // `read_whole_file: false` (default) uses re.match per line:
+                // the pattern must match at the beginning of a line. With
+                // `read_whole_file: true` re.search matches anywhere.
+                let whole = bo(a, "read_whole_file", false);
+                let pat = c.replace("\\s", "[[:space:]]");
+                let pat = if whole { pat } else { format!("^({pat})") };
+                ctx.conn
+                    .exec(&format!("grep -qE {} {}", q(&pat), q(p)))
+                    .map(|o| o.rc != 0)
+            }?)
         {
             continue;
         }

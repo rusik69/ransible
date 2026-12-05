@@ -41,3 +41,22 @@
     - shell: "cd {{ d }}; find . -type f | sort | sed 's/[0-9]*[.][0-9-]*@.*$//' | tr '\\n' ' '; cat f3"
       register: ls
     - debug: var=ls.stdout
+    # workstream C: copy.local_follow (default true dereferences source symlinks;
+    # false recreates them as symlinks on the destination)
+    - file: {path: "{{ d }}/lfsrc", state: directory}
+    - file: {path: "{{ d }}/lfsrc/sub", state: directory}
+    - copy: {dest: "{{ d }}/lfsrc/f.txt", content: "F\n"}
+    - copy: {dest: "{{ d }}/lfsrc/sub/b.txt", content: "B\n"}
+    - file: {src: f.txt, dest: "{{ d }}/lfsrc/lnk", state: link}
+    - file: {src: sub, dest: "{{ d }}/lfsrc/lnkdir", state: link}
+    - copy: {src: "{{ d }}/lfsrc", dest: "{{ d }}/lfd1"}
+      register: lf1
+    - copy: {src: "{{ d }}/lfsrc", dest: "{{ d }}/lfd2", local_follow: false}
+      register: lf2
+    - stat: {path: "{{ d }}/lfd1/lfsrc/lnk", follow: false}
+      register: lf3
+    - stat: {path: "{{ d }}/lfd2/lfsrc/lnk", follow: false}
+      register: lf4
+    - stat: {path: "{{ d }}/lfd2/lfsrc/lnkdir", follow: false}
+      register: lf5
+    - debug: msg="{{ [lf3.stat.islnk | default('-'), lf4.stat.islnk | default('-'), lf5.stat.islnk | default('-'), lf4.stat.lnk_target | default('-')] | to_json }}"

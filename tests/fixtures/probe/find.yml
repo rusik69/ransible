@@ -29,3 +29,8 @@
     - debug: msg="{{ r5.files | map(attribute='path') | sort | list }} {{ r5.matched }}"
     - debug: msg="{{ r6.files | map(attribute='path') | list }} {{ r6.files[0].islnk }} {{ r6.files[0].lnk_source | default('-') }}"
     - debug: msg="{{ r7.files[0].checksum }} {{ r7.files[0].keys() | sort | list }}"
+    - find: {paths: "{{ d }}", contains: "ello", file_type: file, patterns: ["*.txt"]}
+      register: r8
+    - find: {paths: "{{ d }}", contains: "ello", file_type: file, patterns: ["*.txt"], read_whole_file: true}
+      register: r9
+    - debug: msg="{{ [r8.matched, r9.matched] | to_json }}"

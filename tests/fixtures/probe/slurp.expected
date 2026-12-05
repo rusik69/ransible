@@ -60,6 +60,14 @@ ok: [localhost] => {
     "msg": "True Source is a directory and must be a file: /tmp/ransible-probe/slurp"
 }
 
+TASK [slurp] *******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[\"hello\\nworld\\n\", \"utf-8\"]"
+}
+
 PLAY RECAP *********************************************************************
-localhost                  : ok=10   changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+localhost                  : ok=12   changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
 

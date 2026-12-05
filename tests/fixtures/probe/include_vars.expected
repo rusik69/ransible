@@ -1,0 +1,93 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [include_vars] ************************************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: /Users/rusik/go/src/github.com/rusik69/rancible/tests/fixtures/probe/include_vars.yml:15:7
+
+13     - copy: {dest: "{{ d }}/vars/.hidden", content: "h: 1\n"}
+14     # default dir mode fails loudly on unknown extensions (ansible validate_extensions)
+15     - include_vars: {dir: "{{ d }}/vars"}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "'/tmp/ransible-probe/include_vars/vars/.hidden' does not have a valid extension: yaml, yml, json", "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[true, \"'D/vars/.hidden' does not have a valid extension: yaml, yml, json\"]"
+}
+
+TASK [include_vars] ************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"b\": 1, \"d\": 3}"
+}
+
+TASK [include_vars] ************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[false, \"{\\\"a\\\": {\\\"b\\\": 1}}\", 2]"
+}
+
+TASK [include_vars] ************************************************************
+[WARNING]: Found variable using reserved name 'q'.
+Origin: /tmp/ransible-probe/include_vars/vars/notes.txt:1:1
+
+1 q: 1
+  ^ column 1
+
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[false, \"{\\\"a\\\": {\\\"b\\\": 1}, \\\"q\\\": 1}\"]"
+}
+
+TASK [include_vars] ************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[false, \"{\\\"q\\\": 1}\"]"
+}
+
+TASK [include_vars] ************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"b\": 1}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=19   changed=7    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

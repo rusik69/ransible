@@ -78,6 +78,17 @@ ok: [localhost] => {
     "msg": "f572d396fae9206628714fb2ce00f72e94f2258f ['atime', 'blocks', 'checksum', 'ctime', 'dev', 'disk_usage_bytes', 'gid', 'gr_name', 'inode', 'isblk', 'ischr', 'isdir', 'isfifo', 'isgid', 'islnk', 'isreg', 'issock', 'isuid', 'mode', 'mtime', 'nlink', 'path', 'pw_name', 'rgrp', 'roth', 'rusr', 'size', 'uid', 'wgrp', 'woth', 'wusr', 'xgrp', 'xoth', 'xusr']"
 }
 
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [find] ********************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[0, 1]"
+}
+
 PLAY RECAP *********************************************************************
-localhost                  : ok=20   changed=6    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+localhost                  : ok=23   changed=6    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
 
