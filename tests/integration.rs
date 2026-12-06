@@ -1027,6 +1027,85 @@ fn config_dump_matches_ansible() {
     }
 }
 
+/// `setup` facts key-set parity on macOS: ransible's `ansible_facts` keys must be
+/// identical to real ansible's, modulo `discovered_interpreter_python` (an
+/// artifact of ansible's interpreter-discovery pipeline, which ransible does not
+/// implement — see COMPATIBILITY.md). Skips off macOS and when real ansible is
+/// absent. The Linux key sets are covered by the `facts-keys` e2e case.
+#[test]
+fn setup_facts_keyset_matches_ansible_on_macos() {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    use std::process::Stdio;
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg("command -v ansible-playbook")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let Ok(st) = status else { return };
+    if !st.success() {
+        eprintln!(
+            "skipping setup_facts_keyset_matches_ansible_on_macos: ansible-playbook not found"
+        );
+        return;
+    }
+    let dir = format!("/tmp/ransible-it-factskeys-{}", std::process::id());
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        format!("{dir}/inv.ini"),
+        "[probe]\nlocalhost ansible_connection=local\n",
+    )
+    .unwrap();
+    std::fs::write(
+        format!("{dir}/keys.yml"),
+        "- name: fact keys\n  hosts: all\n  gather_facts: true\n  tasks:\n    - copy:\n        dest: \"{{ out }}\"\n        content: \"{{ ansible_facts.keys() | sort | join('\\n') }}\\n\"\n",
+    )
+    .unwrap();
+    let real_out = format!("{dir}/real.txt");
+    let st = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "PYTHONWARNINGS=ignore ansible-playbook {dir}/keys.yml -i {dir}/inv.ini -e out={real_out} >/dev/null 2>&1"
+        ))
+        .status()
+        .unwrap();
+    assert!(
+        st.success(),
+        "real ansible-playbook failed on {dir}/keys.yml"
+    );
+    let rb_out = format!("{dir}/rb.txt");
+    let (stdout, rc) = run(
+        &[
+            "playbook",
+            &format!("{dir}/keys.yml"),
+            "-i",
+            &format!("{dir}/inv.ini"),
+            "-e",
+            &format!("out={rb_out}"),
+        ],
+        &format!("{dir}/work"),
+    );
+    assert_eq!(rc, 0, "ransible failed: {stdout}");
+    let keys = |p: &str| -> std::collections::BTreeSet<String> {
+        std::fs::read_to_string(p)
+            .unwrap()
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty() && l != "discovered_interpreter_python")
+            .collect()
+    };
+    let real_keys = keys(&real_out);
+    let rb_keys = keys(&rb_out);
+    assert_eq!(
+        rb_keys, real_keys,
+        "setup facts key set differs from real ansible on macOS"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Full-output fixtures: `tests/fixtures/flow/NAME.yml` frozen from real Ansible by
 /// `tests/tools/freeze_flow.py`; stdout is normalised the same way on both sides.
 #[test]

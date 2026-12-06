@@ -361,3 +361,62 @@ user/group scenario with ransible and real ansible-playbook against a fresh alpi
 container over ssh and compares recap columns, per-task changed breakdown and state
 snapshots (/etc/passwd, /etc/group, /etc/shadow, id output, home dir modes) across
 two runs. PASS.
+
+### Workstream I: macOS setup facts parity (2026-12-06)
+Measured against real ansible-core 2.22.1 (homebrew ansible 15.1.0) on macOS
+localhost: real's `setup` exposed 99 `ansible_facts` keys, ransible 92 — ransible
+was missing the whole network fact family plus Darwin hardware keys, and emitted 33
+Linux-only keys real does not produce on Darwin. Both key sets now match exactly
+(modulo `discovered_interpreter_python`, below); stable fact values match too.
+
+- `setup` on Darwin now mirrors ansible's Darwin collectors:
+  - network (`GenericBsdIfconfigNetwork`, network/generic_bsd.py): GATHER collects
+    `ifconfig -a` and `route -n get [-inet6] default`; a Rust port of the parser
+    produces per-interface facts keyed by interface name (device, flags, ipv4[],
+    ipv6[], macaddress, mtu, type, options, media/status/lladdr where present),
+    `interfaces` (name-sorted), `all_ipv4_addresses`/`all_ipv6_addresses` (real's
+    exclusion rules: 127.*, ::1/::1/128, fe80::1%lo0) and `default_ipv4`/
+    `default_ipv6` merged with `merge_default_interface` semantics (interface
+    fields minus address lists, plus the matching address entry; `{}` when the
+    route lookup yields nothing).
+  - hardware (`DarwinHardware`, hardware/darwin.py): `model`/`product_name`
+    (= `hw.model`), `osversion`/`osrevision` (`kern.osversion`/`kern.osrevision`),
+    `processor`/`processor_cores`/`processor_vcpus` as sysctl strings (the
+    machdep.cpu branch; system_profiler fallback when brand_string is absent),
+    `memtotal_mb` (`hw.memsize`), `memfree_mb` (vm_stat wired+active+inactive
+    pages × `hw.pagesize`), `uptime_seconds` (`kern.boottime`), `loadavg`
+    (`sysctl vm.loadavg` — two-decimal precision vs real's full-precision
+    `os.getloadavg()`; key parity is the contract).
+  - distribution: `distribution`=MacOSX, `distribution_version` from
+    `sw_vers -productVersion`, `distribution_release`=kernel release (real's
+    `platform.release()`); the Linux-only `distribution_file_*` keys are
+    suppressed on Darwin.
+  - `pkg_mgr`=homebrew (brew→homebrew mapping), `service_mgr`=launchd,
+    `user_gecos` via `dscacheutil` (getent is absent on macOS), empty
+    `virtualization_*` (ansible has no Darwin virtualization collector).
+  - `selinux`: real's `HAVE_SELINUX` is the loadability of `libselinux.so.1`
+    (its compat shim CDLLs it); when it cannot load, real reports
+    `{"status": "Missing selinux Python library"}` and
+    `selinux_python_present: false`. Ransible now probes the same library via
+    ctypes on every platform — which also makes `selinux_python_present` correct
+    on Linux (true wherever libselinux exists, matching real).
+- Linux-only keys suppressed on Darwin: DMI family (bios_*, board_*, chassis_*,
+  product_serial/uuid/version, system_vendor, form_factor), machine_id,
+  cmdline/proc_cmdline, devices/device_links, lvm, mounts, memory_mb,
+  swapfree_mb/swaptotal_mb, processor_count/nproc/threads_per_core,
+  distribution_file_parsed/path/variety.
+
+Known divergences (documented, not chased):
+- `discovered_interpreter_python` — emitted only by real ansible; it is an
+  artifact of ansible's interpreter-discovery pipeline, which ransible does not
+  implement. Excluded from the parity test.
+- `machine_id` — ransible emits the key (empty string) when /etc/machine-id is
+  absent (alpine); real omits it entirely. Linux-side; candidate follow-up.
+- `selinux.type` — on selinux-enabled systems real adds a `type` key (policy type
+  via the selinux library); ransible's enabled branch reports
+  status/mode/config_mode/policyvers only. Candidate follow-up.
+
+Verification: integration test
+`setup_facts_keyset_matches_ansible_on_macos` (tests/integration.rs) compares the
+`ansible_facts` key sets of both engines on macOS (skips off macOS or when real
+ansible is absent); e2e case `facts-keys` (ubuntu containers) still passes.

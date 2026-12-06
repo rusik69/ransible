@@ -227,3 +227,50 @@ Acceptance met: behaviour tracked in `COMPATIBILITY.md` ("Workstream G") before 
 - Verified: `tests/tools/busybox_parity.sh` differential test (alpine container, ssh
   both engines, recap + per-task breakdown + state snapshots, two runs) — PASS;
   e2e cases users/accounts-cron/modules2 still pass on ubuntu.
+
+## I. macOS setup facts parity — done (2026-12-06)
+
+Measured against real ansible-core 2.22.1 (homebrew ansible 15.1.0) on macOS
+localhost: real's `setup` produced 99 `ansible_facts` keys, ransible 92. Workstream I
+closed the gap; both engines now expose identical key sets (modulo
+`discovered_interpreter_python`, documented below).
+
+- Network facts now mirror `GenericBsdIfconfigNetwork` (network/generic_bsd.py):
+  the GATHER script collects `ifconfig -a` + `route -n get [-inet6] default` on
+  Darwin; a Rust port of the parser builds per-interface facts (device/flags/ipv4[]/
+  ipv6[]/macaddress/mtu/type/options/media… keyed by interface name), `interfaces`
+  (sorted), `all_ipv4_addresses`/`all_ipv6_addresses` (with real's 127.*/::1/
+  fe80::1%lo0 exclusions) and `default_ipv4`/`default_ipv6` via
+  `merge_default_interface` semantics.
+- Hardware facts now mirror `DarwinHardware` (hardware/darwin.py): `model`/
+  `osversion`/`osrevision`/`product_name` from sysctl, `processor`/
+  `processor_cores`/`processor_vcpus` as sysctl strings (machdep.cpu branch, with
+  the system_profiler fallback), `memtotal_mb` from hw.memsize, `memfree_mb` from
+  vm_stat (wired+active+inactive pages), `uptime_seconds` from kern.boottime,
+  `loadavg` from `sysctl vm.loadavg` (2-decimal precision vs real's full-precision
+  `os.getloadavg()` — key parity is the contract).
+- Value parity fixes: `distribution`=MacOSX / `distribution_version` from
+  `sw_vers -productVersion` / `distribution_release`=kernel release (real's Darwin
+  branch), `pkg_mgr`=homebrew (brew mapping), `service_mgr`=launchd,
+  `user_gecos` via dscacheutil (getent does not exist on macOS),
+  `selinux`={"status":"Missing selinux Python library"} +
+  `selinux_python_present` when libselinux.so.1 cannot be loaded (real's
+  HAVE_SELINUX is the CDLL loadability of that library — probed via ctypes, now on
+  every platform, which also fixes `selinux_python_present` on Linux), empty
+  `virtualization_*` on Darwin (ansible has no Darwin virtual collector).
+- Suppressed on Darwin (real does not emit them there): the 33 Linux-only keys
+  (DMI/bios/board/chassis/product_serial…, machine_id, cmdline/proc_cmdline,
+  devices/device_links, lvm, mounts, memory_mb, swap*, processor_count/nproc/
+  threads_per_core, distribution_file_*).
+- Verified: new integration test `setup_facts_keyset_matches_ansible_on_macos`
+  (skips off macOS / without real ansible) compares the `ansible_facts` key sets
+  of both engines; e2e `facts-keys` still passes on ubuntu.
+
+Known divergences (documented, not chased):
+- `discovered_interpreter_python` — real-only; artifact of ansible's interpreter
+  discovery pipeline, which ransible does not implement.
+- `machine_id` — ransible emits the key (empty) when /etc/machine-id is absent
+  (alpine); real omits it. Linux-side, candidate follow-up.
+- `selinux` on selinux-enabled systems: real adds a `type` key (policy type from
+  the selinux library); ransible's enabled branch has status/mode/config_mode/
+  policyvers only. Needs the library to mirror; candidate follow-up.

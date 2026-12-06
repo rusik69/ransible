@@ -26,7 +26,7 @@ sec hostnqn; cat /etc/nvme/hostnqn 2>/dev/null
 sec iqn; grep -h '^InitiatorName=' /etc/iscsi/initiatorname.iscsi 2>/dev/null
 sec chroot; if [ "$(stat -c %d:%i / 2>/dev/null)" = "$(stat -c %d:%i /proc/1/root/. 2>/dev/null)" ]; then echo false; else echo true; fi
 sec apparmor; [ -d /sys/kernel/security/apparmor ] && echo enabled || echo disabled
-sec selinux; getenforce 2>/dev/null; cat /sys/fs/selinux/policyvers 2>/dev/null; python3 -c 'import selinux' 2>/dev/null && echo pyok
+sec selinux; getenforce 2>/dev/null; cat /sys/fs/selinux/policyvers 2>/dev/null; python3 -c 'import ctypes; ctypes.CDLL("libselinux.so.1")' 2>/dev/null && echo libok
 sec date; date '+%Y|%m|%d|%H|%M|%S|%s|%Z|%z|%A|%u|%V|%j|%y'; date -u '+%Y%m%dT%H%M%SZ|%Y-%m-%dT%H:%M:%SZ'
 sec capsh; command -v capsh >/dev/null 2>&1 && capsh --print 2>/dev/null
 sec virt; systemd-detect-virt 2>/dev/null; systemd-detect-virt --container 2>/dev/null; systemd-detect-virt --vm 2>/dev/null; [ -f /.dockerenv ] && echo dockerenv; [ -f /run/.containerenv ] && echo containerenv; grep -qa 'container=' /proc/1/environ 2>/dev/null && tr '\0' '\n' </proc/1/environ | sed -n 's/^container=//p'
@@ -46,6 +46,16 @@ sec localroutes4; command -v ip >/dev/null 2>&1 && ip -4 route show table local 
 sec localroutes6; command -v ip >/dev/null 2>&1 && ip -6 route show table local type local 2>/dev/null
 sec lvm; command -v vgs >/dev/null 2>&1 && echo present
 sec timezone; date +%Z
+if [ "$(uname)" = Darwin ]; then
+  sec ifconfig; ifconfig -a 2>/dev/null
+  sec route4; route -n get default 2>/dev/null
+  sec route6; route -n get -inet6 default 2>/dev/null
+  sec darwinsysctl; for k in hw.model kern.osversion kern.osrevision hw.memsize hw.pagesize hw.ncpu hw.physicalcpu hw.logicalcpu machdep.cpu.brand_string machdep.cpu.core_count vm.loadavg kern.boottime; do printf '%s=%s\n' "$k" "$(sysctl -n "$k" 2>/dev/null)"; done
+  sec vmstat; vm_stat 2>/dev/null
+  sec swvers; sw_vers -productVersion 2>/dev/null
+  sec usergecos; dscacheutil -q user -a name "$(id -un)" 2>/dev/null | sed -n 's/^gecos: //p' | head -1
+  sec sysprof; sysctl -n machdep.cpu.brand_string >/dev/null 2>&1 || /usr/sbin/system_profiler SPHardwareDataType 2>/dev/null
+fi
 "#;
 
 fn sections(out: &str) -> std::collections::HashMap<String, Vec<String>> {
@@ -120,7 +130,7 @@ fn subset_of(key: &str) -> &'static str {
         | "locally_reachable_ips" => "network",
         // collectors only part of the default "all" set
         "fibre_channel_wwn" | "iscsi_iqn" | "hostnqn" | "is_chroot" | "systemd" => "extra",
-        "loadavg" => "hardware",
+        "loadavg" | "model" | "osversion" | "osrevision" => "hardware",
         _ => "min",
     }
 }
@@ -185,6 +195,16 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
     };
     let host = first("hostname");
     let fqdn = first("fqdn");
+    // macOS facts follow ansible's Darwin collectors (hardware/darwin.py,
+    // network/darwin.py): different key set and value shapes than Linux.
+    let darwin = system == "Darwin";
+    let dsk = parse_kv(&sec("darwinsysctl"));
+    let sk = |k: &str| -> String {
+        dsk.iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.clone())
+            .unwrap_or_default()
+    };
     let mut f: Map<String, Value> = Map::new();
     let mut put = |k: &str, v: Value| {
         f.insert(k.to_string(), v);
@@ -222,7 +242,12 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
     put("user_gid", num(ig(2)));
     put("user_dir", ig(6).into());
     put("user_shell", ig(7).into());
-    put("user_gecos", ig(8).into());
+    // real reads pwd.getpwnam().pw_gecos; on macOS that is the directory-service
+    // GECOS field, which `dscacheutil` exposes (getent does not exist there)
+    put(
+        "user_gecos",
+        if darwin { first("usergecos") } else { ig(8) }.into(),
+    );
     put("real_user_id", num(ig(4)));
     put("real_group_id", num(ig(5)));
     put("effective_user_id", num(ig(1)));
@@ -234,17 +259,31 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         ver.split('.').next().unwrap_or("").into(),
     );
     put("distribution_release", codename.clone().into());
-    put("distribution_file_variety", family.into());
-    put("distribution_file_parsed", true.into());
-    put(
-        "distribution_file_path",
-        if osr.is_empty() {
-            ""
-        } else {
-            "/etc/os-release"
-        }
-        .into(),
-    );
+    if darwin {
+        // ansible's DistributionFiles has no os-release on macOS: the Darwin branch
+        // hardcodes distribution=MacOSX, version from sw_vers, release = platform.release()
+        // (which is `uname -r`, the Darwin kernel version)
+        put("distribution", "MacOSX".into());
+        let swv = first("swvers");
+        put("distribution_version", swv.clone().into());
+        put(
+            "distribution_major_version",
+            swv.split('.').next().unwrap_or("").into(),
+        );
+        put("distribution_release", ug(1).into());
+    } else {
+        put("distribution_file_variety", family.into());
+        put("distribution_file_parsed", true.into());
+        put(
+            "distribution_file_path",
+            if osr.is_empty() {
+                ""
+            } else {
+                "/etc/os-release"
+            }
+            .into(),
+        );
+    }
     put("os_family", family.into());
     // lsb
     {
@@ -288,9 +327,11 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         put("lsb", Value::Object(lsb));
     }
-    put("machine_id", first("machineid").into());
+    if !darwin {
+        put("machine_id", first("machineid").into());
+    }
     // kernel command line
-    {
+    if !darwin {
         let line = first("cmdline");
         let mut single = Map::new();
         let mut multi: Map<String, Value> = Map::new();
@@ -315,7 +356,30 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         put("proc_cmdline", Value::Object(multi));
     }
     // memory
-    {
+    if darwin {
+        // DarwinHardware.get_memory_facts: memtotal from hw.memsize; memfree is
+        // total minus (wired+active+inactive pages * hw.pagesize) via vm_stat
+        let total: i64 = sk("hw.memsize").parse().unwrap_or(0) / 1024 / 1024;
+        let pagesize: i64 = sk("hw.pagesize").parse().unwrap_or(4096);
+        let mut used_pages: i64 = 0;
+        for l in sec("vmstat") {
+            let l = l.trim_end_matches('.');
+            if let Some((k, v)) = l.split_once(':')
+                && matches!(
+                    k.trim(),
+                    "Pages wired down" | "Pages active" | "Pages inactive"
+                )
+                && let Ok(n) = v.trim().parse::<i64>()
+            {
+                used_pages += n;
+            }
+        }
+        put("memtotal_mb", total.into());
+        put(
+            "memfree_mb",
+            (total - used_pages * pagesize / 1024 / 1024).into(),
+        );
+    } else {
         let mem = parse_meminfo(&sec("meminfo"));
         let g = |k: &str| mem.get(k).copied().unwrap_or(0) / 1024;
         let (total, free) = (g("MemTotal"), g("MemFree"));
@@ -335,7 +399,34 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         );
     }
     // loadavg / uptime
-    {
+    if darwin {
+        // real uses os.getloadavg(); sysctl vm.loadavg carries the same keys at
+        // two-decimal precision (key parity is the contract, values may differ slightly)
+        let l: Vec<f64> = sk("vm.loadavg")
+            .split_whitespace()
+            .filter_map(|x| x.parse().ok())
+            .take(3)
+            .collect();
+        if l.len() == 3 {
+            put("loadavg", json!({"1m": l[0], "5m": l[1], "15m": l[2]}));
+        }
+        // kern.boottime prints "{ sec = N, usec = ... }"; real unpacks the binary form
+        let boot: Option<i64> = sk("kern.boottime")
+            .split_once("sec = ")
+            .and_then(|(_, rest)| rest.split_whitespace().next())
+            .and_then(|s| s.trim_end_matches(',').parse().ok());
+        put(
+            "uptime_seconds",
+            boot.and_then(|b| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .map(|d| d.as_secs() as i64 - b)
+            })
+            .map(Value::from)
+            .unwrap_or(Value::Null),
+        );
+    } else {
         let l: Vec<f64> = first("loadavg")
             .split_whitespace()
             .take(3)
@@ -353,7 +444,39 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         );
     }
     // cpu
-    {
+    if darwin {
+        // DarwinHardware.get_cpu_facts: the machdep.cpu branch reads sysctl values
+        // verbatim (they stay strings, matching real's output); the fallback branch
+        // uses system_profiler SPHardwareDataType
+        let has_brand = dsk.iter().any(|(n, _)| n == "machdep.cpu.brand_string");
+        if has_brand {
+            put("processor", sk("machdep.cpu.brand_string").into());
+            put("processor_cores", sk("machdep.cpu.core_count").into());
+        } else {
+            let mut name = String::new();
+            let mut speed = String::new();
+            for l in sec("sysprof") {
+                if let Some((k, v)) = l.split_once(": ") {
+                    match k.trim() {
+                        "Processor Name" => name = v.trim().to_string(),
+                        "Processor Speed" => speed = v.trim().to_string(),
+                        _ => {}
+                    }
+                }
+            }
+            if !name.is_empty() {
+                put("processor", format!("{} @ {}", name, speed).into());
+            }
+            put("processor_cores", sk("hw.physicalcpu").into());
+        }
+        let logical = sk("hw.logicalcpu");
+        let vcpus = if !logical.is_empty() {
+            logical
+        } else {
+            sk("hw.ncpu")
+        };
+        put("processor_vcpus", vcpus.into());
+    } else {
         let cpu = sec("cpuinfo");
         let nproc = first("nproc").parse::<i64>().unwrap_or(1);
         let mut procs: Vec<String> = vec![];
@@ -426,7 +549,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         put("processor_nproc", nproc.into());
     }
     // DMI
-    {
+    if !darwin {
         let dmi = parse_kv(&sec("dmi"));
         let d = |k: &str| {
             dmi.iter()
@@ -494,6 +617,14 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                 .into(),
         );
     }
+    // Darwin hardware identification (DarwinHardware.get_mac_facts)
+    if darwin {
+        let model = sk("hw.model");
+        put("model", model.clone().into());
+        put("product_name", model.into());
+        put("osversion", sk("kern.osversion").into());
+        put("osrevision", sk("kern.osrevision").into());
+    }
     // dns
     {
         let mut ns = vec![];
@@ -546,14 +677,22 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
     put("apparmor", json!({"status": first("apparmor")}));
     {
         let se = sec("selinux");
+        // real's HAVE_SELINUX is the loadability of libselinux.so.1 (its compat shim
+        // CDLLs it); when the library is absent (macOS, alpine) real reports only
+        // the status message, and selinux_python_present is false
+        let libok = se.iter().any(|l| l == "libok");
         let mode = se.first().cloned().unwrap_or_default();
         let enabled = matches!(mode.as_str(), "Enforcing" | "Permissive");
         let mut m = Map::new();
-        m.insert(
-            "status".into(),
-            if enabled { "enabled" } else { "disabled" }.into(),
-        );
-        if enabled {
+        if !libok {
+            m.insert("status".into(), "Missing selinux Python library".into());
+        } else {
+            m.insert(
+                "status".into(),
+                if enabled { "enabled" } else { "disabled" }.into(),
+            );
+        }
+        if libok && enabled {
             m.insert("mode".into(), mode.to_lowercase().into());
             m.insert("config_mode".into(), mode.to_lowercase().into());
             m.insert(
@@ -562,10 +701,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             );
         }
         put("selinux", Value::Object(m));
-        put(
-            "selinux_python_present",
-            se.iter().any(|l| l == "pyok").into(),
-        );
+        put("selinux_python_present", libok.into());
     }
     // date_time
     {
@@ -615,7 +751,14 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
     }
     // virtualization
-    {
+    if darwin {
+        // ansible has no Darwin virtualization collector, so the generic base
+        // defaults (all empty) are what real reports on macOS
+        put("virtualization_type", "".into());
+        put("virtualization_role", "".into());
+        put("virtualization_tech_guest", json!([]));
+        put("virtualization_tech_host", json!([]));
+    } else {
         let v = sec("virt");
         let kind = v.first().cloned().unwrap_or_default();
         let cont = v.get(1).cloned().unwrap_or_default();
@@ -642,11 +785,17 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         "pkg_mgr",
         match first("pkgmgr").as_str() {
             "apt-get" => "apt".to_string(),
+            "brew" => "homebrew".to_string(),
             x => x.to_string(),
         }
         .into(),
     );
-    put("service_mgr", first("svcmgr").into());
+    // service_mgr.py maps MacOSX to launchd (macOS is always >= 10.4)
+    if darwin {
+        put("service_mgr", "launchd".into());
+    } else {
+        put("service_mgr", first("svcmgr").into());
+    }
     {
         let py = sec("python");
         if py.len() >= 4 {
@@ -701,16 +850,18 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             }
         }
     }
-    put(
-        "lvm",
-        if sec("lvm").is_empty() {
-            Value::from("N/A")
-        } else {
-            json!({"lvs": {}, "vgs": {}, "pvs": {}})
-        },
-    );
+    if !darwin {
+        put(
+            "lvm",
+            if sec("lvm").is_empty() {
+                Value::from("N/A")
+            } else {
+                json!({"lvs": {}, "vgs": {}, "pvs": {}})
+            },
+        );
+    }
     // block devices (simplified)
-    {
+    if !darwin {
         let mut devs = Map::new();
         let mut cur: Option<Dev> = None;
         let flush = |c: Option<Dev>, devs: &mut Map<String, Value>| {
@@ -782,7 +933,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         );
     }
     // mounts
-    {
+    if !darwin {
         let mut ms = vec![];
         for l in sec("mounts") {
             let f: Vec<&str> = l.split('|').collect();
@@ -793,7 +944,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         put("mounts", Value::Array(ms));
     }
     // network (only when a default route is known)
-    {
+    if !darwin {
         let route = first("ip");
         let src = route
             .split(" src ")
@@ -809,8 +960,29 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             put("default_ipv4", json!({"address": src, "interface": dev}));
         }
     }
-    // network interfaces (needs the `ip` tool, like Ansible)
-    {
+    // network interfaces
+    if darwin {
+        // GenericBsdIfconfigNetwork: parse `ifconfig -a` output plus the default
+        // routes from `route -n get [-inet6] default`
+        let iflines = sec("ifconfig");
+        if !iflines.is_empty() {
+            let (ifs, all4, all6) = parse_bsd_ifconfig(&iflines);
+            let names: Vec<Value> = ifs.keys().map(|k| Value::from(k.clone())).collect();
+            put("interfaces", Value::Array(names));
+            put("all_ipv4_addresses", Value::Array(all4));
+            put("all_ipv6_addresses", Value::Array(all6));
+            let mut d4 = parse_route_defaults(&sec("route4"));
+            let mut d6 = parse_route_defaults(&sec("route6"));
+            merge_default_interface(&mut d4, &ifs, "ipv4");
+            merge_default_interface(&mut d6, &ifs, "ipv6");
+            put("default_ipv4", Value::Object(d4));
+            put("default_ipv6", Value::Object(d6));
+            for (n, m) in ifs {
+                let key = n.replace(['-', '.', ':'], "_");
+                put(&key, Value::Object(m));
+            }
+        }
+    } else {
         let links = sec("iplink");
         if !links.is_empty() {
             // `ip -o link`: "2: eth0: <FLAGS> mtu 1500 ... link/ether aa:bb:cc:dd:ee:ff brd ..."
@@ -1159,4 +1331,311 @@ fn human_size(bytes: u64) -> String {
         i += 1;
     }
     format!("{v:.2} {}", units[i])
+}
+
+/// ansible's `get_options`: the comma-separated list inside `<...>`.
+fn bsd_get_options(s: &str) -> Vec<Value> {
+    match s.find('<') {
+        Some(i) => {
+            let start = i + 1;
+            match s.rfind('>') {
+                Some(end) if end > start + 1 => s[start..end].split(',').map(Value::from).collect(),
+                _ => vec![],
+            }
+        }
+        None => vec![],
+    }
+}
+
+/// socket.inet_ntoa(struct.pack('!L', n)) — dotted quad in network byte order.
+fn inet_ntoa(n: u32) -> String {
+    let b = n.to_be_bytes();
+    format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3])
+}
+
+/// (interfaces keyed by device name, all_ipv4 list, all_ipv6 list)
+type BsdIfconfig = (
+    std::collections::BTreeMap<String, Map<String, Value>>,
+    Vec<Value>,
+    Vec<Value>,
+);
+
+/// Parse `ifconfig -a` output the way ansible's GenericBsdIfconfigNetwork does
+/// (network/generic_bsd.py): per-interface dicts keyed by device name, plus the
+/// all_ipv4/all_ipv6 address lists in ifconfig output order. Returns the
+/// interfaces in a BTreeMap so `interfaces` comes out name-sorted like real's.
+fn parse_bsd_ifconfig(lines: &[String]) -> BsdIfconfig {
+    let mut ifs: std::collections::BTreeMap<String, Map<String, Value>> = Default::default();
+    let (mut all4, mut all6): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
+    let mut current: Option<String> = None;
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.is_empty() {
+            continue;
+        }
+        if words[0] == "pass" {
+            continue;
+        }
+        // interface header: "en0: flags=8863<UP,...> mtu 1500"
+        if !line.starts_with(char::is_whitespace) && words.len() > 3 {
+            let device = words[0].strip_suffix(':').unwrap_or(words[0]).to_string();
+            let flags = bsd_get_options(words[1]);
+            let mut m = Map::new();
+            m.insert("device".into(), device.clone().into());
+            m.insert("ipv4".into(), json!([]));
+            m.insert("ipv6".into(), json!([]));
+            let loopback = flags.iter().any(|v| v.as_str() == Some("LOOPBACK"));
+            m.insert(
+                "type".into(),
+                if loopback { "loopback" } else { "unknown" }.into(),
+            );
+            m.insert("flags".into(), Value::Array(flags));
+            m.insert("macaddress".into(), "unknown".into());
+            if words.len() >= 5 {
+                // newer FreeBSD shape: metric + mtu
+                m.insert("metric".into(), words[3].into());
+                m.insert("mtu".into(), words.get(5).copied().unwrap_or("").into());
+            } else {
+                m.insert("mtu".into(), words.get(3).copied().unwrap_or("").into());
+            }
+            ifs.insert(device.clone(), m);
+            current = Some(device);
+            continue;
+        }
+        let Some(name) = current.clone() else {
+            continue;
+        };
+        let Some(m) = ifs.get_mut(&name) else {
+            continue;
+        };
+        if words[0].starts_with("options=") {
+            m.insert("options".into(), Value::Array(bsd_get_options(words[0])));
+        } else if words[0] == "nd6" && words.len() > 1 {
+            m.insert("options".into(), Value::Array(bsd_get_options(words[1])));
+        } else if words[0] == "ether" && words.len() > 1 {
+            m.insert("macaddress".into(), words[1].into());
+            m.insert("type".into(), "ether".into());
+        } else if words[0] == "media:" {
+            // Darwin's parse_media_line override: media is always 'Unknown'
+            m.insert("media".into(), "Unknown".into());
+            if words.len() > 1 {
+                m.insert("media_select".into(), words[1].into());
+            }
+            if words.len() > 2 {
+                if words[1] == "<unknown" && words[2] == "type>" {
+                    m.insert("media_select".into(), "Unknown".into());
+                    m.insert("media_type".into(), "unknown type".into());
+                } else {
+                    // python words[2][1:-1]
+                    let chars: Vec<char> = words[2].chars().collect();
+                    let sliced: String = if chars.len() >= 2 {
+                        chars[1..chars.len() - 1].iter().collect()
+                    } else {
+                        String::new()
+                    };
+                    m.insert("media_type".into(), sliced.into());
+                }
+            }
+            if words.len() > 3 {
+                m.insert(
+                    "media_options".into(),
+                    Value::Array(bsd_get_options(words[3])),
+                );
+            }
+        } else if words[0] == "status:" && words.len() > 1 {
+            m.insert("status".into(), words[1].into());
+        } else if words[0] == "lladdr" && words.len() > 1 {
+            m.insert("lladdr".into(), words[1].into());
+        } else if words[0] == "inet" {
+            bsd_parse_inet_line(&words, m, &mut all4);
+        } else if words[0] == "inet6" {
+            bsd_parse_inet6_line(&words, m, &mut all6);
+        } else if words[0] == "tunnel" {
+            m.insert("type".into(), "tunnel".into());
+        }
+    }
+    // detect_type_media: an ether-ish media line forces type=ether
+    for m in ifs.values_mut() {
+        if let Some(media) = m.get("media").and_then(|v| v.as_str())
+            && media.to_lowercase().contains("ether")
+        {
+            m.insert("type".into(), "ether".into());
+        }
+    }
+    (ifs, all4, all6)
+}
+
+/// GenericBsdIfconfigNetwork.parse_inet_line: one `inet` line -> address dict.
+fn bsd_parse_inet_line(words: &[&str], m: &mut Map<String, Value>, all4: &mut Vec<Value>) {
+    let mut words: Vec<String> = words.iter().map(|s| s.to_string()).collect();
+    if words.len() > 1 && words[1] == "alias" {
+        words.remove(1);
+    }
+    if words.len() < 2 {
+        return;
+    }
+    let parse_v4 = |s: &str| -> u32 { s.parse::<std::net::Ipv4Addr>().map(u32::from).unwrap_or(0) };
+    let mut address = Map::new();
+    address.insert("address".into(), words[1].clone().into());
+    let (addr_bin, mask_bin) = if let Some((ip, cidr)) = words[1].split_once('/') {
+        // cidr-style address (NetBSD ifconfig -e)
+        let n: u64 = cidr.parse().unwrap_or(0);
+        address.insert("address".into(), ip.into());
+        let mask = ((1u64 << 32) - (1u64 << 32 >> n)) as u32;
+        address.insert("netmask".into(), inet_ntoa(mask).into());
+        if words.len() > 5 {
+            address.insert("broadcast".into(), words[3].clone().into());
+        }
+        (parse_v4(ip), mask)
+    } else {
+        // find the netmask by looking for the token, not by column position
+        let idx = words
+            .iter()
+            .position(|w| w == "netmask")
+            .map(|i| i + 1)
+            .unwrap_or(3);
+        let tok = words.get(idx).map(|s| s.as_str()).unwrap_or("");
+        // python: re.match('([0-9a-f]){8}$', tok) -> '0x' + tok
+        let nm = if tok.len() == 8
+            && tok
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        {
+            format!("0x{}", tok)
+        } else {
+            tok.to_string()
+        };
+        let mask = match nm.strip_prefix("0x") {
+            Some(hex) => u32::from_str_radix(hex, 16).unwrap_or(0),
+            None => parse_v4(tok),
+        };
+        address.insert("netmask".into(), inet_ntoa(mask).into());
+        (parse_v4(&words[1]), mask)
+    };
+    address.insert("network".into(), inet_ntoa(addr_bin & mask_bin).into());
+    match words.iter().position(|w| w == "broadcast") {
+        Some(i) if words.len() > i + 1 => {
+            address.insert("broadcast".into(), words[i + 1].clone().into());
+        }
+        _ => {
+            address.insert("broadcast".into(), inet_ntoa(addr_bin | !mask_bin).into());
+        }
+    }
+    if !words[1].starts_with("127.") {
+        all4.push(words[1].clone().into());
+    }
+    m.entry("ipv4")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .unwrap()
+        .push(Value::Object(address));
+}
+
+/// GenericBsdIfconfigNetwork.parse_inet6_line: one `inet6` line -> address dict.
+fn bsd_parse_inet6_line(words: &[&str], m: &mut Map<String, Value>, all6: &mut Vec<Value>) {
+    if words.len() < 2 {
+        return;
+    }
+    let mut address = Map::new();
+    address.insert("address".into(), words[1].into());
+    if let Some((ip, cidr)) = words[1].split_once('/') {
+        address.insert("address".into(), ip.into());
+        address.insert("prefix".into(), cidr.into());
+        if words.len() > 5 {
+            address.insert("scope".into(), words[5].into());
+        }
+    } else {
+        if words.len() >= 4 && words[2] == "prefixlen" {
+            address.insert("prefix".into(), words[3].into());
+        }
+        if words.len() >= 6 && words[4] == "scopeid" {
+            address.insert("scope".into(), words[5].into());
+        }
+    }
+    if !matches!(
+        address["address"].as_str(),
+        Some("::1") | Some("::1/128") | Some("fe80::1%lo0")
+    ) {
+        all6.push(address["address"].clone());
+    }
+    m.entry("ipv6")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .unwrap()
+        .push(Value::Object(address));
+}
+
+/// GenericBsdIfconfigNetwork.get_default_interfaces: parse `route -n get default`
+/// output lines of the form `key: value`.
+fn parse_route_defaults(lines: &[String]) -> Map<String, Value> {
+    let mut m = Map::new();
+    for line in lines {
+        let words: Vec<&str> = line.trim().split(": ").collect();
+        if words.len() > 1 {
+            match words[0] {
+                "interface" => {
+                    m.insert("interface".into(), words[1].into());
+                }
+                "gateway" => {
+                    m.insert("gateway".into(), words[1].into());
+                }
+                "if address" | "local addr" => {
+                    m.insert("address".into(), words[1].into());
+                }
+                _ => {}
+            }
+        }
+    }
+    m
+}
+
+/// GenericBsdIfconfigNetwork.merge_default_interface: copy the default-route
+/// interface's fields (minus its address lists) plus the matching address entry
+/// into the defaults dict.
+fn merge_default_interface(
+    defaults: &mut Map<String, Value>,
+    ifs: &std::collections::BTreeMap<String, Map<String, Value>>,
+    ip_type: &str,
+) {
+    let Some(ifname) = defaults
+        .get("interface")
+        .and_then(|v| v.as_str())
+        .map(String::from)
+    else {
+        return;
+    };
+    let Some(ifinfo) = ifs.get(&ifname) else {
+        return;
+    };
+    for (k, v) in ifinfo {
+        if k != "ipv4" && k != "ipv6" {
+            defaults.insert(k.clone(), v.clone());
+        }
+    }
+    let arr = ifinfo
+        .get(ip_type)
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut ipinfo: Vec<Value> = match defaults.get("address").and_then(|v| v.as_str()) {
+        Some(a) => arr
+            .iter()
+            .filter(|x| x.get("address").and_then(|v| v.as_str()) == Some(a))
+            .cloned()
+            .collect(),
+        None => vec![],
+    };
+    if ipinfo.is_empty() {
+        ipinfo = arr;
+    }
+    if let Some(first) = ipinfo.first()
+        && let Some(obj) = first.as_object()
+    {
+        for (k, v) in obj {
+            defaults.insert(k.clone(), v.clone());
+        }
+    }
 }
