@@ -125,7 +125,11 @@ pub(super) fn sysvinit(a: &Args, ctx: &Ctx) -> Result<Res> {
     let script = format!("/etc/init.d/{name}");
     let sh = |c: &str| ctx.conn.exec(c);
     if sh(&format!("test -x {}", q(&script)))?.rc != 0 {
-        return Ok(fail(format!("service not found: {name}")));
+        // real sysvinit: module_utils.service.fail_if_missing ->
+        // 'Could not find the requested service %s: %s' % (service, msg), msg='' here
+        return Ok(fail(format!(
+            "Could not find the requested service {name}: "
+        )));
     }
     let running = |ctx: &Ctx| -> Result<bool> {
         if let Some(p) = st(a, "pattern") {
