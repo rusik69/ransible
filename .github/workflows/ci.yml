@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { components: "rustfmt, clippy" }
       - uses: Swatinem/rust-cache@v2
@@ -29,7 +29,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 30
     needs: [lint]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
@@ -63,7 +63,7 @@ jobs:
           - { os: macos-15-intel,   target: x86_64-apple-darwin }
           - { os: windows-latest,   target: x86_64-pc-windows-msvc }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "${{ matrix.target }}" }
       - uses: Swatinem/rust-cache@v2
@@ -85,7 +85,7 @@ jobs:
       PIPX_HOME: ${{ github.workspace }}/.pipx
       PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install ansible and collections
         run: |
           export PATH="$PIPX_BIN_DIR:$PATH"
@@ -106,7 +106,7 @@ jobs:
       PIPX_HOME: ${{ github.workspace }}/.pipx
       PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install ansible and collections
         run: |
           export PATH="$PIPX_BIN_DIR:$PATH"
@@ -122,7 +122,7 @@ jobs:
     timeout-minutes: 90
     needs: [lint, test]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install ansible and podman
