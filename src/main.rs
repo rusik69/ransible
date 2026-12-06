@@ -74,6 +74,9 @@ struct Common {
     ask_become_pass: bool,
     #[arg(long = "become-method")]
     become_method: Option<String>,
+    /// Privilege escalation command flags (e.g. `-H -S -n`)
+    #[arg(long = "become-flags")]
+    become_flags: Option<String>,
     /// Connection timeout in seconds
     #[arg(short = 'T', long = "timeout")]
     timeout: Option<u64>,
@@ -478,6 +481,10 @@ fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
             all.vars
                 .insert("ansible_become_user".into(), bu.clone().into());
         }
+        if let Some(bf) = c.become_flags.as_ref().or(cfg.become_flags.as_ref()) {
+            all.vars
+                .insert("ansible_become_flags".into(), bf.clone().into());
+        }
         if let Some(k) = &c.private_key {
             all.vars
                 .insert("ansible_ssh_private_key_file".into(), k.clone().into());
@@ -532,7 +539,16 @@ fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
             std::sync::Arc::new(events::JsonSink(std::sync::Mutex::new(std::io::stdout())))
         } else {
             std::sync::Arc::new(events::ConsoleSink {
-                color: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
+                color: {
+                    // ANSIBLE_FORCE_COLOR wins over ANSIBLE_NOCOLOR/NO_COLOR (ansible parity)
+                    if config::truthy(&std::env::var("ANSIBLE_FORCE_COLOR").unwrap_or_default()) {
+                        true
+                    } else {
+                        std::io::stdout().is_terminal()
+                            && std::env::var_os("ANSIBLE_NOCOLOR").is_none()
+                            && std::env::var_os("NO_COLOR").is_none()
+                    }
+                },
                 verbose: c.verbose,
                 style: events::Style::from_env(),
                 json: Default::default(),
@@ -718,68 +734,180 @@ fn run() -> Result<i32> {
         }
         Cmd::Config { action } => {
             let cfg = config::get();
-            let entries: Vec<(&str, String, &str)> = vec![
-                ("DEFAULT_FORKS", cfg.forks.unwrap_or(5).to_string(), "forks"),
+            // Value-source annotation parity with `ansible-config dump`: `(default)`,
+            // `(env: ANSIBLE_X)` or the config file path when set via ansible.cfg.
+            let src = |ini_keys: &[(&str, &str)], env_name: &str| -> String {
+                if std::env::var(env_name)
+                    .ok()
+                    .filter(|v| !v.is_empty())
+                    .is_some()
+                {
+                    format!("env: {env_name}")
+                } else if ini_keys
+                    .iter()
+                    .any(|(s, k)| cfg.ini.contains_key(&(s.to_string(), k.to_string())))
+                {
+                    cfg.path
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "default".into())
+                } else {
+                    "default".into()
+                }
+            };
+            // python repr parity: bools print True/False, unset strings print None,
+            // list options print ['a', 'b']
+            let pybool = |b: bool| String::from(if b { "True" } else { "False" });
+            let pylist = |parts: &[String]| {
+                format!(
+                    "[{}]",
+                    parts
+                        .iter()
+                        .map(|p| format!("'{p}'"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            let cb: Vec<String> = cfg
+                .callbacks_enabled
+                .as_ref()
+                .map(|v| {
+                    v.split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let rp: Vec<String> = cfg
+                .roles_path
+                .as_ref()
+                .map(|v| v.split(':').map(String::from).collect())
+                .unwrap_or_else(|| {
+                    // real ansible expands ~ in config values, including defaults
+                    [
+                        "~/.ansible/roles",
+                        "/usr/share/ansible/roles",
+                        "/etc/ansible/roles",
+                    ]
+                    .iter()
+                    .map(|s| config::expand(s))
+                    .collect()
+                });
+            // alphabetical, like the real dump; empty source = no annotation (CONFIG_FILE)
+            let entries: Vec<(String, String, String)> = vec![
                 (
-                    "DEFAULT_HOST_LIST",
-                    cfg.inventory
-                        .clone()
-                        .unwrap_or_else(|| "/etc/ansible/hosts".into()),
-                    "inventory",
+                    "CALLBACKS_ENABLED".into(),
+                    src(
+                        &[
+                            ("defaults", "callbacks_enabled"),
+                            ("defaults", "callback_whitelist"),
+                        ],
+                        "ANSIBLE_CALLBACKS_ENABLED",
+                    ),
+                    pylist(&cb),
                 ),
                 (
-                    "DEFAULT_ROLES_PATH",
-                    cfg.roles_path.clone().unwrap_or_else(|| {
-                        "~/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles".into()
-                    }),
-                    "roles_path",
+                    "CONFIG_FILE()".into(),
+                    String::new(),
+                    cfg.path
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "None".into()),
                 ),
                 (
-                    "DEFAULT_REMOTE_USER",
-                    cfg.remote_user.clone().unwrap_or_default(),
-                    "remote_user",
+                    "DEFAULT_BECOME".into(),
+                    src(&[("privilege_escalation", "become")], "ANSIBLE_BECOME"),
+                    pybool(cfg.become_.unwrap_or(false)),
                 ),
                 (
-                    "DEFAULT_TIMEOUT",
-                    cfg.timeout.unwrap_or(10).to_string(),
-                    "timeout",
+                    "DEFAULT_BECOME_FLAGS".into(),
+                    src(
+                        &[("privilege_escalation", "become_flags")],
+                        "ANSIBLE_BECOME_FLAGS",
+                    ),
+                    cfg.become_flags.clone().unwrap_or_default(),
                 ),
                 (
-                    "HOST_KEY_CHECKING",
-                    cfg.host_key_checking.unwrap_or(true).to_string(),
-                    "host_key_checking",
-                ),
-                (
-                    "DEFAULT_PRIVATE_KEY_FILE",
-                    cfg.private_key_file.clone().unwrap_or_default(),
-                    "private_key_file",
-                ),
-                (
-                    "DEFAULT_VAULT_PASSWORD_FILE",
-                    cfg.vault_password_file.clone().unwrap_or_default(),
-                    "vault_password_file",
-                ),
-                (
-                    "DEFAULT_BECOME",
-                    cfg.become_.unwrap_or(false).to_string(),
-                    "become",
-                ),
-                (
-                    "DEFAULT_BECOME_USER",
-                    cfg.become_user.clone().unwrap_or_else(|| "root".into()),
-                    "become_user",
-                ),
-                (
-                    "DEFAULT_BECOME_METHOD",
+                    "DEFAULT_BECOME_METHOD".into(),
+                    src(
+                        &[("privilege_escalation", "become_method")],
+                        "ANSIBLE_BECOME_METHOD",
+                    ),
                     cfg.become_method.clone().unwrap_or_else(|| "sudo".into()),
-                    "become_method",
                 ),
                 (
-                    "DEFAULT_STDOUT_CALLBACK",
+                    "DEFAULT_BECOME_USER".into(),
+                    src(
+                        &[("privilege_escalation", "become_user")],
+                        "ANSIBLE_BECOME_USER",
+                    ),
+                    cfg.become_user.clone().unwrap_or_else(|| "root".into()),
+                ),
+                (
+                    "DEFAULT_FORKS".into(),
+                    src(&[("defaults", "forks")], "ANSIBLE_FORKS"),
+                    cfg.forks.unwrap_or(5).to_string(),
+                ),
+                (
+                    "DEFAULT_HOST_LIST".into(),
+                    src(&[("defaults", "inventory")], "ANSIBLE_INVENTORY"),
+                    pylist(&[cfg
+                        .inventory
+                        .clone()
+                        .unwrap_or_else(|| "/etc/ansible/hosts".into())]),
+                ),
+                (
+                    "DEFAULT_PRIVATE_KEY_FILE".into(),
+                    src(
+                        &[("defaults", "private_key_file")],
+                        "ANSIBLE_PRIVATE_KEY_FILE",
+                    ),
+                    cfg.private_key_file
+                        .clone()
+                        .unwrap_or_else(|| "None".into()),
+                ),
+                (
+                    "DEFAULT_REMOTE_USER".into(),
+                    src(&[("defaults", "remote_user")], "ANSIBLE_REMOTE_USER"),
+                    cfg.remote_user.clone().unwrap_or_else(|| "None".into()),
+                ),
+                (
+                    "DEFAULT_ROLES_PATH".into(),
+                    src(&[("defaults", "roles_path")], "ANSIBLE_ROLES_PATH"),
+                    pylist(&rp),
+                ),
+                (
+                    "DEFAULT_STDOUT_CALLBACK".into(),
+                    src(
+                        &[("defaults", "stdout_callback")],
+                        "ANSIBLE_STDOUT_CALLBACK",
+                    ),
                     cfg.stdout_callback
                         .clone()
                         .unwrap_or_else(|| "default".into()),
-                    "stdout_callback",
+                ),
+                (
+                    "DEFAULT_TIMEOUT".into(),
+                    src(&[("defaults", "timeout")], "ANSIBLE_TIMEOUT"),
+                    cfg.timeout.unwrap_or(10).to_string(),
+                ),
+                (
+                    "DEFAULT_VAULT_PASSWORD_FILE".into(),
+                    src(
+                        &[("defaults", "vault_password_file")],
+                        "ANSIBLE_VAULT_PASSWORD_FILE",
+                    ),
+                    cfg.vault_password_file
+                        .clone()
+                        .unwrap_or_else(|| "None".into()),
+                ),
+                (
+                    "HOST_KEY_CHECKING".into(),
+                    src(
+                        &[("defaults", "host_key_checking")],
+                        "ANSIBLE_HOST_KEY_CHECKING",
+                    ),
+                    pybool(cfg.host_key_checking.unwrap_or(true)),
                 ),
             ];
             match action.as_str() {
@@ -788,20 +916,18 @@ fn run() -> Result<i32> {
                     None => println!("# no ansible.cfg found"),
                 },
                 "list" => {
-                    for (n, _, k) in &entries {
-                        println!("{n}:\n  description: ansible.cfg [defaults]/[..] key '{k}'");
+                    for (n, s, v) in &entries {
+                        let name = n.split('(').next().unwrap_or(n);
+                        println!("{name}:\n  description: current value '{v}' (source: {s})");
                     }
                 }
                 "dump" => {
-                    println!(
-                        "CONFIG_FILE() = {}",
-                        cfg.path
-                            .as_ref()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default()
-                    );
-                    for (n, v, _) in &entries {
-                        println!("{n}(default) = {v}");
+                    for (n, s, v) in &entries {
+                        if s.is_empty() {
+                            println!("{n} = {v}");
+                        } else {
+                            println!("{n}({s}) = {v}");
+                        }
                     }
                 }
                 other => {

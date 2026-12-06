@@ -158,12 +158,25 @@ Deferred to dedicated follow-up workstreams (needs user sign-off):
 Acceptance: full filter/test/lookup parity list in `COMPATIBILITY.md`; probes cover
 every gap found.
 
-## F. CLI/config — planned
+## F. CLI/config — done (2026-12-06)
 
-- `ansible-config -t all` default (2.22)
-- `ANSIBLE_*` env audit (which ones ransible honours)
+- `ansible-config dump` parity for the run-affecting options ransible honours: real-format
+  value-source annotations (`(default)` / `(env: ANSIBLE_X)` / config-file path), python
+  repr for values (`True`/`False`, `None`, `['a', 'b']` list options), alphabetical order,
+  `CONFIG_FILE() = None`. Verified by the `config_dump_matches_ansible` integration test
+  (runs the real `ansible-config` under a clean env; skips when absent, e.g. CI).
+- New env/config support: `ANSIBLE_BECOME_FLAGS` + `[privilege_escalation] become_flags`
+  (+ `--become-flags` CLI flag), `ANSIBLE_STDOUT_CALLBACK`/`ANSIBLE_CALLBACKS_ENABLED`
+  now feed the config (and dump), `ANSIBLE_FORCE_COLOR`/`ANSIBLE_NOCOLOR` colour control,
+  `~` expansion for env `ANSIBLE_ROLES_PATH`.
+- Env matrix documented in `COMPATIBILITY.md` ("Workstream F").
 
-Acceptance: config dump parity probe; documented env matrix.
+Tracked gaps (not done):
+- full `ansible-config dump` (`-t all` prints ~608 entries incl. per-plugin-type sections);
+  ransible dumps only its honoured subset, but every line matches real byte-for-byte.
+- ransible does not implement ssh pipelining (`ANSIBLE_PIPELINING` has no effect).
+- CLI-flag-provided values are not source-annotated in the dump (real ansible tracks the
+  command line as a config source).
 
 ## G. Forward-looking: ansible-core 2.24/2.25 — planned
 

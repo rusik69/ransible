@@ -978,6 +978,55 @@ fn probe_fixtures_match_ansible() {
     }
 }
 
+/// `ansible-config dump` parity for the options ransible honours. Runs the real
+/// `ansible-config` under a clean env (HOME/PATH only) and asserts every ransible
+/// dump line appears verbatim in its output. Skips when real ansible is absent.
+#[test]
+fn config_dump_matches_ansible() {
+    use std::process::Stdio;
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg("command -v ansible-config")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let Ok(st) = status else { return };
+    if !st.success() {
+        eprintln!("skipping config_dump_matches_ansible: ansible-config not found");
+        return;
+    }
+    let dump = |cmd: &mut std::process::Command| -> Vec<String> {
+        let o = cmd
+            .env_clear()
+            .env("HOME", std::env::var("HOME").unwrap_or_default())
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect()
+    };
+    let mut real_cmd = std::process::Command::new("ansible-config");
+    real_cmd.arg("dump");
+    let real: std::collections::HashSet<String> = dump(&mut real_cmd).into_iter().collect();
+    let mut mine_cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ransible"));
+    mine_cmd.args(["config", "dump"]);
+    let mine = dump(&mut mine_cmd);
+    assert!(!mine.is_empty(), "ransible config dump printed nothing");
+    for l in &mine {
+        assert!(
+            real.contains(l),
+            "line missing from real `ansible-config dump`: {l}"
+        );
+    }
+}
+
 /// Full-output fixtures: `tests/fixtures/flow/NAME.yml` frozen from real Ansible by
 /// `tests/tools/freeze_flow.py`; stdout is normalised the same way on both sides.
 #[test]

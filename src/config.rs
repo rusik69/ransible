@@ -15,11 +15,15 @@ pub struct Config {
     pub become_: Option<bool>,
     pub become_user: Option<String>,
     pub become_method: Option<String>,
+    pub become_flags: Option<String>,
     pub ssh_args: Option<String>,
     pub timeout: Option<u64>,
     pub path: Option<PathBuf>,
     pub stdout_callback: Option<String>,
     pub callbacks_enabled: Option<String>,
+    /// Raw parsed ini of the config file that won, keyed (section, option) — used by
+    /// `ansible-config dump` to annotate value sources like real ansible does.
+    pub ini: HashMap<(String, String), String>,
 }
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
@@ -35,7 +39,7 @@ pub fn get() -> &'static Config {
     CONFIG.get_or_init(load)
 }
 
-fn truthy(s: &str) -> bool {
+pub(crate) fn truthy(s: &str) -> bool {
     matches!(
         s.trim().to_lowercase().as_str(),
         "1" | "true" | "yes" | "on" | "y" | "t"
@@ -68,7 +72,7 @@ fn parse_ini(text: &str) -> HashMap<(String, String), String> {
     out
 }
 
-fn expand(p: &str) -> String {
+pub(crate) fn expand(p: &str) -> String {
     if let Some(rest) = p.strip_prefix("~/")
         && let Ok(h) = std::env::var("HOME")
     {
@@ -99,6 +103,7 @@ pub fn load() -> Config {
         }
     }
     let get = |sec: &str, k: &str| ini.get(&(sec.to_string(), k.to_string())).cloned();
+    c.ini = ini.clone();
     c.inventory = get("defaults", "inventory").map(|s| expand(&s));
     c.roles_path = get("defaults", "roles_path")
         .map(|s| s.split(':').map(expand).collect::<Vec<_>>().join(":"));
@@ -111,6 +116,7 @@ pub fn load() -> Config {
     c.become_ = get("privilege_escalation", "become").map(|s| truthy(&s));
     c.become_user = get("privilege_escalation", "become_user");
     c.become_method = get("privilege_escalation", "become_method");
+    c.become_flags = get("privilege_escalation", "become_flags");
     c.ssh_args = get("ssh_connection", "ssh_args");
     c.stdout_callback = get("defaults", "stdout_callback");
     c.callbacks_enabled =
@@ -121,7 +127,7 @@ pub fn load() -> Config {
         c.inventory = Some(v);
     }
     if let Some(v) = env("ANSIBLE_ROLES_PATH") {
-        c.roles_path = Some(v);
+        c.roles_path = Some(expand(&v));
     }
     if let Some(v) = env("ANSIBLE_REMOTE_USER") {
         c.remote_user = Some(v);
@@ -146,6 +152,15 @@ pub fn load() -> Config {
     }
     if let Some(v) = env("ANSIBLE_BECOME_METHOD") {
         c.become_method = Some(v);
+    }
+    if let Some(v) = env("ANSIBLE_BECOME_FLAGS") {
+        c.become_flags = Some(v);
+    }
+    if let Some(v) = env("ANSIBLE_STDOUT_CALLBACK") {
+        c.stdout_callback = Some(v);
+    }
+    if let Some(v) = env("ANSIBLE_CALLBACKS_ENABLED") {
+        c.callbacks_enabled = Some(v);
     }
     if let Some(v) = env("ANSIBLE_SSH_ARGS") {
         c.ssh_args = Some(v);

@@ -212,3 +212,39 @@ ansible-core 2.22.1 sources (`ansible-doc -s` + module code), one option at a ti
   existence), `expect` (needs the `expect` binary on target; freeze machine needs `pexpect`).
 - Tracked gaps deferred to follow-up workstreams (see `PLAN.md` workstream D): BusyBox
   `user` support (Alpine targets), macOS `setup` facts key parity.
+
+### Workstream F: CLI/config (2026-12-06)
+- `config dump` now matches `ansible-config dump` byte-for-byte for every option ransible
+  honours (verified by the `config_dump_matches_ansible` integration test against the real
+  binary under a clean env): value-source annotations `(default)` / `(env: ANSIBLE_X)` /
+  config-file path, python repr values (`True`/`False`, `None`, `['a', 'b']`), alphabetical
+  order, `CONFIG_FILE() = None`.
+- New env/config support: `ANSIBLE_BECOME_FLAGS` (+ ini `[privilege_escalation]
+  become_flags`, + `--become-flags` CLI flag, wired into connections), `ANSIBLE_STDOUT_CALLBACK`,
+  `ANSIBLE_CALLBACKS_ENABLED`, `ANSIBLE_FORCE_COLOR`/`ANSIBLE_NOCOLOR`, `~`-expansion of env
+  `ANSIBLE_ROLES_PATH`.
+
+`ANSIBLE_*` environment matrix (run-affecting vars ransible honours):
+
+| env var | honoured | notes |
+|---|---|---|
+| `ANSIBLE_CONFIG` | yes | config file override (highest precedence) |
+| `ANSIBLE_INVENTORY` | yes | |
+| `ANSIBLE_ROLES_PATH` | yes | `~`-expanded |
+| `ANSIBLE_REMOTE_USER` | yes | |
+| `ANSIBLE_FORKS` | yes | |
+| `ANSIBLE_HOST_KEY_CHECKING` | yes | |
+| `ANSIBLE_PRIVATE_KEY_FILE` | yes | |
+| `ANSIBLE_VAULT_PASSWORD_FILE` | yes | |
+| `ANSIBLE_BECOME` / `_BECOME_USER` / `_BECOME_METHOD` / `_BECOME_FLAGS` | yes | become_flags new in F |
+| `ANSIBLE_SSH_ARGS` | yes | |
+| `ANSIBLE_TIMEOUT` | yes | |
+| `ANSIBLE_STDOUT_CALLBACK` / `ANSIBLE_CALLBACKS_ENABLED` / `ANSIBLE_CALLBACK_RESULT_FORMAT` | yes | display |
+| `ANSIBLE_FORCE_COLOR` / `ANSIBLE_NOCOLOR` / `NO_COLOR` | yes | force wins over nocolor |
+| `ANSIBLE_LIBRARY` | yes | checked for role/task path resolution |
+| `ANSIBLE_PIPELINING` | **no** | ransible has no ssh pipelining (perf-only) |
+| any other `ANSIBLE_<OPTION>` | **no** | real ansible maps every config option to an env override; ransible honours the run-affecting subset above and ignores the rest |
+| `ANSIBLE_ADMIN_PASSWORD`, `ANSIBLE_SECRET_KEY`, `ANSIBLE_EXTERNAL_URL`, `ANSIBLE_SERVER`, `ANSIBLE_WORKER_TOKEN`, `ANSIBLE_DATA_DIR` | yes | ransible server extensions, not ansible-core options |
+
+Tracked gaps: full `ansible-config dump -t all` (~608 entries incl. plugin sections) is not
+replicated; CLI-provided values carry no source annotation in the dump.
