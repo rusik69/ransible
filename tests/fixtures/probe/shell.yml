@@ -18,4 +18,4 @@
     - shell: echo {{ '$RS_SHELL_VAR' }} $RS_SHELL_UNSET
       environment: {RS_SHELL_VAR: abc}
       register: s6
-    - debug: msg="{{ [s1.stdout, s2.stdout, s3.stdout, s4.stdout, s5.changed, s6.stdout] | to_json }}"
+    - debug: msg="{{ [s1.stdout, s2.stdout | trim == lookup('env', 'HOME'), s3.stdout, s4.stdout, s5.changed, s6.stdout] | to_json }}"
