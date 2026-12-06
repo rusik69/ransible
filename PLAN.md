@@ -178,9 +178,12 @@ Tracked gaps (not done):
 - CLI-flag-provided values are not source-annotated in the dump (real ansible tracks the
   command line as a config source).
 
-## G. Forward-looking: ansible-core 2.24/2.25 — planned
+## G. Forward-looking: ansible-core 2.24/2.25 — done (2026-12-06)
 
-- 2.24: removal of rc-based failure inference
-- 2.25: removal of `skipped` from module results
+- 2.24 rc-inference removal: ransible already matches the 2.24 semantics (failure comes only
+  from the explicit `failed` key; rc is never inferred) — documented in `COMPATIBILITY.md`.
+- 2.25 `skipped`-in-module-results removal: ransible modules never emit the key — documented.
+- Other announced removals are python plugin-API only (not applicable); apt_key/apt_repository
+  → deb822_repository direction noted (deb822_repository implemented).
 
-Acceptance: behaviour tracked in `COMPATIBILITY.md` before it lands upstream.
+Acceptance met: behaviour tracked in `COMPATIBILITY.md` ("Workstream G") before it lands upstream.

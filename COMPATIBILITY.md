@@ -248,3 +248,26 @@ ansible-core 2.22.1 sources (`ansible-doc -s` + module code), one option at a ti
 
 Tracked gaps: full `ansible-config dump -t all` (~608 entries incl. plugin sections) is not
 replicated; CLI-provided values carry no source annotation in the dump.
+
+### Workstream G: forward-looking ansible-core 2.24/2.25 (tracked 2026-12-06)
+Announced removals affecting Ansible-compatible engines, measured against the 2.22
+changelog/porting guide and ransible sources:
+
+- **2.24: rc-based failure inference removed.** In 2.22 a result with a non-zero `rc` and no
+  `failed` key fails the task (with a runtime deprecation warning); in 2.24 `rc` receives no
+  special handling (task stays ok). Ransible determines failure **only** from the explicit
+  `failed` result key (`src/executor/module_run.rs`) — it never inferred failure from `rc`,
+  i.e. it already behaves like 2.24 here. No action needed; ransible's own modules always set
+  `failed` explicitly. Third-party python modules are unsupported (fail loudly), so the
+  inference difference cannot surface.
+- **2.25: `skipped` removed from module/action results.** Modules must not return a `skipped`
+  key (use `when:`). Ransible's modules never emit a `skipped` result key (skip is a task-level
+  status); the result-key read path in `module_run.rs` becomes dead upstream and stays harmless.
+- Other 2.24/2.25 removals are python plugin-API only (`module_utils.six`, `get_all_subclasses`,
+  `AnsibleActionSkip`, `run_cmd(live=)`, `heuristic_log_sanitize`, `remove_values`/`sanitize_keys`)
+  — not applicable to ransible's native modules.
+- Community direction: `apt_key`/`apt_repository` deprecated in favour of `deb822_repository`
+  (ransible implements `deb822_repository` in `src/modules_extra/`).
+
+When 2.24/2.25 land, re-run the probe-drift CI jobs (pinned to the previous minor) to catch
+new behaviour before baselining.
