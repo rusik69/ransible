@@ -778,7 +778,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         put("devices", Value::Object(devs));
         put(
             "device_links",
-            json!({"ids": {}, "labels": {}, "masters": {}, "uuids": {}}),
+            json!({"ids": {}, "labels": {}, "masters": {}, "paths": {}, "uuids": {}}),
         );
     }
     // mounts

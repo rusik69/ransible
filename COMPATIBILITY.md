@@ -190,3 +190,25 @@ ansible-core 2.22.1 sources (`ansible-doc -s` + module code), one option at a ti
   `unarchive.io_buffer_size`), display-only switches (`pause.echo`, `expect.echo`,
   `assert.quiet`), and `set_fact.key_value` (the `key=value' notation is parsed by the
   playbook parser, not the module).
+
+### Workstream D: module/facts coverage (2.22)
+- `setup.device_links` now carries the `paths` key (real 2.22 `get_all_device_links` emits
+  ids/uuids/labels/paths/masters; ransible previously lacked `paths`).
+- `git` CVE-2026-84503 (argument injection via dash-leading repo URLs, e.g.
+  `--upload-pack=…` → RCE): ransible inserts `--` before the repo positional in `ls-remote`
+  (clone=false) and `clone`. Real ansible-core 2.22.1 does not fully contain the fix, so
+  this is a defensive hardening; covered by the integration test
+  `git_dash_lead_repo_cannot_inject_options` (asserts no injection and "pwned=no").
+- dnf5 parity verified: dnf5 routes to the `dnf()` implementation; option sets identical
+  except the two documented no-ops (`dnf.use_backend`, `dnf5.auto_install_module_deps`).
+- `tempfile` parity fix: replaced the `mktemp {base}/{prefix}XXXXXX{suffix}` shell-out (BSD
+  vs GNU mktemp disagree on non-trailing X templates; GNU rejects them outright) with python
+  `tempfile` semantics — name = prefix + 8 random chars `[a-z0-9_]` + suffix generated in
+  Rust, created exclusively (file 0600 via `umask 077`+noclobber, dir 0700 via
+  `mkdir -m`), with the real module's prefix/suffix component-validation failure wording.
+- New probe fixtures (frozen vs real ansible 2.22.1, all matching): `cron` (uses
+  `cron_file`; macOS TCC blocks user crontab for both implementations), `shell` (confirms
+  real shell expansion semantics for unset vars), `tempfile` (random-name shape + file/dir
+  existence), `expect` (needs the `expect` binary on target; freeze machine needs `pexpect`).
+- Tracked gaps deferred to follow-up workstreams (see `PLAN.md` workstream D): BusyBox
+  `user` support (Alpine targets), macOS `setup` facts key parity.

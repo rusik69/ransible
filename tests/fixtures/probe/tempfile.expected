@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [tempfile] ****************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [tempfile] ****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[\"FILE.dat\", \"f\", \"DIR_d\", \"d\"]"
+}
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -81,7 +81,9 @@ pub(super) fn git(a: &Args, ctx: &Ctx) -> Result<Res> {
     if !exists {
         if !bo(a, "clone", true) {
             let mut r = res(false);
-            let head = git(&format!("ls-remote {} {}", q(&repo), q(&version)))?;
+            // CVE-2026-84503: `--` separates git options from the repo argument so
+            // a `-`-leading repo URL cannot inject git options (--upload-pack etc.)
+            let head = git(&format!("ls-remote -- {} {}", q(&repo), q(&version)))?;
             let sha = head
                 .stdout
                 .split_whitespace()
@@ -129,7 +131,8 @@ pub(super) fn git(a: &Args, ctx: &Ctx) -> Result<Res> {
         } else {
             repo.clone()
         };
-        let cmd = format!("clone{flags}{branch_arg} {} {d}", q(&repo_arg));
+        // CVE-2026-84503: `--` before the repo positional (see ls-remote above)
+        let cmd = format!("clone{flags}{branch_arg} -- {} {d}", q(&repo_arg));
         let o = git(&cmd)?;
         if o.rc != 0 {
             return Ok(failed(

@@ -2,7 +2,7 @@
 
 Working plan for the compatibility work on ransible (Rust reimplementation of Ansible,
 v0.3.0). Status snapshot: baseline aligned with **ansible-core 2.22.1** (see
-`COMPATIBILITY.md`, "Round 5"); 39 probe fixtures + compat fixtures + ~25 container
+`COMPATIBILITY.md`, "Round 5"); 45 probe fixtures + compat fixtures + ~25 container
 e2e cases. Method is unchanged and probe-first: measure real `ansible-playbook`
 behaviour (freeze -> compare), implement, justify every change with a probe/e2e
 case, `make check` before every commit. Unsupported features fail loudly; never
@@ -112,15 +112,43 @@ Remaining, tracked for later workstreams: `stat.get_selinux_context` on real SEL
 result when the source tree has exactly one regular file, else a minimal
 `{dest, src, changed}` — see workstream D).
 
-## D. Module/facts coverage — planned
+## D. Module/facts coverage — done (2026-12-06)
 
-- `setup` `device_links` by-path (2.22)
-- `git` CVE-2026-84503 param fix
-- `user` BusyBox `password_lock`
-- dnf5 parity (route to `dnf()`)
-- new probes: `cron`, `shell`, `tempfile`, `expect`
+- `setup` `device_links` by-path (2.22) — done: `device_links` now carries the `paths` key
+  (real 2.22 `get_all_device_links` emits ids/uuids/labels/paths/masters).
+- `git` CVE-2026-84503 — done: `--` inserted before the repo positional in `ls-remote`
+  (clone=false) and `clone`, blocking argument injection via dash-leading repo URLs
+  (`--upload-pack=...` → RCE). Real ansible-core 2.22.1 (homebrew) does NOT fully contain
+  the fix, so ransible hardens defensively; covered by the integration test
+  `git_dash_lead_repo_cannot_inject_options`.
+- dnf5 parity — verified OK, no code change: dnf5 routes to `dnf()`; option sets identical
+  except `dnf.use_backend` / `dnf5.auto_install_module_deps` (documented no-ops); sslverify/
+  validate_certs already handled.
+- new probes: `cron`, `shell`, `tempfile`, `expect` — all frozen against real ansible
+  2.22.1 and matching ransible. Notes:
+  - `tempfile` exposed a real parity bug: ransible used `mktemp {base}/{prefix}XXXXXX{suffix}`;
+    BSD mktemp (macOS) and GNU mktemp (Linux) disagree on templates whose XXXXX is not
+    trailing (GNU rejects them outright). Replaced with python tempfile semantics: name =
+    prefix + 8 random chars `[a-z0-9_]` + suffix generated in Rust, created exclusively
+    (file 0600, dir 0700), plus prefix/suffix component validation using the real
+    module's failure wording. The fixture normalises the random name (regex_replace) to
+    stay deterministic.
+  - `cron` probe uses `cron_file` (macOS TCC blocks user crontab for BOTH implementations).
+  - `expect` probe needs the `expect` binary on target (both implementations shell out);
+    the freeze machine additionally needs `pexpect` for the real module.
 
-Acceptance: per-module probe or e2e case matching real ansible.
+Deferred to dedicated follow-up workstreams (needs user sign-off):
+- **BusyBox user module**: real `user.py` has a BusyBox class (adduser/chpasswd/deluser/
+  delgroup, LOCK_INDICATOR `!`, direct /etc/passwd editing). Alpine-based targets have no
+  useradd/usermod/userdel, so ransible's `user` fails entirely there.
+- **macOS facts parity**: real ansible's macOS setup facts (65 keys) diverge from ransible's
+  Linux-oriented GATHER script (92 keys on macOS): real has `discovered_interpreter_python`/
+  `interfaces`/`loadavg`/`model`/`osrevision`/`osversion` that ransible lacks; ransible emits
+  27 Linux-only keys (bios_*, board_*, chassis_*, device_links, devices, lvm, mounts,
+  memory_mb, proc_cmdline, product_*, swap*, system_vendor, …) that real lacks on macOS.
+  Full parity is a larger project.
+- `stat.get_selinux_context` on real SELinux hosts (needs libselinux) — tracked under C.
+- recursive-copy result *shape* quirk — tracked under C.
 
 ## E. Template engine audit — planned
 

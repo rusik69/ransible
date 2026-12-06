@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - tempfile: {state: file, prefix: wscp_, suffix: .dat}
+      register: t1
+    - tempfile: {state: directory, prefix: wscp_, suffix: _d}
+      register: t2
+    - debug: msg="{{ [t1.path | basename | regex_replace('^wscp_[a-z0-9_]{8}[.]dat$', 'FILE.dat'), lookup('pipe', 'test -f ' ~ t1.path ~ ' && echo f || echo nf'), t2.path | basename | regex_replace('^wscp_[a-z0-9_]{8}_d$', 'DIR_d'), lookup('pipe', 'test -d ' ~ t2.path ~ ' && echo d || echo nd')] | to_json }}"
+    - file: {path: "{{ t1.path }}", state: absent}
+    - file: {path: "{{ t2.path }}", state: absent}

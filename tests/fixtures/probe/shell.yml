@@ -1,0 +1,21 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/shellprobe}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - shell: echo one two | tr a-z A-Z
+      register: s1
+    - shell: echo $HOME > {{ d }}/home.txt; cat {{ d }}/home.txt
+      register: s2
+    - shell: printf '%s\n' {{ d }}/a.txt {{ d }}/b.txt | wc -l | tr -d ' '
+      register: s3
+    - shell: {cmd: echo $0, executable: /bin/bash}
+      register: s4
+    - shell: echo hi
+      changed_when: false
+      register: s5
+    - shell: echo {{ '$RS_SHELL_VAR' }} $RS_SHELL_UNSET
+      environment: {RS_SHELL_VAR: abc}
+      register: s6
+    - debug: msg="{{ [s1.stdout, s2.stdout, s3.stdout, s4.stdout, s5.changed, s6.stdout] | to_json }}"

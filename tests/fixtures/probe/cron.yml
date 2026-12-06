@@ -1,0 +1,16 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {f: /tmp/ransible-probe/cron/wsc.cron}
+  tasks:
+    - file: {path: "{{ f | dirname }}", state: directory}
+    # clean slate (cron_file is managed directly by the module, no crontab cmd)
+    - file: {path: "{{ f }}", state: absent}
+    - cron: {name: wsc_probe_cron, cron_file: "{{ f }}", minute: "*/5", hour: "*", job: "/bin/true", user: "{{ lookup('env', 'USER') }}"}
+      register: c1
+    - cron: {name: wsc_probe_cron, cron_file: "{{ f }}", minute: "*/5", hour: "*", job: "/bin/true", user: "{{ lookup('env', 'USER') }}"}
+      register: c2
+    - cron: {name: wsc_probe_cron, cron_file: "{{ f }}", minute: "15", hour: "*", job: "/bin/true", user: "{{ lookup('env', 'USER') }}"}
+      register: c3
+    - cron: {name: wsc_probe_cron, cron_file: "{{ f }}", state: absent}
+      register: c4
+    - debug: msg="{{ [c1.changed, c2.changed, c3.changed, c4.changed] | to_json }}"

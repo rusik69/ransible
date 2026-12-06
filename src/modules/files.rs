@@ -1938,18 +1938,48 @@ pub(super) fn tempfile(a: &Args, ctx: &Ctx) -> Result<Res> {
     let suffix = st(a, "suffix").unwrap_or_default();
     let prefix = st(a, "prefix").unwrap_or_else(|| "ansible.".into());
     let base = st(a, "path").unwrap_or_else(|| "/tmp".into());
-    let tmpl = format!("{}/{}XXXXXX{}", base.trim_end_matches('/'), prefix, suffix);
-    let o = ctx.conn.exec(&format!(
-        "mktemp {} {}",
-        if state == "directory" { "-d" } else { "" },
-        q(&tmpl)
-    ))?;
-    if o.rc != 0 {
-        return Ok(fail(o.stderr.trim().to_string()));
+    // python tempfile parity: prefix/suffix must be file name components (no path separators).
+    // Real module: `if prefix and prefix != os.path.basename(prefix): fail("prefix must be a valid file name component, got {prefix!r}")`
+    for (what, val) in [("prefix", &prefix), ("suffix", &suffix)] {
+        if !val.is_empty() && val.contains('/') {
+            return Ok(fail(format!(
+                "{what} must be a valid file name component, got '{val}'"
+            )));
+        }
     }
-    let mut r = res(true);
-    r.insert("path".into(), o.stdout.trim().into());
-    Ok(r)
+    // python mkstemp/mkdtemp parity: name = prefix + 8 random chars (a-z0-9_) + suffix;
+    // mkstemp -> 0600 file, mkdtemp -> 0700 dir. Generate the name here (portable,
+    // unlike mktemp templates which differ between BSD and GNU) and create it
+    // exclusively so collisions retry instead of clobbering.
+    use rand::RngExt;
+    const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
+    let mut rng = rand::rng();
+    let mut last_err = String::from("tempfile: no attempt made");
+    for _ in 0..8 {
+        let name: String = (0..8)
+            .map(|_| CHARS[rng.random_range(0..CHARS.len())] as char)
+            .collect();
+        let full = format!(
+            "{}/{}{}{}",
+            base.trim_end_matches('/'),
+            prefix,
+            name,
+            suffix
+        );
+        let cmd = if state == "directory" {
+            format!("mkdir -m 0700 {}", q(&full))
+        } else {
+            format!("(umask 077; set -o noclobber; : > {})", q(&full))
+        };
+        let o = ctx.conn.exec(&cmd)?;
+        if o.rc == 0 {
+            let mut r = res(true);
+            r.insert("path".into(), full.into());
+            return Ok(r);
+        }
+        last_err = o.stderr.trim().to_string();
+    }
+    Ok(fail(last_err))
 }
 
 pub(super) fn find(a: &Args, ctx: &Ctx) -> Result<Res> {

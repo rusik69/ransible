@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - expect:
+        command: sh -c 'read -r -p PASS x; echo got-$x'
+        responses:
+          PASS: secret
+      register: e1
+      ignore_errors: true
+    - debug: msg="{{ [e1.changed | default('-'), e1.rc | default('-'), e1.msg | default('-')] | to_json }}"

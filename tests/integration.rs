@@ -884,6 +884,45 @@ fn doc_config_syntax_check_and_pull() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// CVE-2026-84503 (argument injection via a `-`-leading git repo URL): ransible
+/// inserts `--` before the repo positional in every git invocation, so a repo
+/// like `--upload-pack=<cmd>` can never execute commands on the module host.
+#[test]
+fn git_dash_lead_repo_cannot_inject_options() {
+    let dir = std::path::Path::new("/tmp/ransible-it-cve-git");
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    let pwned = dir.join("pwned");
+    let pb = dir.join("pb.yml");
+    std::fs::write(
+        &pb,
+        format!(
+            "- hosts: localhost\n  gather_facts: false\n  tasks:\n    - git: {{repo: '--upload-pack=touch {}', dest: '{}/c1', clone: false}}\n      ignore_errors: true\n    - git: {{repo: '--upload-pack=touch {}', dest: '{}/c2'}}\n      ignore_errors: true\n    - debug: msg=\"pwned={{{{ lookup('pipe', 'test -e {} && echo yes || echo no') }}}}\"\n",
+            pwned.display(),
+            dir.display(),
+            pwned.display(),
+            dir.display(),
+            pwned.display(),
+        ),
+    )
+    .unwrap();
+    let (out, _rc) = run(
+        &[
+            "playbook",
+            pb.to_str().unwrap(),
+            "-i",
+            "tests/fixtures/compat/inv_local.ini",
+        ],
+        "/tmp/ransible-it-cve-out",
+    );
+    assert!(
+        out.contains("pwned=no"),
+        "dash-leading repo URL must not inject options: {out}"
+    );
+    assert!(!pwned.exists(), "--upload-pack command must not have run");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn compat_meta_banners_and_recap_match_ansible() {
     let (stdout, code) = run(
