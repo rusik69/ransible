@@ -316,3 +316,48 @@ changelog/porting guide and ransible sources:
 
 When 2.24/2.25 land, re-run the probe-drift CI jobs (pinned to the previous minor) to catch
 new behaviour before baselining.
+
+### Workstream H: BusyBox user/group modules (2026-12-06)
+Measured against real ansible-core 2.22.1 (homebrew ansible 15.1.0) on alpine:3.20
+(BusyBox 1.36.1) over ssh. Real ansible picks the `BusyBox`/`Alpine`/`Buildroot`
+subclasses of `user`/`group` by *distribution*; ransible detects BusyBox userland by
+tooling instead (`useradd`/`groupadd` absent while `adduser`/`addgroup` present).
+Edge case: Alpine with the `shadow` package installed has both tool families — real
+ansible still uses the BusyBox classes there, ransible then uses the shadow-utils
+path; the end state converges (both produce `name:x:...` passwd entries).
+
+`user` on BusyBox now mirrors `BusyBox.create_user`/`remove_user`/`modify_user`
+command-for-command:
+
+- create: `adduser -D [-u] [-G] [-g] [-h] [-s] [-H] [-k] [-K UMASK=] [-S] [-K UID_MIN/MAX=]`,
+  then `chpasswd --encrypted` with `name:password` on stdin (stored verbatim in
+  /etc/shadow, like real ansible), then `adduser name group` per additional group.
+  `non_unique`, `expires`, `password_lock` semantics match `_build_password_string`
+  (lock prepends `!`, unlock strips one leading `!`, a lone `!` stays, unset keeps an
+  already-locked account locked). `-K` options fail exactly like real ansible
+  (busybox adduser rejects them).
+- absent: `deluser name [--remove-home]`; `force` has no BusyBox equivalent (ignored,
+  parity).
+- modify: group membership via `adduser name group`/`delgroup name group` (symmetric
+  difference vs. the /etc/group member lists, primary group excluded by gid), password
+  via `chpasswd --encrypted` (update_password honoured), uid/gid/comment/home/shell via
+  a direct /etc/passwd line rewrite (same field-for-field comparison as the real class).
+  `expires` and `password_expire_account_disable` are ignored (the real BusyBox class
+  ignores them too); `password_expire_min/max/warn` go through the shared chage loop
+  (fails loudly when chage is absent, as on real ansible).
+- missing-home creation after modify now matches ansible main() on every platform:
+  the home dir is created when missing (except the PLACEHOLDER_HOME_DIRS set
+  `/nonexistent`, `/dev/null`, `/var/empty`), regardless of whether `home:` was given.
+
+`group` on BusyBox mirrors `BusyBoxGroup`: create via
+`addgroup [-g GID] [-S] [-K GID_MIN/MAX=]` (no `-o` for non_unique — addgroup has
+none); `state: absent` with `force:` fails with the real module's exact message
+("The force option is not supported for group deletion on this platform."); a gid
+change rewrites /etc/group in place after the `:gid:`-in-use check (which fails with
+`gid 'X' in use`, including under --check).
+
+Verification: `tests/tools/busybox_parity.sh` — differential test that runs the same
+user/group scenario with ransible and real ansible-playbook against a fresh alpine
+container over ssh and compares recap columns, per-task changed breakdown and state
+snapshots (/etc/passwd, /etc/group, /etc/shadow, id output, home dir modes) across
+two runs. PASS.

@@ -136,12 +136,315 @@ fn num_or(v: &str) -> Value {
         .unwrap_or(Value::String(v.into()))
 }
 
+/// BusyBox userland detection: the shadow-utils tool is absent while the
+/// BusyBox applet is present. Mirrors ansible's BusyBox/Alpine/Buildroot
+/// subclasses of user/group, which drive adduser/deluser/delgroup/chpasswd/
+/// addgroup instead of useradd/usermod/userdel/groupadd/groupmod/groupdel.
+/// Note: on Alpine with the shadow package installed both tool families exist;
+/// the real module still picks the BusyBox classes (distribution-based), while
+/// ransible then uses the shadow-utils path — the end state converges either way.
+fn busybox_userland(ctx: &Ctx, shadow_tool: &str, busy_tool: &str) -> bool {
+    let cmd = format!(
+        "command -v {shadow_tool} >/dev/null 2>&1 && exit 1; command -v {busy_tool} >/dev/null 2>&1"
+    );
+    ctx.conn.exec(&cmd).map(|o| o.rc == 0).unwrap_or(false)
+}
+
+/// Mirror of ansible user.py `_build_password_string` (LOCK_INDICATOR = '!'):
+/// password wins over the current shadow value, which wins over '*';
+/// password_lock=true prepends '!', =false strips one leading '!' (a lone '!' stays),
+/// unset keeps an already-locked account locked.
+fn build_password_string(password: Option<&str>, lock: Option<bool>, current: &str) -> String {
+    let mut pw = match password {
+        Some(p) => (*p).to_string(),
+        None if !current.is_empty() => current.to_string(),
+        None => "*".to_string(),
+    };
+    let currently_locked = current.starts_with('!');
+    match lock {
+        Some(true) => {
+            if !pw.starts_with('!') {
+                pw = format!("!{pw}");
+            }
+        }
+        Some(false) => {
+            if pw.starts_with('!') && pw != "!" {
+                pw = pw.strip_prefix('!').unwrap_or(&pw).to_string();
+            }
+        }
+        None => {
+            if currently_locked && !pw.starts_with('!') {
+                pw = format!("!{pw}");
+            }
+        }
+    }
+    pw
+}
+
+/// Current shadow password field for a user ("" when there is no shadow entry).
+fn shadow_password(ctx: &Ctx, name: &str) -> Result<String> {
+    let o = ctx.conn.exec(&format!("getent shadow {}", q(name)))?;
+    Ok(o.stdout.trim().split(':').nth(1).unwrap_or("").to_string())
+}
+
+/// Groups whose /etc/group member list contains `name`, excluding the primary
+/// group by gid — the grp.getgrall() view ansible's user_group_membership()
+/// returns. Names are matched as whole comma-separated entries.
+fn busybox_membership(ctx: &Ctx, name: &str, primary_gid: &str) -> Result<Vec<String>> {
+    let pg = q(primary_gid);
+    let cmd = format!(
+        "while IFS=: read -r g _ gid mem; do case \",$mem,\" in *,{name},*) test \"$gid\" != {pg} && echo \"$g\";; esac; done < /etc/group"
+    );
+    let o = ctx.conn.exec(&cmd)?;
+    Ok(o.stdout.lines().map(|l| l.to_string()).collect())
+}
+
+/// Failure result shaped like ansible's fail_json(name=..., msg=err, rc=rc).
+fn cmd_fail(name: &str, cmd: &str, o: &crate::conn::Output) -> Res {
+    let mut r = fail(format!("{cmd}: {}", o.stderr.trim()));
+    r.insert("name".into(), name.into());
+    r.insert("rc".into(), o.rc.into());
+    r.insert("stderr".into(), o.stderr.clone().into());
+    r.insert("stdout".into(), o.stdout.clone().into());
+    r
+}
+
+/// BusyBox create path — mirrors ansible user.py `BusyBox.create_user`:
+/// `adduser -D` with flags, then `chpasswd --encrypted` (stdin `name:pw`),
+/// then `adduser name group` per additional group. Returns Some(failed
+/// result) when a remote command fails, None on success.
+fn busybox_create_user(a: &Args, ctx: &Ctx, name: &str) -> Result<Option<Res>> {
+    let n = q(name);
+    let mut f = String::from("adduser -D");
+    if let Some(v) = st(a, "uid") {
+        f += &format!(" -u {}", q(&v));
+    }
+    // non_unique has no BusyBox equivalent (adduser has no -o): parity, ignored.
+    if let Some(v) = st(a, "group") {
+        if getent_rec(ctx, "group", &v)?.is_none() {
+            let mut r = fail(format!("Group {v} does not exist"));
+            r.insert("name".into(), name.into());
+            return Ok(Some(r));
+        }
+        f += &format!(" -G {}", q(&v));
+    }
+    if let Some(v) = st(a, "comment") {
+        f += &format!(" -g {}", q(&v));
+    }
+    if let Some(v) = st(a, "home") {
+        f += &format!(" -h {}", q(&v));
+    }
+    if let Some(v) = st(a, "shell") {
+        f += &format!(" -s {}", q(&v));
+    }
+    if !bo(a, "create_home", true) {
+        f += " -H";
+    }
+    if let Some(v) = st(a, "skeleton") {
+        f += &format!(" -k {}", q(&v));
+    }
+    // BusyBox adduser rejects -K, so umask/uid_min/uid_max fail exactly like
+    // they do with real ansible (parity: same command, same failure).
+    if let Some(v) = st(a, "umask") {
+        f += &format!(" -K UMASK={}", q(&v));
+    }
+    if bo(a, "system", false) {
+        f += " -S";
+    }
+    for (opt, key) in [("UID_MIN", "uid_min"), ("UID_MAX", "uid_max")] {
+        if let Some(v) = st(a, key) {
+            f += &format!(" -K {opt}={}", q(&v));
+        }
+    }
+    let cmd = format!("{f} {n}");
+    let o = ctx.conn.exec(&cmd)?;
+    if o.rc != 0 {
+        return Ok(Some(cmd_fail(name, &cmd, &o)));
+    }
+    // chpasswd --encrypted reads `name:password` on stdin. At create time there
+    // is no current password, so the string is the password param or '*' —
+    // password_lock still applies (mirrors _build_password_string).
+    let lock = a.get("password_lock").and_then(loose_bool);
+    let pw_string = build_password_string(st(a, "password").as_deref(), lock, "");
+    let o = ctx.conn.exec_stdin(
+        "chpasswd --encrypted",
+        format!("{name}:{pw_string}").as_bytes(),
+    )?;
+    if o.rc != 0 {
+        return Ok(Some(cmd_fail(name, "chpasswd --encrypted", &o)));
+    }
+    // Additional groups: get_groups_set() at create time does NOT drop the
+    // primary group (user_info() is False before creation), so every listed
+    // group gets an `adduser name group` call. Validate first, like the real
+    // module's get_groups_set does.
+    let groups = list(a, "groups");
+    if !groups.is_empty() {
+        for g in &groups {
+            if getent_rec(ctx, "group", g)?.is_none() {
+                let mut r = fail(format!("Group {} does not exist", g));
+                r.insert("name".into(), name.into());
+                return Ok(Some(r));
+            }
+        }
+        for g in &groups {
+            let cmd = format!("adduser {n} {}", q(g));
+            let o = ctx.conn.exec(&cmd)?;
+            if o.rc != 0 {
+                return Ok(Some(cmd_fail(name, &cmd, &o)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// BusyBox modify path — mirrors ansible user.py `BusyBox.modify_user`:
+/// group membership via `adduser name group`/`delgroup name group` (symmetric
+/// difference), password via `chpasswd --encrypted`, then a direct /etc/passwd
+/// rewrite. `expires` and `password_expire_account_disable` are ignored here
+/// exactly like the real BusyBox class. Returns Some(failed result) on hard
+/// failure; sets *changed when the target state differs.
+fn busybox_modify_user(
+    a: &Args,
+    ctx: &Ctx,
+    name: &str,
+    cur: &[String],
+    changed: &mut bool,
+) -> Result<Option<Res>> {
+    let n = q(name);
+    // The group param (when given) must name an existing group, else fail like
+    // the real module; its gid becomes the new primary gid.
+    let primary_gid = cur.get(3).cloned().unwrap_or_default();
+    let mut new_gid = primary_gid.clone();
+    if let Some(g) = st(a, "group") {
+        match getent_rec(ctx, "group", &g)? {
+            Some(info) => new_gid = info.get(2).cloned().unwrap_or_default(),
+            None => {
+                let mut r = fail(format!("Group {g} does not exist"));
+                r.insert("name".into(), name.into());
+                return Ok(Some(r));
+            }
+        }
+    }
+    // Group membership: the groups param (validated, minus entries whose gid is
+    // the primary gid) vs. current member lists — symmetric difference.
+    let groups_param = list(a, "groups");
+    if !groups_param.is_empty() {
+        let mut want: Vec<String> = Vec::new();
+        for g in &groups_param {
+            match getent_rec(ctx, "group", g)? {
+                Some(info) => {
+                    if info.get(2).map(String::as_str) != Some(primary_gid.as_str()) {
+                        want.push(g.clone());
+                    }
+                }
+                None => {
+                    let mut r = fail(format!("Group {} does not exist", g));
+                    r.insert("name".into(), name.into());
+                    return Ok(Some(r));
+                }
+            }
+        }
+        let current = busybox_membership(ctx, name, &primary_gid)?;
+        // execute_command() is check-mode aware in the real module (commands are
+        // simulated, rc=0): report changed, run nothing.
+        for g in &want {
+            if !current.contains(g) {
+                *changed = true;
+                if !ctx.check {
+                    let cmd = format!("adduser {n} {}", q(g));
+                    let o = ctx.conn.exec(&cmd)?;
+                    if o.rc != 0 {
+                        return Ok(Some(cmd_fail(name, &cmd, &o)));
+                    }
+                }
+            }
+        }
+        if !bo(a, "append", false) {
+            for g in &current {
+                if !want.contains(g) {
+                    *changed = true;
+                    if !ctx.check {
+                        let cmd = format!("delgroup {n} {}", q(g));
+                        let o = ctx.conn.exec(&cmd)?;
+                        if o.rc != 0 {
+                            return Ok(Some(cmd_fail(name, &cmd, &o)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Password: when password or password_lock is given, build the new password
+    // string from the current shadow value and chpasswd it (update_password).
+    let pw_param = st(a, "password");
+    let lock = a.get("password_lock").and_then(loose_bool);
+    if pw_param.is_some() || lock.is_some() {
+        let current_pw = shadow_password(ctx, name)?;
+        let new_pw = build_password_string(pw_param.as_deref(), lock, &current_pw);
+        if st(a, "update_password").as_deref() != Some("on_create") && new_pw != current_pw {
+            *changed = true;
+            if !ctx.check {
+                let o = ctx.conn.exec_stdin(
+                    "chpasswd --encrypted",
+                    format!("{name}:{new_pw}").as_bytes(),
+                )?;
+                if o.rc != 0 {
+                    return Ok(Some(cmd_fail(name, "chpasswd --encrypted", &o)));
+                }
+            }
+        }
+    }
+    // move_home: the real module runs usermod only when present; BusyBox systems
+    // have none (it warns and skips) — mirror by skipping.
+    if bo(a, "move_home", false)
+        && let Some(h) = st(a, "home")
+        && cur.get(5).map(String::as_str) != Some(h.as_str())
+        && ctx.conn.exec("command -v usermod >/dev/null 2>&1")?.rc == 0
+        && !ctx.check
+    {
+        let cmd = format!("usermod -d {} -m {}", q(&h), n);
+        let o = ctx.conn.exec(&cmd)?;
+        if o.rc != 0 {
+            return Ok(Some(cmd_fail(name, &cmd, &o)));
+        }
+    }
+    // /etc/passwd rewrite (BusyBox.modify_user "Manage user settings"): the
+    // user's line is replaced with the desired 7-field entry when different.
+    let uid = st(a, "uid").unwrap_or_else(|| cur.get(2).cloned().unwrap_or_default());
+    let comment = st(a, "comment")
+        .or_else(|| cur.get(4).cloned())
+        .unwrap_or_default();
+    let home = st(a, "home")
+        .or_else(|| cur.get(5).cloned())
+        .unwrap_or_default();
+    let shell = st(a, "shell")
+        .or_else(|| cur.get(6).cloned())
+        .unwrap_or_default();
+    let desired: Vec<String> = vec![name.into(), "x".into(), uid, new_gid, comment, home, shell];
+    if cur != desired {
+        *changed = true;
+        if !ctx.check {
+            let nl = q(&desired.join(":"));
+            let cmd = format!(
+                "tmp=$(mktemp /etc/.passwd.XXXXXX) && while IFS= read -r line; do case $line in {}:*) line={} ;; esac; printf '%s\\n' \"$line\"; done < /etc/passwd > \"$tmp\" && cat \"$tmp\" > /etc/passwd && rm -f \"$tmp\"",
+                n, nl
+            );
+            let o = ctx.conn.exec(&cmd)?;
+            if o.rc != 0 {
+                return Ok(Some(cmd_fail(name, &cmd, &o)));
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
     let name = st(a, "name").ok_or_else(|| anyhow!("missing name"))?;
     let state = st(a, "state").unwrap_or_else(|| "present".into());
     let n = q(&name);
     let pw = getent_rec(ctx, "passwd", &name)?;
     let exists = pw.is_some();
+    let busybox = busybox_userland(ctx, "useradd", "adduser");
     let run = |cmd: String| -> Result<crate::conn::Output> {
         let o = ctx.conn.exec(&cmd)?;
         Ok(o)
@@ -162,11 +465,24 @@ pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
             out.insert("force".into(), bo(a, "force", false).into());
             out.insert("remove".into(), bo(a, "remove", false).into());
             if !ctx.check {
-                let cmd = format!(
-                    "userdel {}{}{n}",
-                    if bo(a, "force", false) { "-f " } else { "" },
-                    if bo(a, "remove", false) { "-r " } else { "" }
-                );
+                let cmd = if busybox {
+                    // BusyBox.remove_user: deluser name [--remove-home];
+                    // force has no BusyBox equivalent (parity: ignored).
+                    format!(
+                        "deluser {n}{}",
+                        if bo(a, "remove", false) {
+                            " --remove-home"
+                        } else {
+                            ""
+                        }
+                    )
+                } else {
+                    format!(
+                        "userdel {}{}{n}",
+                        if bo(a, "force", false) { "-f " } else { "" },
+                        if bo(a, "remove", false) { "-r " } else { "" }
+                    )
+                };
                 let o = run(cmd.clone())?;
                 if o.rc != 0 {
                     return Ok(failed(&cmd, &o));
@@ -244,168 +560,182 @@ pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
         changed = true;
         created = true;
         if !ctx.check {
-            let mut f = flags.clone();
-            if !groups.is_empty() {
-                f += &format!(" -G {}", q(&gstr));
-            }
-            if let Some(v) = st(a, "password") {
-                f += &format!(" -p {}", q(&pw_arg(&v)));
-            }
-            if let Some(e) = st(a, "expires").and_then(|e| expire_arg(&e)) {
-                f += &format!(" -e {e}");
-            }
-            if system {
-                f += " -r";
-            }
-            for (opt, key) in [("UID_MIN", "uid_min"), ("UID_MAX", "uid_max")] {
-                if let Some(v) = st(a, key) {
-                    f += &format!(" -K {opt}={}", q(&v));
-                }
-            }
-            f += if create_home { " -m" } else { " -M" };
-            if let Some(v) = st(a, "skeleton")
-                && create_home
-            {
-                f += &format!(" -k {}", q(&v));
-            }
-            let cmd = format!("useradd{f} {n}");
-            let o = run(cmd.clone())?;
-            if o.rc != 0 {
-                return Ok(failed(&cmd, &o));
-            }
-            if bo(a, "password_lock", false) && st(a, "password").is_none() {
-                let o = run(format!("usermod -L {n}"))?;
-                if o.rc != 0 {
-                    return Ok(failed("usermod -L", &o));
-                }
-            }
-        }
-    } else {
-        let f = pw.clone().unwrap_or_default();
-        let mut mods = String::new();
-        let gid_of = |g: &str| -> Result<Option<String>> {
-            if g.chars().all(|c| c.is_ascii_digit()) {
-                return Ok(Some(g.to_string()));
-            }
-            Ok(getent_rec(ctx, "group", g)?.and_then(|v| v.get(2).cloned()))
-        };
-        if let Some(w) = st(a, "uid")
-            && f.get(2) != Some(&w)
-        {
-            mods += &format!(" -u {}{}", q(&w), if non_unique { " -o" } else { "" });
-        }
-        if let Some(w) = st(a, "group")
-            && let Some(gid) = gid_of(&w)?
-            && f.get(3) != Some(&gid)
-        {
-            mods += &format!(" -g {}", q(&w));
-        }
-        if let Some(w) = st(a, "comment")
-            && f.get(4) != Some(&w)
-        {
-            mods += &format!(" -c {}", q(&w));
-        }
-        if let Some(w) = st(a, "shell")
-            && f.get(6) != Some(&w)
-        {
-            mods += &format!(" -s {}", q(&w));
-        }
-        if let Some(w) = st(a, "home")
-            && f.get(5) != Some(&w)
-        {
-            mods += &format!(" {}-d {}", if move_home { "-m " } else { "" }, q(&w));
-        }
-        if a.get("groups").is_some() {
-            let have = ctx.conn.exec(&format!(
-                "id -nG {n} | tr ' ' '\\n' | grep -vx \"$(id -gn {n})\" | sort -u"
-            ))?;
-            let have: Vec<String> = have.stdout.lines().map(|s| s.to_string()).collect();
-            let want: Vec<&String> = groups.iter().collect();
-            let missing: Vec<&String> =
-                want.iter().filter(|g| !have.contains(g)).copied().collect();
-            let primary_gid = f.get(3).cloned().unwrap_or_default();
-            let want_non_primary: Vec<&String> = want
-                .iter()
-                .filter(|g| gid_of(g).ok().flatten().as_deref() != Some(primary_gid.as_str()))
-                .copied()
-                .collect();
-            if append {
-                if !missing.is_empty() {
-                    let mut all: Vec<String> = have.clone();
-                    all.extend(missing.iter().map(|s| s.to_string()));
-                    mods += &format!(" -G {}", q(&all.join(",")));
+            if busybox {
+                if let Some(f) = busybox_create_user(a, ctx, &name)? {
+                    return Ok(f);
                 }
             } else {
-                let extra = have.iter().any(|h| !want_non_primary.contains(&h));
-                let lacking = want_non_primary.iter().any(|w| !have.contains(w));
-                if extra || lacking {
-                    mods += &format!(" -G {}", q(&gstr));
+                let mut f = flags.clone();
+                if !groups.is_empty() {
+                    f += &format!(" -G {}", q(&gstr));
                 }
-            }
-        }
-        let shadow = ctx
-            .conn
-            .exec(&format!("getent shadow {n}"))?
-            .stdout
-            .trim()
-            .split(':')
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>();
-        if let Some(w) = st(a, "password")
-            && st(a, "update_password").as_deref() != Some("on_create")
-            && shadow.get(1) != Some(&pw_arg(&w))
-        {
-            mods += &format!(" -p {}", q(&pw_arg(&w)));
-        }
-        if let Some(e) = st(a, "expires") {
-            let cur = shadow.get(7).cloned().unwrap_or_default();
-            let want_days = e.parse::<f64>().ok().map(|s| {
-                if s < 0.0 {
-                    String::new()
-                } else {
-                    ((s / 86400.0).floor() as i64).to_string()
+                if let Some(v) = st(a, "password") {
+                    f += &format!(" -p {}", q(&pw_arg(&v)));
                 }
-            });
-            if want_days.is_some_and(|w| w != cur)
-                && let Some(arg) = expire_arg(&e)
-            {
-                mods += &format!(" -e {arg}");
-            }
-        }
-        if !mods.is_empty() {
-            changed = true;
-            if !ctx.check {
-                let cmd = format!("usermod{mods} {n}");
+                if let Some(e) = st(a, "expires").and_then(|e| expire_arg(&e)) {
+                    f += &format!(" -e {e}");
+                }
+                if system {
+                    f += " -r";
+                }
+                for (opt, key) in [("UID_MIN", "uid_min"), ("UID_MAX", "uid_max")] {
+                    if let Some(v) = st(a, key) {
+                        f += &format!(" -K {opt}={}", q(&v));
+                    }
+                }
+                f += if create_home { " -m" } else { " -M" };
+                if let Some(v) = st(a, "skeleton")
+                    && create_home
+                {
+                    f += &format!(" -k {}", q(&v));
+                }
+                let cmd = format!("useradd{f} {n}");
                 let o = run(cmd.clone())?;
                 if o.rc != 0 {
                     return Ok(failed(&cmd, &o));
                 }
-            }
-        }
-        if let Some(lock) = a
-            .get("password_lock")
-            .and_then(loose_bool)
-            .filter(|_| st(a, "password").is_none())
-        {
-            let locked = shadow.get(1).is_some_and(|h| h.starts_with('!'));
-            if lock != locked {
-                changed = true;
-                if !ctx.check {
-                    let o = run(format!("usermod {} {n}", if lock { "-L" } else { "-U" }))?;
+                if bo(a, "password_lock", false) && st(a, "password").is_none() {
+                    let o = run(format!("usermod -L {n}"))?;
                     if o.rc != 0 {
-                        return Ok(failed("usermod", &o));
+                        return Ok(failed("usermod -L", &o));
                     }
                 }
             }
         }
-        // missing home directory
+    } else {
+        if busybox {
+            let f = pw.clone().unwrap_or_default();
+            if let Some(fr) = busybox_modify_user(a, ctx, &name, &f, &mut changed)? {
+                return Ok(fr);
+            }
+        } else {
+            let f = pw.clone().unwrap_or_default();
+            let mut mods = String::new();
+            let gid_of = |g: &str| -> Result<Option<String>> {
+                if g.chars().all(|c| c.is_ascii_digit()) {
+                    return Ok(Some(g.to_string()));
+                }
+                Ok(getent_rec(ctx, "group", g)?.and_then(|v| v.get(2).cloned()))
+            };
+            if let Some(w) = st(a, "uid")
+                && f.get(2) != Some(&w)
+            {
+                mods += &format!(" -u {}{}", q(&w), if non_unique { " -o" } else { "" });
+            }
+            if let Some(w) = st(a, "group")
+                && let Some(gid) = gid_of(&w)?
+                && f.get(3) != Some(&gid)
+            {
+                mods += &format!(" -g {}", q(&w));
+            }
+            if let Some(w) = st(a, "comment")
+                && f.get(4) != Some(&w)
+            {
+                mods += &format!(" -c {}", q(&w));
+            }
+            if let Some(w) = st(a, "shell")
+                && f.get(6) != Some(&w)
+            {
+                mods += &format!(" -s {}", q(&w));
+            }
+            if let Some(w) = st(a, "home")
+                && f.get(5) != Some(&w)
+            {
+                mods += &format!(" {}-d {}", if move_home { "-m " } else { "" }, q(&w));
+            }
+            if a.get("groups").is_some() {
+                let have = ctx.conn.exec(&format!(
+                    "id -nG {n} | tr ' ' '\\n' | grep -vx \"$(id -gn {n})\" | sort -u"
+                ))?;
+                let have: Vec<String> = have.stdout.lines().map(|s| s.to_string()).collect();
+                let want: Vec<&String> = groups.iter().collect();
+                let missing: Vec<&String> =
+                    want.iter().filter(|g| !have.contains(g)).copied().collect();
+                let primary_gid = f.get(3).cloned().unwrap_or_default();
+                let want_non_primary: Vec<&String> = want
+                    .iter()
+                    .filter(|g| gid_of(g).ok().flatten().as_deref() != Some(primary_gid.as_str()))
+                    .copied()
+                    .collect();
+                if append {
+                    if !missing.is_empty() {
+                        let mut all: Vec<String> = have.clone();
+                        all.extend(missing.iter().map(|s| s.to_string()));
+                        mods += &format!(" -G {}", q(&all.join(",")));
+                    }
+                } else {
+                    let extra = have.iter().any(|h| !want_non_primary.contains(&h));
+                    let lacking = want_non_primary.iter().any(|w| !have.contains(w));
+                    if extra || lacking {
+                        mods += &format!(" -G {}", q(&gstr));
+                    }
+                }
+            }
+            let shadow = ctx
+                .conn
+                .exec(&format!("getent shadow {n}"))?
+                .stdout
+                .trim()
+                .split(':')
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>();
+            if let Some(w) = st(a, "password")
+                && st(a, "update_password").as_deref() != Some("on_create")
+                && shadow.get(1) != Some(&pw_arg(&w))
+            {
+                mods += &format!(" -p {}", q(&pw_arg(&w)));
+            }
+            if let Some(e) = st(a, "expires") {
+                let cur = shadow.get(7).cloned().unwrap_or_default();
+                let want_days = e.parse::<f64>().ok().map(|s| {
+                    if s < 0.0 {
+                        String::new()
+                    } else {
+                        ((s / 86400.0).floor() as i64).to_string()
+                    }
+                });
+                if want_days.is_some_and(|w| w != cur)
+                    && let Some(arg) = expire_arg(&e)
+                {
+                    mods += &format!(" -e {arg}");
+                }
+            }
+            if !mods.is_empty() {
+                changed = true;
+                if !ctx.check {
+                    let cmd = format!("usermod{mods} {n}");
+                    let o = run(cmd.clone())?;
+                    if o.rc != 0 {
+                        return Ok(failed(&cmd, &o));
+                    }
+                }
+            }
+            if let Some(lock) = a
+                .get("password_lock")
+                .and_then(loose_bool)
+                .filter(|_| st(a, "password").is_none())
+            {
+                let locked = shadow.get(1).is_some_and(|h| h.starts_with('!'));
+                if lock != locked {
+                    changed = true;
+                    if !ctx.check {
+                        let o = run(format!("usermod {} {n}", if lock { "-L" } else { "-U" }))?;
+                        if o.rc != 0 {
+                            return Ok(failed("usermod", &o));
+                        }
+                    }
+                }
+            }
+        }
+        // missing home directory (ansible main() does this for every platform;
+        // PLACEHOLDER_HOME_DIRS are never physically created)
         if create_home && !ctx.check {
             let home = getent_rec(ctx, "passwd", &name)?
                 .and_then(|v| v.get(5).cloned())
                 .unwrap_or_default();
             if !home.is_empty()
                 && ctx.conn.exec(&format!("test -d {}", q(&home)))?.rc != 0
-                && st(a, "home").is_none()
+                && !matches!(home.as_str(), "/nonexistent" | "/dev/null" | "/var/empty")
             {
                 run(format!(
                     "mkdir -p {h} && cp -rT /etc/skel {h} 2>/dev/null; chown -R {n}: {h} && chmod 0755 {h}",
@@ -415,13 +745,17 @@ pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
             }
         }
     }
-    // password aging via chage
-    let aging = [
+    // password aging via chage — ansible's set_password_expire (platform-
+    // agnostic, called from main) covers only min/max/warn; password_expire_
+    // account_disable is handled by the usermod-path modify, which BusyBox
+    // replaces, so it is silently ignored there (parity).
+    let aging_all = [
         ("password_expire_min", "-m", 3),
         ("password_expire_max", "-M", 4),
         ("password_expire_warn", "-W", 5),
         ("password_expire_account_disable", "-I", 6),
     ];
+    let aging: &[(&str, &str, usize)] = if busybox { &aging_all[..3] } else { &aging_all };
     let shadow_now = if !exists && ctx.check {
         vec![]
     } else {
@@ -435,7 +769,7 @@ pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
     };
     for (key, flag, idx) in aging {
         if let Some(v) = st(a, key)
-            && shadow_now.get(idx).map(|c| c.as_str()) != Some(v.as_str())
+            && shadow_now.get(*idx).map(|c| c.as_str()) != Some(v.as_str())
         {
             changed = true;
             if !ctx.check {
@@ -551,23 +885,40 @@ pub(super) fn group(a: &Args, ctx: &Ctx) -> Result<Res> {
         "state".into(),
         if absent { "absent" } else { "present" }.into(),
     );
+    let busybox = busybox_userland(ctx, "groupadd", "addgroup");
     let mut cmd: Option<String> = None;
     if absent {
         if cur.is_some() {
-            cmd = Some(format!("groupdel {}", q(&name)));
+            if busybox && bo(a, "force", false) && !ctx.check {
+                // BusyBoxGroup.group_del fails loudly on force (exact real wording);
+                // check mode never reaches group_del, so it does not fail there.
+                let mut r =
+                    fail("The force option is not supported for group deletion on this platform.");
+                r.insert("name".into(), name.into());
+                return Ok(r);
+            }
+            cmd = Some(if busybox {
+                format!("delgroup {}", q(&name))
+            } else {
+                format!("groupdel {}", q(&name))
+            });
         }
     } else {
         match &cur {
             None => {
-                let mut c = String::from("groupadd");
+                let mut c = if busybox {
+                    String::from("addgroup")
+                } else {
+                    String::from("groupadd")
+                };
                 if let Some(g) = st(a, "gid") {
                     c += &format!(" -g {}", q(&g));
-                    if non_unique {
+                    if non_unique && !busybox {
                         c += " -o";
                     }
                 }
                 if system {
-                    c += " -r";
+                    c += if busybox { " -S" } else { " -r" };
                 }
                 for (opt, key) in [("GID_MIN", "gid_min"), ("GID_MAX", "gid_max")] {
                     if let Some(v) = st(a, key) {
@@ -580,12 +931,35 @@ pub(super) fn group(a: &Args, ctx: &Ctx) -> Result<Res> {
                 if let Some(g) = st(a, "gid")
                     && f.get(2) != Some(&g)
                 {
-                    cmd = Some(format!(
-                        "groupmod -g {}{} {}",
-                        q(&g),
-                        if non_unique { " -o" } else { "" },
-                        q(&name)
-                    ));
+                    if busybox {
+                        // BusyBoxGroup.group_mod: direct /etc/group rewrite. The
+                        // in-use check runs even in check mode (parity); non_unique
+                        // has no BusyBox equivalent and is ignored.
+                        if ctx
+                            .conn
+                            .exec(&format!("grep -qF ':{}:' /etc/group", q(&g)))?
+                            .rc
+                            == 0
+                        {
+                            let mut r = fail(format!("gid '{}' in use", g));
+                            r.insert("name".into(), name.into());
+                            return Ok(r);
+                        }
+                        let members = f.get(3).cloned().unwrap_or_default();
+                        let nl = q(&format!("{name}:x:{g}:{members}"));
+                        cmd = Some(format!(
+                            "tmp=$(mktemp /etc/.group.XXXXXX) && while IFS= read -r line; do case $line in {}:*) line={} ;; esac; printf '%s\\n' \"$line\"; done < /etc/group > \"$tmp\" && cat \"$tmp\" > /etc/group && rm -f \"$tmp\"",
+                            q(&name),
+                            nl
+                        ));
+                    } else {
+                        cmd = Some(format!(
+                            "groupmod -g {}{} {}",
+                            q(&g),
+                            if non_unique { " -o" } else { "" },
+                            q(&name)
+                        ));
+                    }
                 }
             }
         }

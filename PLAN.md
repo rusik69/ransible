@@ -207,3 +207,23 @@ Tracked gaps (not done):
   → deb822_repository direction noted (deb822_repository implemented).
 
 Acceptance met: behaviour tracked in `COMPATIBILITY.md` ("Workstream G") before it lands upstream.
+
+## H. BusyBox user/group modules — done (2026-12-06)
+
+- Detection: `useradd`/`groupadd` absent while `adduser`/`addgroup` present → BusyBox
+  mode (real ansible picks its BusyBox classes by distribution; ransible by tooling —
+  documented edge case: Alpine + shadow package has both families, ransible then uses
+  shadow-utils, end state converges).
+- `user` busybox path mirrors `BusyBox.create_user`/`remove_user`/`modify_user`
+  command-for-command (adduser -D flags, chpasswd --encrypted via stdin,
+  `adduser name group` extras, deluser, /etc/passwd line rewrite, symmetric group
+  membership diff); `expires`/`password_expire_account_disable` ignored like the real
+  class; `-K` options fail like real ansible (busybox rejects them).
+- `group` busybox path mirrors `BusyBoxGroup` (addgroup -g/-S, delgroup, force fails
+  with the exact platform message, gid change rewrites /etc/group with the in-use
+  check).
+- Fixed: missing-home creation after modify now matches ansible main() on every
+  platform (created when missing except PLACEHOLDER_HOME_DIRS, regardless of `home:`).
+- Verified: `tests/tools/busybox_parity.sh` differential test (alpine container, ssh
+  both engines, recap + per-task breakdown + state snapshots, two runs) — PASS;
+  e2e cases users/accounts-cron/modules2 still pass on ubuntu.
