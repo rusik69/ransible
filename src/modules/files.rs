@@ -13,6 +13,15 @@ pub(crate) fn attrs(conn: &Conn, path: &str) -> Option<(String, String, String)>
     attrs_follow(conn, path, true)
 }
 
+/// Normalise a stat mode string to the 12-bit permission mask Ansible reports
+/// (python `stat.S_IMODE`). BSD `stat -f %Lp` drops setuid/setgid/sticky, so the
+/// BSD branches of our stat commands use `%p` (full mode incl. file type bits)
+/// and mask here; GNU `%a` already reports the permission bits and is unaffected.
+pub(crate) fn norm_mode(s: &str) -> String {
+    let v = u32::from_str_radix(s.trim(), 8).unwrap_or(0);
+    format!("{:04o}", v & 0o7777)
+}
+
 /// `(mode, owner, group)` of a path, of the link itself when `follow` is false.
 pub(crate) fn attrs_follow(
     conn: &Conn,
@@ -22,7 +31,7 @@ pub(crate) fn attrs_follow(
     let l = if follow { "-L " } else { "" };
     let o = conn
         .exec(&format!(
-            "stat {l}-c '%a %U %G' {p} 2>/dev/null || stat {l}-f '%Lp %Su %Sg' {p}",
+            "stat {l}-c '%a %U %G' {p} 2>/dev/null || stat {l}-f '%p %Su %Sg' {p}",
             p = q(path)
         ))
         .ok()?;
@@ -31,7 +40,7 @@ pub(crate) fn attrs_follow(
     }
     let mut it = o.stdout.split_whitespace();
     Some((
-        it.next()?.to_string(),
+        norm_mode(it.next()?),
         it.next()?.to_string(),
         it.next()?.to_string(),
     ))
@@ -42,7 +51,18 @@ pub(crate) fn apply_attrs(a: &Args, ctx: &Ctx, path: &str) -> Result<bool> {
     let mode = a
         .get("mode")
         .filter(|v| !v.is_null())
-        .map(mode_s)
+        .map(|v| match v {
+            // python parity (basic.py set_mode_if_different): an *int* mode is the raw
+            // permission mask (mode: 640 decimal == 0o1200 -> --w------T); a *str* mode
+            // is parsed as octal/symbolic. Render the int as octal for the chmod command.
+            v if v.is_number() && !v.as_f64().is_some_and(|f| f.fract() != 0.0) => {
+                match v.as_i64() {
+                    Some(i) => format!("{:o}", i),
+                    None => mode_s(v),
+                }
+            }
+            other => mode_s(other),
+        })
         .filter(|m| m != "preserve");
     // validate like Ansible: octal (also 0o755) or symbolic modes, existing owner/group
     let mode = match mode {
@@ -102,7 +122,7 @@ pub(crate) fn apply_attrs(a: &Args, ctx: &Ctx, path: &str) -> Result<bool> {
             let p = q(path);
             ctx.conn
                 .exec(&format!(
-                    "find {p} -exec stat -c '%n %a %U %G' {{}} + 2>/dev/null || find {p} -exec stat -f '%N %Lp %Su %Sg' {{}} +"
+                    "find {p} -exec stat -c '%n %a %U %G' {{}} + 2>/dev/null || find {p} -exec stat -f '%N %p %Su %Sg' {{}} +"
                 ))
                 .map(|o| o.stdout)
                 .unwrap_or_default()
@@ -317,7 +337,7 @@ pub(super) fn validate_content(
 pub(crate) fn add_file_facts(ctx: &Ctx, r: &mut Res, path: &str) {
     let p = q(path);
     let Ok(o) = ctx.conn.exec(&format!(
-        "stat -c '%a|%U|%G|%u|%g|%s|%F' {p} 2>/dev/null || stat -f '%Lp|%Su|%Sg|%u|%g|%z|%HT' {p}"
+        "stat -c '%a|%U|%G|%u|%g|%s|%F' {p} 2>/dev/null || stat -f '%p|%Su|%Sg|%u|%g|%z|%HT' {p}"
     )) else {
         return;
     };
@@ -328,7 +348,7 @@ pub(crate) fn add_file_facts(ctx: &Ctx, r: &mut Res, path: &str) {
     if f.len() < 7 {
         return;
     }
-    r.insert("mode".into(), format!("{:0>4}", f[0]).into());
+    r.insert("mode".into(), norm_mode(f[0]).into());
     r.insert("owner".into(), f[1].into());
     r.insert("group".into(), f[2].into());
     r.insert(
@@ -1382,7 +1402,7 @@ if [ -e "$p" ] || [ -L "$p" ]; then
   echo exists=1
   echo ftype=$(stat {l}-c %F "$p" 2>/dev/null || stat {l}-f %HT "$p" 2>/dev/null | tr 'A-Z' 'a-z')
   echo size=$(stat {l}-c %s "$p" 2>/dev/null || wc -c < "$p" | tr -d ' ')
-  echo mode=$(stat {l}-c %a "$p" 2>/dev/null || stat {l}-f %Lp "$p")
+  echo mode=$(stat {l}-c %a "$p" 2>/dev/null || stat {l}-f %p "$p")
   echo perms=$(stat {l}-c %A "$p" 2>/dev/null || stat {l}-f %Sp "$p" 2>/dev/null)
   echo pw_name=$(stat {l}-c %U "$p" 2>/dev/null || stat {l}-f %Su "$p")
   echo gr_name=$(stat {l}-c %G "$p" 2>/dev/null || stat {l}-f %Sg "$p")
@@ -1453,10 +1473,7 @@ else echo exists=0; fi"#,
     s.insert("path".into(), path.clone().into());
     s.insert(
         "mode".into(),
-        Value::String(format!(
-            "{:0>4}",
-            raw.get("mode").cloned().unwrap_or_default()
-        )),
+        norm_mode(raw.get("mode").map(String::as_str).unwrap_or("")).into(),
     );
     s.insert("isdir".into(), (ftype == "directory").into());
     s.insert(
@@ -2155,7 +2172,7 @@ pub(super) fn find(a: &Args, ctx: &Ctx) -> Result<Res> {
         let l = if bo(a, "follow", false) { "-L " } else { "" };
         let list_arg = cands.iter().map(|p| q(p)).collect::<Vec<_>>().join(" ");
         let o = ctx.conn.exec(&format!(
-            "stat {l}-c '%n\t%a\t%u\t%g\t%U\t%G\t%s\t%.9X\t%.9Y\t%.9Z\t%i\t%d\t%h\t%b\t%F\t%A' {list_arg} 2>/dev/null || stat {l}-f '%N\t%Lp\t%u\t%g\t%Su\t%Sg\t%z\t%a\t%m\t%c\t%i\t%d\t%l\t%b\t%HT\t%Sp' {list_arg}"
+            "stat {l}-c '%n\t%a\t%u\t%g\t%U\t%G\t%s\t%.9X\t%.9Y\t%.9Z\t%i\t%d\t%h\t%b\t%F\t%A' {list_arg} 2>/dev/null || stat {l}-f '%N\t%p\t%u\t%g\t%Su\t%Sg\t%z\t%a\t%m\t%c\t%i\t%d\t%l\t%b\t%HT\t%Sp' {list_arg}"
         ))?;
         for line in o.stdout.lines() {
             let f: Vec<&str> = line.split('\t').collect();
@@ -2171,7 +2188,7 @@ pub(super) fn find(a: &Args, ctx: &Ctx) -> Result<Res> {
             let ft = ft.as_str();
             let mut m = Map::new();
             m.insert("path".into(), f[0].into());
-            m.insert("mode".into(), format!("{:0>4}", f[1]).into());
+            m.insert("mode".into(), norm_mode(f[1]).into());
             m.insert("isdir".into(), (ft == "directory").into());
             m.insert("ischr".into(), ft.starts_with("character special").into());
             m.insert("isblk".into(), ft.starts_with("block special").into());

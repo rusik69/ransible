@@ -150,13 +150,33 @@ Deferred to dedicated follow-up workstreams (needs user sign-off):
 - `stat.get_selinux_context` on real SELinux hosts (needs libselinux) — tracked under C.
 - recursive-copy result *shape* quirk — tracked under C.
 
-## E. Template engine audit — planned
+## E. Template engine audit — done (2026-12-06)
 
-- audit against the 2.22 filter list; complete missing filters/tests/lookups
-- `mode: 640` decimal-vs-octal deviation (real ansible treats it as octal?)
+- Name-level audit vs ansible-core 2.22.1: all 124 builtin filters, 82 tests and 25
+  lookups exist by name (bogus names fail loudly, so the scan is meaningful).
+- Semantic audit of every previously-uncovered filter/test (44 filters, 52 tests) against
+  real ansible: all match except the gaps below, now fixed:
+  - `pprint` — python `pprint.pformat` parity (sorted keys, single line, python repr).
+  - `realpath` — python `os.path.realpath` semantics (absolutise against cwd, resolve
+    symlinks component-wise, works for non-existent paths; `canonicalize` required existence).
+  - `urlize` — markupsafe/jinja2 parity (html-escape, anchors, `www.` → https href,
+    bare emails → `mailto:`, trailing punctuation outside).
+  - `mode: 640` (int) — python parity: an *int* mode is the raw permission mask
+    (640 decimal == 0o1200 → `--w------T`); a *str* mode is parsed octal/symbolic.
+  - `started`/`finished` tests — return True when the key is absent (non-async result).
+  - stat mode special bits on macOS — BSD `stat -f %Lp` drops setuid/setgid/sticky;
+    BSD branches now use `%p` and mask to 0o7777 (`norm_mode`), matching python's
+    `stat.S_IMODE`. This also fixes file-module idempotence for special-bit modes.
+- Probe fixture `tests/fixtures/probe/tpl_parity.yml` covers ~90 previously-uncovered
+  filters/tests plus the int/str mode shapes; frozen against real ansible.
+- Documented divergences (not fixed): `attr` on dicts (real does python `getattr`,
+  errors; ransible accesses keys), `extract` (listed by `ansible-doc` but broken in real
+  ansible), jinja2 keeps backslashes in string literals raw while minijinja processes
+  escape sequences, lenient-input class for result tests (e.g. `is_abs` errors on real
+  ansible for non-path input).
 
-Acceptance: full filter/test/lookup parity list in `COMPATIBILITY.md`; probes cover
-every gap found.
+Acceptance met: parity matrix in `COMPATIBILITY.md` ("Workstream E"); probes cover every
+gap found.
 
 ## F. CLI/config — done (2026-12-06)
 

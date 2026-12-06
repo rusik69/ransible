@@ -286,7 +286,7 @@ pub(super) fn wait_for(a: &Args, ctx: &Ctx) -> Result<Res> {
             if let Some(p) = &path
                 && state != "absent"
                 && let Ok(o) = ctx.conn.exec(&format!(
-                    "stat -c '%u %g %U %G %a %s' {} 2>/dev/null || stat -f '%u %g %Su %Sg %Lp %z' {}",
+                    "stat -c '%u %g %U %G %a %s' {} 2>/dev/null || stat -f '%u %g %Su %Sg %p %z' {}",
                     q(p),
                     q(p)
                 ))
@@ -297,7 +297,7 @@ pub(super) fn wait_for(a: &Args, ctx: &Ctx) -> Result<Res> {
                     r.insert("gid".into(), f[1].parse::<i64>().unwrap_or(0).into());
                     r.insert("owner".into(), f[2].into());
                     r.insert("group".into(), f[3].into());
-                    r.insert("mode".into(), format!("{:0>4}", f[4]).into());
+                    r.insert("mode".into(), norm_mode(f[4]).into());
                     r.insert("size".into(), f[5].parse::<i64>().unwrap_or(0).into());
                 }
             }

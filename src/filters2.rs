@@ -1237,7 +1237,10 @@ fn register_builtin_rest(env: &mut Environment<'static>) {
             out.trim_start().to_string()
         }
     });
-    env.add_filter("urlize", |s: String| -> String { s });
+    env.add_filter("urlize", |s: String| -> String { py_urlize(&s) });
+    // python `pprint.pformat` parity (minijinja's builtin pprint uses a different style:
+    // trailing commas, multi-line). Sorted keys, single line, python repr semantics.
+    env.add_filter("pprint", |v: MValue| -> String { py_repr(&tj(&v)) });
     env.add_filter("win_basename", |s: String| -> String {
         s.rsplit(['\\', '/']).next().unwrap_or("").to_string()
     });
@@ -1383,10 +1386,16 @@ fn register_builtin_rest(env: &mut Environment<'static>) {
         v.get_attr("timedout").map(|x| x.is_true()).unwrap_or(false)
     });
     env.add_test("finished", |v: MValue| {
-        v.get_attr("finished").map(|x| x.is_true()).unwrap_or(true)
+        // real: key absent (non-async result) warns and returns True; get_attr yields
+        // Ok(Undefined) for a missing key, so check definedness, not Result-ness
+        match v.get_attr("finished") {
+            Ok(x) if !x.is_undefined() => x.is_true(),
+            _ => true,
+        }
     });
-    env.add_test("started", |v: MValue| {
-        v.get_attr("started").map(|x| x.is_true()).unwrap_or(true)
+    env.add_test("started", |v: MValue| match v.get_attr("started") {
+        Ok(x) if !x.is_undefined() => x.is_true(),
+        _ => true,
     });
     env.add_test("uri", |s: String, schemes: Option<MValue>| -> bool {
         let Some((scheme, rest)) = s.split_once(':') else {
@@ -1904,4 +1913,125 @@ pub fn register(env: &mut Environment<'static>) {
             Ok(fj(&Value::Array(rows)))
         },
     );
+}
+
+/// markupsafe `escape`: the escaping jinja2 applies to filter output strings.
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\'', "&#39;")
+        .replace('"', "&#34;")
+}
+
+/// markupsafe/jinja2 `urlize` parity: html-escape the text, wrap URL-ish tokens in anchors.
+/// - `http(s)://...` and `www....` tokens get `rel="noopener"`; `www.` gains an `https://` href
+/// - bare `user@domain` tokens become `mailto:` anchors (no rel)
+/// - trailing punctuation (`. , ; : ! ?`) stays outside the link
+fn py_urlize(s: &str) -> String {
+    let re =
+        regex::Regex::new(r#"(?:https?://|www\.)[^\s<>"']+|[^\s<>@"']+@[^\s<>@"']+\.[^\s<>@"']+"#)
+            .unwrap();
+    let mut out = String::new();
+    for (i, part) in s.split(' ').enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        if part.is_empty() {
+            continue;
+        }
+        let mut last = 0usize;
+        for m in re.find_iter(part) {
+            out.push_str(&html_escape(&part[last..m.start()]));
+            let (url, trail) = split_url_trailing(m.as_str());
+            let (href, text, rel): (String, String, &str) = if url.contains('@') {
+                (format!("mailto:{}", url), url.to_string(), "")
+            } else if let Some(rest) = url.strip_prefix("www.") {
+                (
+                    format!("https://www.{}", rest),
+                    url.to_string(),
+                    " rel=\"noopener\"",
+                )
+            } else {
+                (url.to_string(), url.to_string(), " rel=\"noopener\"")
+            };
+            out.push_str(&format!(
+                "<a href=\"{}\"{}>{}</a>",
+                html_escape(&href),
+                rel,
+                html_escape(&text)
+            ));
+            out.push_str(&html_escape(trail));
+            last = m.end();
+        }
+        out.push_str(&html_escape(&part[last..]));
+    }
+    out
+}
+
+/// split trailing `. , ; : ! ?` punctuation off a matched URL (markupsafe keeps it as text)
+fn split_url_trailing(m: &str) -> (&str, &str) {
+    let mut end = m.len();
+    let b = m.as_bytes();
+    while end > 0 && matches!(b[end - 1], b'.' | b',' | b';' | b':' | b'!' | b'?') {
+        end -= 1;
+    }
+    (&m[..end], &m[end..])
+}
+
+/// python `repr()` of a string: single quotes unless that would need escaping.
+fn py_str_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::new();
+    out.push(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// python `pprint.pformat` for json-ish values: `[a, b]` / `{'k': v}` reprs, dict keys in
+/// insertion order (python pprint does not sort). Single line; python's width-80 wrapping
+/// of long containers is not replicated.
+fn py_repr(v: &Value) -> String {
+    match v {
+        Value::Null => "None".into(),
+        Value::Bool(b) => {
+            if *b {
+                "True".into()
+            } else {
+                "False".into()
+            }
+        }
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => i.to_string(),
+            None => format!("{:?}", n.as_f64()),
+        },
+        Value::String(s) => py_str_repr(s),
+        Value::Array(a) => format!("[{}]", a.iter().map(py_repr).collect::<Vec<_>>().join(", ")),
+        Value::Object(m) => {
+            format!(
+                "{{{}}}",
+                m.iter()
+                    .map(|(k, v)| format!("{}: {}", py_str_repr(k), py_repr(v)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
+    }
 }

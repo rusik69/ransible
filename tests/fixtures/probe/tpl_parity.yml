@@ -1,0 +1,342 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    # jinja2 (real ansible) keeps backslashes in string literals raw, while
+    # minijinja processes escape sequences; escape-sensitive inputs therefore
+    # come from YAML vars (YAML double-quote escapes are processed identically
+    # by both engines' YAML parsers) so the template layer sees identical strings.
+    json_in: "{\"a\": 1}"
+    yaml_in: "a: 1\n---\nb: 2"
+    win_in: "a\\b\\c"
+    drive_in: "C:\\a"
+  tasks:
+    # --- template engine parity: filters not otherwise covered by probes ---
+    - debug:
+        msg: '{{ (-5 | abs) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ([1,2,3,4] | batch(2)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("abc" | comment) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ([1,2,2,3] | count) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (undefined_zz | d("fallback")) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({"b":1,"a":2} | dictsort) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("<b>" | e) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("<b>" | escape) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("no_tilde_here" | expanduser) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("$NOPE_ZZ_VAR/x" | expandvars) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/no/such/dir/*.zz" | fileglob) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (1234 | filesizeformat) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("%s-%d" | format("a", 1)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (json_in | from_json) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (yaml_in | from_yaml_all) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({"a": 1} | items) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (["a","b"] | join("-")) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (100 | log) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("plain" | mask_secrets) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("abc" | md5) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (2 | pow(10)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({"a": 1} | pprint) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/nonexistent_zz/rel/no_such_rel_zz" | realpath) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("abc123" | regex_search("(\d+)")) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("plain" | register_secret) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ([1,2,3] | reverse) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (8 | root) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (3.14159 | round(2)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("<b>" | safe) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ([1,2,3,4] | slice(2)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (0 | strftime("%Y")) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("<b>x</b>" | striptags) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({"a": 1} | tojson) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("abcdef" | truncate(3)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("see http://x.zz now" | urlize) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("http://a.b/c?d=1" | urlsplit("query")) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (win_in | win_dirname) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (drive_in | win_splitdrive) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("one two three" | wordcount) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("aaa bbb ccc" | wordwrap(7)) | to_json }}'
+      ignore_errors: true
+    # --- template engine parity: extra pprint/urlize/realpath shapes ---
+    - debug:
+        msg: '{{ ({"b": 1, "a": [2, {"z": 1}]} | pprint) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("see http://example.com/x. and www.example.com and a@b.com." | urlize) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/nonexistent_zz/dir/./foo/../bar" | realpath) | to_json }}'
+      ignore_errors: true
+    # --- template engine parity: tests not otherwise covered by probes ---
+    - debug:
+        msg: '{{ (true is boolean) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("x" is callable) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({"changed": true} is changed) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (1 is eq(1)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (1 is equalto(1)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("&lt;b&gt;" is escaped) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({"failed": true} is failed) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({"failed": true} is failure) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (false is false) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("" is falsy) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("x" is filter) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({"finished": 1} is finished) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (1.5 is float) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (2 is ge(1)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (2 is greaterthan(1)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (2 is gt(1)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (1 is integer) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/tmp/x" is is_abs) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/tmp" is is_dir) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/etc/hosts" is is_file) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/nonexistent_zz_link" is is_link) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/" is is_mount) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/etc/hosts" is is_same_file("/etc/hosts")) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("nan" | float is isnan) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ([1,2] is issubset([1,2,3])) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ([1,2,3] is issuperset([1,2])) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (1 is le(2)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (1 is lessthan(2)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/nonexistent_zz_link" is link) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/nonexistent_zz_link" is link_exists) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("ABC" is lower) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (1 is lt(2)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({} is mapping) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/" is mount) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("nan" | float is nan) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (1 is ne(2)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (none is none) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (1 is number) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (3 is odd) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/etc/hosts" is same_file("/etc/hosts")) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (1 is sameas(1)) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ([1] is sequence) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({"skipped": true} is skipped) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({} is started) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({} is succeeded) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({} is success) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("x" is test) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ({} is timedout) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (true is true) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("x" is truthy) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ (undefined_zz is undefined) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("abc" is upper) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("abc" is vault_encrypted) | to_json }}'
+      ignore_errors: true
+    - debug:
+        msg: '{{ ("/etc/hosts" is vaulted_file) | to_json }}'
+      ignore_errors: true
+    # --- module parity: file mode int (raw mask) vs str (octal) ---
+    - file:
+        path: /tmp/ransible-tpl-parity-mode-int
+        state: directory
+        mode: 640
+    - stat:
+        path: /tmp/ransible-tpl-parity-mode-int
+      register: st_mode_int
+    - debug:
+        msg: '{{ (st_mode_int.stat.mode) | to_json }}'
+      ignore_errors: true
+    - file:
+        path: /tmp/ransible-tpl-parity-mode-str
+        state: directory
+        mode: "640"
+    - stat:
+        path: /tmp/ransible-tpl-parity-mode-str
+      register: st_mode_str
+    - debug:
+        msg: '{{ (st_mode_str.stat.mode) | to_json }}'
+      ignore_errors: true
+    # normalise before cleanup: a 0o1200 dir is --w------T, rmtree cannot traverse it
+    - file:
+        path: /tmp/ransible-tpl-parity-mode-int
+        state: directory
+        mode: "0700"
+    - file:
+        path: /tmp/ransible-tpl-parity-mode-str
+        state: directory
+        mode: "0700"
+    - file:
+        path: /tmp/ransible-tpl-parity-mode-int
+        state: absent
+    - file:
+        path: /tmp/ransible-tpl-parity-mode-str
+        state: absent

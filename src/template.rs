@@ -474,11 +474,7 @@ impl Templar {
                 _ => s,
             }
         });
-        env.add_filter("realpath", |s: String| {
-            std::fs::canonicalize(&s)
-                .map(|p| p.display().to_string())
-                .unwrap_or(s)
-        });
+        env.add_filter("realpath", |s: String| python_realpath(&s));
         env.add_filter("type_debug", |v: MValue| {
             match to_json_val(&v) {
                 Value::Null => "NoneType",
@@ -1182,4 +1178,63 @@ pub fn shell_quote(s: &str) -> String {
     } else {
         format!("'{}'", s.replace('\'', "'\"'\"'"))
     }
+}
+
+/// python `os.path.realpath` parity for the `realpath` filter: absolutise against the cwd,
+/// resolve symlinks component-wise, collapse `.`/`..` — works for non-existent paths too
+/// (`std::fs::canonicalize` requires the path to exist, python does not).
+fn python_realpath(p: &str) -> String {
+    let abs = if p.starts_with('/') {
+        p.to_string()
+    } else {
+        match std::env::current_dir() {
+            Ok(cwd) => format!("{}/{}", cwd.display(), p),
+            Err(_) => p.to_string(),
+        }
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut queue: std::collections::VecDeque<String> = abs
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    let mut guard = 0usize;
+    while let Some(comp) = queue.pop_front() {
+        guard += 1;
+        if guard > 100 {
+            break; // symlink loop safety, like ELOOP-bounded python resolution
+        }
+        if comp == ".." {
+            out.pop();
+            continue;
+        }
+        if comp == "." {
+            continue;
+        }
+        let cand = {
+            let mut c = std::path::PathBuf::from("/");
+            for part in &out {
+                c.push(part);
+            }
+            c.push(&comp);
+            c
+        };
+        let is_link = std::fs::symlink_metadata(&cand)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        if is_link && let Ok(target) = std::fs::read_link(&cand) {
+            let ts = target.display().to_string();
+            // a symlink component is replaced by its target's components; relative targets
+            // are resolved against the directory holding the link (the queue position)
+            for c in ts.split('/').filter(|s| !s.is_empty() && *s != ".").rev() {
+                queue.push_front(c.to_string());
+            }
+            continue;
+        }
+        out.push(comp);
+    }
+    if out.is_empty() {
+        return "/".into();
+    }
+    format!("/{}", out.join("/"))
 }

@@ -213,6 +213,51 @@ ansible-core 2.22.1 sources (`ansible-doc -s` + module code), one option at a ti
 - Tracked gaps deferred to follow-up workstreams (see `PLAN.md` workstream D): BusyBox
   `user` support (Alpine targets), macOS `setup` facts key parity.
 
+### Workstream E: template engine audit (2026-12-06)
+Measured against real ansible-core 2.22.1 (homebrew ansible 15.1.0).
+
+Parity matrix (name level): all 124 builtin filters, 82 tests and 25 lookups that
+`ansible-doc -l` lists exist by name in ransible; unknown names fail loudly, so the scan
+is meaningful. Semantic audit of every previously-uncovered filter/test (44 filters,
+52 tests) against real ansible found these gaps, all now fixed and covered by the
+`tpl_parity` probe fixture:
+
+- `pprint`: was minijinja's builtin (trailing commas, multi-line); now python
+  `pprint.pformat` parity (sorted dict keys, single line, python repr semantics).
+  Limitation: python's width-80 wrapping is not replicated (single line only).
+- `realpath`: was `std::fs::canonicalize` (required the path to exist); now python
+  `os.path.realpath` semantics (absolutise against cwd, resolve symlinks
+  component-wise, collapse `.`/`..`, works for non-existent paths).
+- `urlize`: was an identity no-op; now markupsafe/jinja2 parity (html-escape text,
+  wrap URL-ish tokens in anchors, `www.` gains an `https://` href, bare emails become
+  `mailto:` anchors, trailing punctuation stays outside the link).
+- `file`/`stat` mode: an *int* `mode:` is the raw permission mask (python parity:
+  `mode: 640` decimal == 0o1200 → `--w------T` + sticky); a *str* mode is parsed as
+  octal/symbolic (`mode: "640"` → 0o640). Previously ransible parsed everything as
+  octal-ish text.
+- stat mode special bits on macOS: BSD `stat -f %Lp` drops setuid/setgid/sticky, so
+  stat/file results under-reported modes and the file module was non-idempotent for
+  special-bit modes; BSD branches now use `%p` (full mode incl. type bits) masked to
+  0o7777 (`norm_mode`), matching python's `stat.S_IMODE`.
+- `started`/`finished` tests: real ansible returns True when the key is absent
+  (non-async result); ransible now matches (minijinja `get_attr` yields
+  `Ok(Undefined)` rather than an error for missing keys).
+
+Documented divergences (deliberately not fixed):
+
+- `attr` filter: real ansible does python `getattr` (errors on dicts); ransible's
+  minijinja `attr` accesses keys. Obscure filter, python-object oriented.
+- `extract` filter: listed by `ansible-doc -l` but errors on every input tried —
+  broken in real ansible; not implemented.
+- String-literal escapes: jinja2 keeps backslashes in string literals raw
+  (`"a\\b"` is 4 chars), minijinja processes escape sequences (3 chars). Templates
+  that rely on jinja-level escapes behave differently; YAML-level escapes
+  (double-quoted scalars) are processed identically by both. Probe fixtures feed
+  escape-sensitive inputs via YAML vars to stay comparable.
+- Lenient-input class for result tests: some real-ansible tests error on unexpected
+  input types (e.g. `is_abs` on an int raises); ransible is lenient and returns a
+  boolean instead.
+
 ### Workstream F: CLI/config (2026-12-06)
 - `config dump` now matches `ansible-config dump` byte-for-byte for every option ransible
   honours (verified by the `config_dump_matches_ansible` integration test against the real
