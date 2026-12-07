@@ -1,0 +1,21 @@
+# gitleaks config (used by the Security workflow's gitleaks-action and by
+# local `gitleaks git` runs). Extends the default ruleset and allowlists the
+# known false positives below. Keep entries precise: each one documents why
+# the match is not a secret.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "generic-api-key false positives in ransible source"
+regexTarget = "match"
+regexes = [
+  # src/modules/facts.rs: a Rust string comparison against the ansible fact
+  # name, e.g. `if key == "default_ipv4" {`. The word "key" next to a
+  # quoted identifier trips generic-api-key's regex; it is not a credential.
+  '''key == "default_ipv4"''',
+  # src/modules/net.rs: a descriptive comment documenting the gssapi option
+  # ("use_gssapi: Kerberos/SPNEGO negotiation with the ambient ticket").
+  # "use_gssapi: Kerberos" looks like `key: value` to the regex.
+  '''use_gssapi: Kerberos/SPNEGO''',
+]
