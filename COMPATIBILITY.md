@@ -420,3 +420,18 @@ Verification: integration test
 `setup_facts_keyset_matches_ansible_on_macos` (tests/integration.rs) compares the
 `ansible_facts` key sets of both engines on macOS (skips off macOS or when real
 ansible is absent); e2e case `facts-keys` (ubuntu containers) still passes.
+
+### Workstream J: facts residue (2026-12-07)
+
+- `machine_id` now follows real's platform.py exactly: dbus file first, then
+  /etc/machine-id, key omitted when neither file has content (alpine parity,
+  verified differentially vs real ansible 2.22.1).
+- `loadavg` now comes from `os.getloadavg()` on every platform (real's
+  LoadAvgFactCollector), giving full double precision on Linux and Darwin
+  instead of the 2-decimal /proc and sysctl views. Verified identical values
+  on macOS and alpine.
+- `selinux` facts now mirror real's SelinuxFactCollector via the same ctypes
+  call sequence as its compat shim, adding the `type` key and int `policyvers`
+  on selinux-enabled systems. The enabled branch is unverified (no SELinux
+  host available); the library-missing branch is verified on macOS/alpine and
+  the disabled branch on ubuntu (e2e facts-keys).

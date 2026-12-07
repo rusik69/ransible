@@ -274,3 +274,29 @@ Known divergences (documented, not chased):
 - `selinux` on selinux-enabled systems: real adds a `type` key (policy type from
   the selinux library); ransible's enabled branch has status/mode/config_mode/
   policyvers only. Needs the library to mirror; candidate follow-up.
+
+## J. Facts residue: machine_id / loadavg precision / selinux.type — done (2026-12-07)
+
+Closed the three tracked fact divergences from workstreams D/I:
+- `machine_id`: GATHER now probes `/var/lib/dbus/machine-id` then
+  `/etc/machine-id` (real's platform.py `get_file_content(dbus) or
+  get_file_content(etc)`), and the key is emitted only when the content is
+  non-empty — alpine (neither file) now omits it exactly like real. Verified
+  differentially against real ansible 2.22.1 on the alpine probe container.
+- `loadavg`: real's LoadAvgFactCollector uses `os.getloadavg()` on every
+  platform (full double precision). GATHER now probes it via python on both
+  Linux and Darwin (replacing the 2-decimal `/proc/loadavg` / `sysctl
+  vm.loadavg` views). Verified byte-identical values on macOS and alpine.
+- `selinux`: the GATHER probe now mirrors real's compat/selinux.py shim exactly
+  — CDLL('libselinux.so.1', use_errno=True) + presence check of the full
+  funcmap (ImportError semantics), and calls the same C functions the real
+  SelinuxFactCollector calls (is_selinux_enabled, security_policyvers,
+  security_getenforce, selinux_getenforcemode, selinux_getpolicytype+freecon),
+  with the collector's per-key (AttributeError, OSError) -> 'unknown' fallbacks
+  and SELINUX_MODE_DICT {1 enforcing, 0 permissive, -1 disabled}. This adds the
+  previously-missing `type` key and makes policyvers an int (as real emits).
+  Verified: ubuntu e2e facts-keys passes (lib present, selinux disabled);
+  macOS/alpine report 'Missing selinux Python library' as real does. The
+  selinux-ENABLED branch (type/policyvers/config_mode/mode values) cannot be
+  verified without an SELinux host — the ctypes call sequence mirrors the real
+  shim 1:1, but treat it as unverified until such a host is available.

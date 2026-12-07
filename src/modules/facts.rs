@@ -11,10 +11,17 @@ sec fqdn; hostname -f 2>/dev/null || hostname
 sec id; id -un; id -u; id -g; id -gn; id -ru; id -rg; echo "$HOME"; echo "$SHELL"; getent passwd "$(id -un)" | cut -d: -f5 | cut -d, -f1
 sec osrelease; cat /etc/os-release 2>/dev/null
 sec lsbrelease; lsb_release -a 2>/dev/null; echo ---; cat /etc/lsb-release 2>/dev/null
-sec machineid; cat /etc/machine-id 2>/dev/null
+sec machineid_dbus; cat /var/lib/dbus/machine-id 2>/dev/null
+sec machineid_etc; cat /etc/machine-id 2>/dev/null
 sec cmdline; cat /proc/cmdline 2>/dev/null
 sec meminfo; cat /proc/meminfo 2>/dev/null
-sec loadavg; cat /proc/loadavg 2>/dev/null
+sec getloadavg; python3 -c '
+import os
+try:
+    print("\n".join(str(x) for x in os.getloadavg()))
+except OSError:
+    pass
+' 2>/dev/null
 sec uptime; cut -d' ' -f1 /proc/uptime 2>/dev/null
 sec cpuinfo; cat /proc/cpuinfo 2>/dev/null
 sec nproc; nproc 2>/dev/null
@@ -26,7 +33,39 @@ sec hostnqn; cat /etc/nvme/hostnqn 2>/dev/null
 sec iqn; grep -h '^InitiatorName=' /etc/iscsi/initiatorname.iscsi 2>/dev/null
 sec chroot; if [ "$(stat -c %d:%i / 2>/dev/null)" = "$(stat -c %d:%i /proc/1/root/. 2>/dev/null)" ]; then echo false; else echo true; fi
 sec apparmor; [ -d /sys/kernel/security/apparmor ] && echo enabled || echo disabled
-sec selinux; getenforce 2>/dev/null; cat /sys/fs/selinux/policyvers 2>/dev/null; python3 -c 'import ctypes; ctypes.CDLL("libselinux.so.1")' 2>/dev/null && echo libok
+sec selinux; python3 -c '
+import ctypes
+try:
+    lib = ctypes.CDLL("libselinux.so.1", use_errno=True)
+    missing = [n for n in ("is_selinux_enabled", "is_selinux_mls_enabled", "lgetfilecon_raw", "matchpathcon", "security_policyvers", "selinux_getenforcemode", "security_getenforce", "lsetfilecon", "selinux_getpolicytype") if not hasattr(lib, n)]
+    if missing:
+        raise ImportError(missing)
+except Exception:
+    print("lib=0")
+else:
+    print("lib=1")
+    def probe(name, fmt):
+        try:
+            print(fmt % getattr(lib, name)())
+        except (AttributeError, OSError):
+            print(name + "=err")
+    probe("is_selinux_enabled", "enabled=%d")
+    probe("security_policyvers", "policyvers=%d")
+    probe("security_getenforce", "enforce=%d")
+    try:
+        mode = ctypes.c_int()
+        rc = lib.selinux_getenforcemode(ctypes.byref(mode))
+        print("configmode_rc=%d configmode=%d" % (rc, mode.value))
+    except (AttributeError, OSError):
+        print("configmode=err")
+    try:
+        con = ctypes.c_char_p()
+        rc = lib.selinux_getpolicytype(ctypes.byref(con))
+        print("policytype_rc=%d policytype=%s" % (rc, con.value.decode() if con.value else ""))
+        lib.freecon(con)
+    except (AttributeError, OSError):
+        print("policytype=err")
+' 2>/dev/null
 sec date; date '+%Y|%m|%d|%H|%M|%S|%s|%Z|%z|%A|%u|%V|%j|%y'; date -u '+%Y%m%dT%H%M%SZ|%Y-%m-%dT%H:%M:%SZ'
 sec capsh; command -v capsh >/dev/null 2>&1 && capsh --print 2>/dev/null
 sec virt; systemd-detect-virt 2>/dev/null; systemd-detect-virt --container 2>/dev/null; systemd-detect-virt --vm 2>/dev/null; [ -f /.dockerenv ] && echo dockerenv; [ -f /run/.containerenv ] && echo containerenv; grep -qa 'container=' /proc/1/environ 2>/dev/null && tr '\0' '\n' </proc/1/environ | sed -n 's/^container=//p'
@@ -50,7 +89,7 @@ if [ "$(uname)" = Darwin ]; then
   sec ifconfig; ifconfig -a 2>/dev/null
   sec route4; route -n get default 2>/dev/null
   sec route6; route -n get -inet6 default 2>/dev/null
-  sec darwinsysctl; for k in hw.model kern.osversion kern.osrevision hw.memsize hw.pagesize hw.ncpu hw.physicalcpu hw.logicalcpu machdep.cpu.brand_string machdep.cpu.core_count vm.loadavg kern.boottime; do printf '%s=%s\n' "$k" "$(sysctl -n "$k" 2>/dev/null)"; done
+  sec darwinsysctl; for k in hw.model kern.osversion kern.osrevision hw.memsize hw.pagesize hw.ncpu hw.physicalcpu hw.logicalcpu machdep.cpu.brand_string machdep.cpu.core_count kern.boottime; do printf '%s=%s\n' "$k" "$(sysctl -n "$k" 2>/dev/null)"; done
   sec vmstat; vm_stat 2>/dev/null
   sec swvers; sw_vers -productVersion 2>/dev/null
   sec usergecos; dscacheutil -q user -a name "$(id -un)" 2>/dev/null | sed -n 's/^gecos: //p' | head -1
@@ -328,7 +367,18 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         put("lsb", Value::Object(lsb));
     }
     if !darwin {
-        put("machine_id", first("machineid").into());
+        // real's platform.py: machine_id = get_file_content("/var/lib/dbus/machine-id")
+        // or get_file_content("/etc/machine-id"); the key is only set when the
+        // content is non-empty (so alpine, which has neither file, omits it).
+        let dbus = sec("machineid_dbus");
+        let etc = sec("machineid_etc");
+        let mid = dbus
+            .first()
+            .filter(|s| !s.is_empty())
+            .or_else(|| etc.first().filter(|s| !s.is_empty()));
+        if let Some(m) = mid {
+            put("machine_id", m.clone().into());
+        }
     }
     // kernel command line
     if !darwin {
@@ -399,17 +449,20 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         );
     }
     // loadavg / uptime
-    if darwin {
-        // real uses os.getloadavg(); sysctl vm.loadavg carries the same keys at
-        // two-decimal precision (key parity is the contract, values may differ slightly)
-        let l: Vec<f64> = sk("vm.loadavg")
-            .split_whitespace()
-            .filter_map(|x| x.parse().ok())
+    // real's loadavg collector uses os.getloadavg() on every platform (full
+    // double precision — not the 2-decimal /proc/loadavg or sysctl view), so the
+    // GATHER script probes it via python on both platforms.
+    {
+        let l: Vec<f64> = sec("getloadavg")
+            .iter()
+            .filter_map(|x| x.trim().parse().ok())
             .take(3)
             .collect();
         if l.len() == 3 {
             put("loadavg", json!({"1m": l[0], "5m": l[1], "15m": l[2]}));
         }
+    }
+    if darwin {
         // kern.boottime prints "{ sec = N, usec = ... }"; real unpacks the binary form
         let boot: Option<i64> = sk("kern.boottime")
             .split_once("sec = ")
@@ -427,14 +480,6 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             .unwrap_or(Value::Null),
         );
     } else {
-        let l: Vec<f64> = first("loadavg")
-            .split_whitespace()
-            .take(3)
-            .filter_map(|x| x.parse().ok())
-            .collect();
-        if l.len() == 3 {
-            put("loadavg", json!({"1m": l[0], "5m": l[1], "15m": l[2]}));
-        }
         put(
             "uptime_seconds",
             first("uptime")
@@ -677,28 +722,61 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
     put("apparmor", json!({"status": first("apparmor")}));
     {
         let se = sec("selinux");
-        // real's HAVE_SELINUX is the loadability of libselinux.so.1 (its compat shim
-        // CDLLs it); when the library is absent (macOS, alpine) real reports only
-        // the status message, and selinux_python_present is false
-        let libok = se.iter().any(|l| l == "libok");
-        let mode = se.first().cloned().unwrap_or_default();
-        let enabled = matches!(mode.as_str(), "Enforcing" | "Permissive");
+        // Mirror real's SelinuxFactCollector exactly: HAVE_SELINUX is the
+        // loadability of libselinux.so.1 *and* the presence of its full funcmap
+        // (compat/selinux.py raises ImportError otherwise). The GATHER probe
+        // calls the same C functions the collector calls and reports each result
+        // or `=err` on (AttributeError, OSError), matching the per-key
+        // try/except of the collector.
+        let find = |p: &str| se.iter().find_map(|l| l.strip_prefix(p));
+        let libok = find("lib=").map(|v| v == "1").unwrap_or(false);
         let mut m = Map::new();
         if !libok {
             m.insert("status".into(), "Missing selinux Python library".into());
         } else {
-            m.insert(
-                "status".into(),
-                if enabled { "enabled" } else { "disabled" }.into(),
-            );
-        }
-        if libok && enabled {
-            m.insert("mode".into(), mode.to_lowercase().into());
-            m.insert("config_mode".into(), mode.to_lowercase().into());
-            m.insert(
-                "policyvers".into(),
-                se.get(1).cloned().unwrap_or_default().into(),
-            );
+            let int_of = |p: &str| find(p).and_then(|v| v.trim().parse::<i64>().ok());
+            let mode_dict = |v: i64| match v {
+                1 => Value::from("enforcing"),
+                0 => Value::from("permissive"),
+                -1 => Value::from("disabled"),
+                _ => Value::from("unknown"),
+            };
+            if int_of("enabled=").unwrap_or(0) != 1 {
+                m.insert("status".into(), "disabled".into());
+            } else {
+                m.insert("status".into(), "enabled".into());
+                // policyvers: real catches (AttributeError, OSError) -> 'unknown'
+                m.insert(
+                    "policyvers".into(),
+                    int_of("policyvers=")
+                        .map(Value::from)
+                        .unwrap_or_else(|| Value::from("unknown")),
+                );
+                // config_mode: real maps the rc of selinux_getenforcemode
+                let cfg = match (int_of("configmode_rc="), int_of("configmode=")) {
+                    (Some(0), Some(v)) => mode_dict(v),
+                    _ => Value::from("unknown"),
+                };
+                m.insert("config_mode".into(), cfg);
+                // mode: real maps security_getenforce() through the same dict
+                m.insert(
+                    "mode".into(),
+                    int_of("enforce=")
+                        .map(mode_dict)
+                        .unwrap_or_else(|| Value::from("unknown")),
+                );
+                // type: real's selinux_getpolicytype wrapper raises OSError on
+                // rc<0 (restype=_check_rc), which the collector maps to 'unknown'
+                let ty = match int_of("policytype_rc=") {
+                    Some(0) => find("policytype_rc=")
+                        .and_then(|rest| rest.split_once("policytype=").map(|(_, t)| t))
+                        .filter(|t| !t.is_empty())
+                        .map(Value::from)
+                        .unwrap_or_else(|| Value::from("unknown")),
+                    _ => Value::from("unknown"),
+                };
+                m.insert("type".into(), ty);
+            }
         }
         put("selinux", Value::Object(m));
         put("selinux_python_present", libok.into());
