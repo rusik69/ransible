@@ -1,6 +1,7 @@
 //! Runner: play.
 #![allow(unused_imports)]
 use super::*;
+use std::io::IsTerminal as _;
 
 impl Runner {
     /// The `groups` magic variable from the current inventory.
@@ -162,7 +163,7 @@ impl Runner {
         Ok(())
     }
 
-    pub fn run_play(&self, play: &Play) -> Result<bool> {
+    pub fn run_play(&self, play: &mut Play) -> Result<bool> {
         let mut names = self.inv.read().unwrap().select(&play.hosts);
         if let Some(l) = &self.opts.limit {
             let lim = self.inv.read().unwrap().select(l);
@@ -293,6 +294,14 @@ impl Runner {
             }
             return Ok(true);
         }
+        // vars_prompt: real (executor/playbook_executor.py) templates the entries
+        // with play-scope vars, prompts once per play for every name not provided
+        // via -e (extra vars), and stores the results in play.vars — before the
+        // PLAY banner, even when no hosts matched.
+        let mut prompted_unsafe: BTreeSet<String> = Default::default();
+        if !play.vars_prompt.is_empty() {
+            self.prompt_vars(play, &mut prompted_unsafe)?;
+        }
         self.banner("PLAY", &play.name);
         if names.is_empty() {
             self.msg("skipping: no hosts matched");
@@ -316,7 +325,7 @@ impl Runner {
                 layer: Map::new(),
                 params: Map::new(),
                 dynv: Map::new(),
-                unsafe_keys: Default::default(),
+                unsafe_keys: prompted_unsafe.clone(),
                 failed: false,
                 ended: false,
                 notified: BTreeSet::new(),
@@ -328,7 +337,7 @@ impl Runner {
             }
             // vars_files
             let env = TaskEnv {
-                play,
+                play: &*play,
                 hostvars: None,
                 groups: &groups,
                 play_hosts: &play_hosts,
@@ -361,7 +370,7 @@ impl Runner {
         }
         drop(inv);
         let mut ps = PlayState {
-            play,
+            play: &*play,
             hosts,
             handlers,
             groups,
@@ -428,6 +437,7 @@ impl Runner {
             );
             if play.strategy_free && batch.len() > 1 {
                 // free strategy: every host runs the whole play independently, at its own pace
+                let play_ref: &Play = play;
                 let results: Vec<(usize, Host, Result<()>)> = std::thread::scope(|s| {
                     let handles: Vec<_> = batch
                         .iter()
@@ -441,7 +451,7 @@ impl Runner {
                             let (role_tasks, ov) = (&role_tasks, &ov);
                             s.spawn(move || {
                                 let mut mini = PlayState {
-                                    play,
+                                    play: play_ref,
                                     hosts: vec![host],
                                     handlers,
                                     groups,
@@ -591,5 +601,211 @@ impl Runner {
             ));
         }
         code
+    }
+
+    // ---------- vars_prompt ----------
+
+    /// Play-level `vars_prompt` parity. Real (executor/playbook_executor.py)
+    /// templates the entry structure with play-scope vars, then prompts once per
+    /// play for every name not provided via -e (extra vars only — play/inventory
+    /// vars do NOT suppress the prompt), storing results in play.vars.
+    fn prompt_vars(&self, play: &mut Play, unsafe_names: &mut BTreeSet<String>) -> Result<()> {
+        // real templates the entries with variable_manager.get_vars(play=play);
+        // ransible approximates the inventory part with the first matched host's
+        // effective vars (play vars < extra vars < inventory vars).
+        let mut scope: Vars = Map::new();
+        scope.extend(play.vars.clone());
+        scope.extend(self.opts.extra_vars.clone());
+        if let Some(first) = self
+            .inv
+            .read()
+            .unwrap()
+            .select(&play.hosts)
+            .first()
+            .cloned()
+        {
+            scope.extend(self.inv.read().unwrap().vars_for(&first));
+        }
+        let entries: Vec<Value> = play
+            .vars_prompt
+            .iter()
+            .map(|e| template_prompt_value(&self.templar, e, &scope))
+            .collect::<Result<_>>()?;
+        for entry in &entries {
+            let obj = match entry {
+                Value::Object(o) => o,
+                _ => return Err(anyhow!("vars_prompt entry must be a mapping")),
+            };
+            let vname = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("vars_prompt entry without 'name'"))?;
+            // real only skips the prompt when the name is in extra_vars (-e)
+            if self.opts.extra_vars.contains_key(vname) {
+                continue;
+            }
+            // real: prompt = var.get("prompt", vname) — an explicit null yields None
+            let prompt = if obj.contains_key("prompt") {
+                obj.get("prompt").and_then(|v| v.as_str()).map(String::from)
+            } else {
+                Some(vname.to_string())
+            };
+            let default = obj.get("default").filter(|v| !v.is_null()).map(py_str);
+            let private = bool_field(obj, "private", true)?;
+            let confirm = bool_field(obj, "confirm", false)?;
+            let encrypt = obj.get("encrypt").and_then(|v| v.as_str());
+            let salt = obj.get("salt").and_then(|v| v.as_str());
+            let unsafe_ = bool_field(obj, "unsafe", false)?;
+            let value = self.do_var_prompt(
+                vname,
+                prompt.as_deref(),
+                default,
+                private,
+                confirm,
+                encrypt,
+                salt,
+            )?;
+            if unsafe_ {
+                // real tags the value TrustedAsTemplate when unsafe is false; the
+                // ransible analogue of an untrusted value is "never re-templated"
+                unsafe_names.insert(vname.to_string());
+            }
+            play.vars.insert(vname.to_string(), Value::from(value));
+        }
+        Ok(())
+    }
+
+    /// Parity with `Display.do_var_prompt` (utils/display.py): tty detection,
+    /// prompt-message formats, confirm loop, default fallback, the to_text(None)
+    /// -> 'None' quirk, private-value secret registration and encrypt hashing.
+    #[allow(clippy::too_many_arguments)]
+    fn do_var_prompt(
+        &self,
+        vname: &str,
+        prompt: Option<&str>,
+        default: Option<String>,
+        private: bool,
+        confirm: bool,
+        encrypt: Option<&str>,
+        salt: Option<&str>,
+    ) -> Result<String> {
+        let mut result: Option<String> = None;
+        if std::io::stdin().is_terminal() {
+            let msg = match (prompt.filter(|p| !p.is_empty()), &default) {
+                (Some(p), Some(d)) => format!("{p} [{d}]: "),
+                (Some(p), None) => format!("{p}: "),
+                _ => format!("input for {vname}: "),
+            };
+            if confirm {
+                loop {
+                    let first = read_prompt(&msg, private)?;
+                    let second = read_prompt(&format!("confirm {msg}"), private)?;
+                    if first == second {
+                        result = Some(first);
+                        break;
+                    }
+                    println!("***** VALUES ENTERED DO NOT MATCH ****");
+                }
+            } else {
+                result = Some(read_prompt(&msg, private)?);
+            }
+        } else {
+            // real: self.warning(...) — Display.warning dedupes identical
+            // warnings process-wide
+            static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+            if ONCE.set(()).is_ok() {
+                eprintln!("[WARNING]: Not prompting as we are not in interactive mode");
+            }
+        }
+        // real: if not result and default is not None: result = default
+        let result = if result.as_deref().unwrap_or("").is_empty() && default.is_some() {
+            default
+        } else {
+            result
+        };
+        // to_text(result): None -> the string 'None' (ansible quirk), str -> itself
+        let result_str = result.clone().unwrap_or_else(|| "None".to_string());
+        // real: if private and result: register_secret(result_str)
+        if private && result.as_deref().is_some_and(|r| !r.is_empty()) {
+            crate::secrets::register_secret(&result_str);
+        }
+        let mut final_str = result_str;
+        if let Some(enc) = encrypt {
+            // real: do_encrypt(result_str, encrypt, salt_size=..., salt=...);
+            // salt_size only affects random-salt generation (unobservable)
+            final_str = crate::filters2::password_hash(&final_str, enc, salt, None)
+                .map_err(|e| anyhow!("{e}"))?;
+        }
+        Ok(final_str)
+    }
+}
+
+/// python input(msg): prompt on stdout (no newline), read one line; EOF yields ''.
+/// private prompts go through rpassword (getpass analogue, same choice as --ask-pass).
+fn read_prompt(msg: &str, private: bool) -> Result<String> {
+    if private {
+        rpassword::prompt_password(msg).map_err(|e| anyhow!("{e}"))
+    } else {
+        use std::io::{BufRead, Write};
+        print!("{msg}");
+        std::io::stdout().flush().ok();
+        let mut line = String::new();
+        let n = std::io::stdin().lock().read_line(&mut line)?;
+        if n == 0 {
+            Ok(String::new())
+        } else {
+            Ok(line.strip_suffix('\n').unwrap_or(&line).to_string())
+        }
+    }
+}
+
+/// real's `boolean()` (module_utils/parsing/convert_bool.py): fail loudly on
+/// non-boolean values.
+fn bool_field(obj: &Map<String, Value>, key: &str, dflt: bool) -> Result<bool> {
+    match obj.get(key) {
+        None => Ok(dflt),
+        Some(v) => loose_bool(v).ok_or_else(|| {
+            anyhow!(
+                "The value '{}' is not a valid boolean. Valid booleans include: 'true', 'yes', '1', 'false', 'no', '0'",
+                py_str(v)
+            )
+        }),
+    }
+}
+
+/// to_text() for arbitrary YAML scalars (str as-is, bools True/False, ...
+fn py_str(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => {
+            if *b {
+                "True".into()
+            } else {
+                "False".into()
+            }
+        }
+        Value::Number(n) => n.to_string(),
+        Value::Null => "None".into(),
+        other => other.to_string(),
+    }
+}
+
+/// recursive template of every string in a vars_prompt entry structure
+fn template_prompt_value(t: &Templar, v: &Value, scope: &Vars) -> Result<Value> {
+    match v {
+        Value::String(s) => Ok(Value::from(t.render_string(s, scope)?)),
+        Value::Array(a) => a
+            .iter()
+            .map(|x| template_prompt_value(t, x, scope))
+            .collect::<Result<Vec<_>>>()
+            .map(Value::Array),
+        Value::Object(o) => {
+            let mut out = Map::new();
+            for (k, x) in o {
+                out.insert(k.clone(), template_prompt_value(t, x, scope)?);
+            }
+            Ok(Value::Object(out))
+        }
+        other => Ok(other.clone()),
     }
 }

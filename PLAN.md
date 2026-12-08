@@ -300,3 +300,44 @@ Closed the three tracked fact divergences from workstreams D/I:
   selinux-ENABLED branch (type/policyvers/config_mode/mode values) cannot be
   verified without an SELinux host — the ctypes call sequence mirrors the real
   shim 1:1, but treat it as unverified until such a host is available.
+
+## K. vars_prompt + _SECRETS_INPUT_FILES + no_log residue — done (2026-12-07)
+
+- `vars_prompt` (play-level): implemented with `Display.do_var_prompt` parity —
+  entry structures are templated with play-scope vars first (real does
+  `templar.template(play.vars_prompt)`), the prompt is skipped only for names
+  provided via -e (extra vars; play/inventory vars do NOT suppress it), prompt
+  message formats match (`{prompt} [{default}]: ` / `{prompt}: ` /
+  `input for {vname}: `), private prompts read hidden (rpassword = getpass
+  analogue, same choice as --ask-pass), `confirm` loops with
+  `***** VALUES ENTERED DO NOT MATCH ****`, empty input falls back to `default`,
+  and the `to_text(None) -> 'None'` quirk is mirrored (non-interactive stdin
+  yields the string "None" for prompts without a default). Private non-empty
+  values are registered in the secret registry (masked as $REDACTED$ everywhere,
+  verified). `encrypt` hashes via the same native implementation as the
+  `password_hash` filter; `unsafe: true` maps to ransible's never-re-templated
+  variable mechanism. Non-interactive stdin prints the deduplicated
+  `[WARNING]: Not prompting as we are not in interactive mode` (real's
+  Display.warning dedupes process-wide). Probe fixture `vars_prompt` frozen
+  against real 2.22.1; freeze.sh now redirects stdin from /dev/null so prompts
+  can never hang a freeze.
+- `_SECRETS_INPUT_FILES` / `_ANSIBLE_SECRETS_INPUT_FILES`: implemented with
+  pathlist resolution parity ({{CWD}}, ~, $VAR/${VAR} expansion, relative ->
+  absolute against the physical cwd), executable input files are run (stdout
+  parsed, stderr passed through), validation mirrors `_secret_input.py`
+  (mapping-only, version must be int 1 — bool rejected, secrets must be a
+  sequence of strings; error message bodies identical), and every value is
+  registered for masking. The `ansible-config dump` line matches byte-for-byte
+  (including the resolved pathlist repr) and appears in the
+  `config_dump_matches_ansible` test. Unit tests cover resolution + parsing.
+- no_log option values (2.22 keeps real values in results): probed — the only
+  non-root no_log option (copy.content) produces identical results on both
+  engines (no invocation key in 2.22); the root-only ones (user.password,
+  yum_repository.password, uri.url_password, debconf, subversion) are exercised
+  by the workstream-H BusyBox differential test (user/chpasswd as root), which
+  passes. No code change needed.
+- Environment-dependent encrypt divergences (documented, not chased): this
+  machine's passlib 1.9.0 lacks sha512/md5 (real errors, ransible hashes
+  natively) and real's passlib rejects a 9-char bcrypt salt
+  ("source length must != 1 mod 4") that ransible accepts. These stem from the
+  target's crypt/passlib availability, not from semantics.

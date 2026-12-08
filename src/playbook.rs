@@ -124,6 +124,9 @@ pub struct Play {
     pub kw: Map<String, Value>,
     pub dir: PathBuf,
     pub strategy_free: bool,
+    /// play-level `vars_prompt` entries (list of maps with name/prompt/private/
+    /// confirm/encrypt/salt_size/salt/default/unsafe keys)
+    pub vars_prompt: Vec<Value>,
 }
 
 #[derive(Debug, Default)]
@@ -632,6 +635,7 @@ fn parse_play(m: &Map<String, Value>, dir: &Path) -> Result<Play> {
     if let Some(g) = m.get("gather_facts").and_then(loose_bool) {
         p.gather_facts = g;
     }
+    p.vars_prompt = as_list(m.get("vars_prompt"));
     p.serial = as_list(m.get("serial"));
     p.strategy_free = m.get("strategy").and_then(|s| s.as_str()) == Some("free");
     for r in as_list(m.get("roles")) {

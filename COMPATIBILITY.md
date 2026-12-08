@@ -435,3 +435,17 @@ ansible is absent); e2e case `facts-keys` (ubuntu containers) still passes.
   on selinux-enabled systems. The enabled branch is unverified (no SELinux
   host available); the library-missing branch is verified on macOS/alpine and
   the disabled branch on ubuntu (e2e facts-keys).
+
+### Workstream K: vars_prompt + secrets input files (2026-12-07)
+
+- `vars_prompt` implemented (play-level) with do_var_prompt parity: entry
+  templating, -e-only suppression, prompt message formats, hidden private input,
+  confirm loop, default fallback, the to_text(None)->'None' quirk, private
+  secret registration, encrypt hashing, unsafe -> never-re-templated, deduped
+  non-interactive warning. Probe fixture `vars_prompt` (frozen vs real 2.22.1).
+- `_SECRETS_INPUT_FILES` implemented: pathlist resolution parity ({{CWD}}, ~,
+  env vars, relative->absolute), executable files run with stdout parsed,
+  validation error bodies identical to `_secret_input.py`, dump line matches
+  byte-for-byte, unit-tested.
+- no_log option values: probed, no observable gap (copy.content identical on
+  both engines; root-only options covered by the BusyBox parity test).

@@ -1,0 +1,18 @@
+# vars_prompt, non-interactive stdin (freeze.sh redirects /dev/null): real prints
+# one deduplicated warning and every prompted value falls back to its default
+# (or the to_text(None) -> 'None' quirk when no default is set).
+- hosts: localhost
+  gather_facts: false
+  vars_prompt:
+    - name: pv_plain
+      prompt: "Enter pv_plain"
+      private: false
+    - name: pv_private
+      private: true
+    - name: pv_default
+      prompt: "wp"
+      default: "dflt"
+      private: false
+  tasks:
+    - debug:
+        msg: "pv_plain=[{{ pv_plain }}] pv_private=[{{ pv_private }}] pv_default=[{{ pv_default }}]"

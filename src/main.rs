@@ -677,6 +677,11 @@ fn run() -> Result<i32> {
             }
         });
     }
+    // real registers pre-seeded secrets right after argument parsing for the
+    // ansible/ansible-playbook/ansible-console commands (cli/__init__.py)
+    if matches!(cli.cmd, Cmd::Playbook { .. } | Cmd::Adhoc { .. }) {
+        secrets::load_secret_input_files()?;
+    }
     match &cli.cmd {
         Cmd::Playbook { common, .. }
         | Cmd::Adhoc { common, .. }
@@ -908,6 +913,21 @@ fn run() -> Result<i32> {
                         "ANSIBLE_HOST_KEY_CHECKING",
                     ),
                     pybool(cfg.host_key_checking.unwrap_or(true)),
+                ),
+                // '_' sorts after the uppercase names, like the real dump; the
+                // pathlist value is shown resolved, like the real dump
+                (
+                    "_SECRETS_INPUT_FILES".into(),
+                    src(&[], "_ANSIBLE_SECRETS_INPUT_FILES"),
+                    pylist(
+                        &std::env::var("_ANSIBLE_SECRETS_INPUT_FILES")
+                            .unwrap_or_default()
+                            .split(',')
+                            .map(|s| s.trim())
+                            .filter(|s| !s.is_empty())
+                            .map(secrets::resolve_path)
+                            .collect::<Vec<String>>(),
+                    ),
                 ),
             ];
             match action.as_str() {
@@ -1349,7 +1369,7 @@ fn run() -> Result<i32> {
                 playbook: pbs[0].display().to_string(),
             });
             let mut ok = true;
-            for play in &plays {
+            for play in plays.iter_mut() {
                 if runner.abort.load(std::sync::atomic::Ordering::Relaxed) {
                     break;
                 }
@@ -1398,7 +1418,7 @@ fn run() -> Result<i32> {
                 dir: PathBuf::from("."),
                 ..Default::default()
             };
-            let play = playbook::Play {
+            let mut play = playbook::Play {
                 name: pattern.clone(),
                 hosts: pattern,
                 tasks: vec![task],
@@ -1406,7 +1426,7 @@ fn run() -> Result<i32> {
                 gather_facts: false,
                 ..Default::default()
             };
-            runner.run_play(&play)?;
+            runner.run_play(&mut play)?;
             Ok(runner.recap())
         }
         Cmd::Inventory {
