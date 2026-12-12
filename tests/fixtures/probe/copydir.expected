@@ -1,0 +1,122 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+ok: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+ok: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=x) => {
+    "msg": "r1 keys=['ansible_parsed', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] changed=True dest=/tmp/ransible-probe/copydir/cdest1/src1/f.txt state=file size=6 linksrc=- minimal_src=-"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r2 keys=['changed', 'dest', 'failed', 'src'] changed=True dest=/tmp/ransible-probe/copydir/cdest2/ state=- size=- linksrc=- minimal_src=/tmp/ransible-probe/copydir/src2"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r3 keys=['changed', 'dest', 'failed', 'src'] changed=False dest=/tmp/ransible-probe/copydir/cdest0/ state=- size=- linksrc=- minimal_src=/tmp/ransible-probe/copydir/src0"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r4 keys=['changed', 'dest', 'failed', 'src'] changed=True dest=/tmp/ransible-probe/copydir/cdest3/ state=- size=- linksrc=- minimal_src=/tmp/ransible-probe/copydir/src3"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r5 keys=['ansible_parsed', 'changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'size', 'src', 'state', 'uid'] changed=True dest=/tmp/ransible-probe/copydir/cdest5/src3/link.txt state=link size=8 linksrc=only.txt minimal_src=-"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r6 keys=['ansible_parsed', 'changed', 'dest', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] changed=True dest=/tmp/ransible-probe/copydir/cdest6/src4/sub state=directory size=- linksrc=- minimal_src=-"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r7 keys=['changed', 'dest', 'failed', 'src'] changed=True dest=/tmp/ransible-probe/copydir/cdest7/ state=- size=- linksrc=- minimal_src=/tmp/ransible-probe/copydir/src2/"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r8 keys=['ansible_parsed', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'md5sum', 'mode', 'owner', 'size', 'src', 'state', 'uid'] changed=True dest=/tmp/ransible-probe/copydir/cdest8/f.txt state=file size=6 linksrc=- minimal_src=-"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r9 keys=['changed', 'dest', 'failed', 'src'] changed=False dest=/tmp/ransible-probe/copydir/cdest2/ state=- size=- linksrc=- minimal_src=/tmp/ransible-probe/copydir/src2"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r10 keys=['changed', 'dest', 'failed', 'src'] changed=True dest=/tmp/ransible-probe/copydir/cdest10/ state=- size=- linksrc=- minimal_src=/tmp/ransible-probe/copydir/src5"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=28   changed=25   unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

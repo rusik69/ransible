@@ -449,3 +449,18 @@ ansible is absent); e2e case `facts-keys` (ubuntu containers) still passes.
   byte-for-byte, unit-tested.
 - no_log option values: probed, no observable gap (copy.content identical on
   both engines; root-only options covered by the BusyBox parity test).
+
+### Workstream L: recursive-copy result shape (2026-12-08)
+
+- `copy` of a directory now reproduces the real action plugin's shape rule
+  exactly: a source tree with exactly one regular file yields that file's module
+  result (last-module-wins `changed` quirk included); any other tree (including
+  an empty one) yields the minimal `{dest, src, changed}` shape with a
+  trailing-slash `dest` and no `ansible_parsed` key.
+- rsync trailing-slash semantics for `src`, `local_follow` symlink handling
+  (file symlinks dereferenced and counted as files, directory symlinks walked
+  with a circular guard, broken symlinks recorded as symlinks), and REAL_FILE_ARGS
+  forwarding to the directory/symlink file-module calls (owner/group/mode/
+  directory_mode now reach subdirectories and symlinks, like real).
+- Empty source dir: `changed: false`, nothing created (real parity).
+- Probe fixture `copydir` (10 cases) is byte-identical to real 2.22.1.

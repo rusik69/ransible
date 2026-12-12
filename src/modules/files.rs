@@ -620,9 +620,37 @@ pub(super) fn copy(a: &Args, ctx: &Ctx, templ: bool) -> Result<Res> {
     put_content_ex(a, ctx, &dest, &data, make_dirs, remote_src_path.as_deref())
 }
 
-/// Recursive `copy` of a directory (local or `remote_src`), Ansible semantics: a trailing
-/// slash on `src` copies the contents, otherwise the directory itself lands under `dest`.
+/// Recursive `copy` of a directory, mirroring ansible's copy action plugin:
+/// `remote_src` short-circuits to the copy module running on the target, while
+/// the local path reproduces `_walk_dirs` + the `_run` tail — where the result
+/// shape depends on the number of regular files in the source tree.
 fn copy_dir(a: &Args, ctx: &Ctx, src: &str, dest: &str, remote: bool) -> Result<Res> {
+    if remote {
+        return copy_dir_remote(a, ctx, src, dest);
+    }
+    copy_dir_local(a, ctx, src, dest)
+}
+
+/// Task-arg keys the copy action plugin forwards to its file-module calls
+/// (ansible's REAL_FILE_ARGS minus the ones each call overrides itself).
+const REAL_FILE_ARG_KEYS: &[&str] = &[
+    "mode",
+    "owner",
+    "group",
+    "seuser",
+    "serole",
+    "selevel",
+    "setype",
+    "attributes",
+    "unsafe_writes",
+    "force",
+];
+
+/// `remote_src: true` directory copy: the action plugin executes the copy
+/// module on the target directly, so the result is the module's own — a
+/// uniform `{dest, src, checksum, md5sum, state: directory, ...}` shape
+/// (verified against real ansible 2.22.1, PLAN.md workstream L).
+fn copy_dir_remote(a: &Args, ctx: &Ctx, src: &str, dest: &str) -> Result<Res> {
     let top = if src.ends_with('/') {
         dest.trim_end_matches('/').to_string()
     } else {
@@ -631,44 +659,7 @@ fn copy_dir(a: &Args, ctx: &Ctx, src: &str, dest: &str, remote: bool) -> Result<
     };
     // (relative path, is_dir)
     let mut entries: Vec<(String, bool)> = vec![];
-    // `local_follow` (default true): with false, source symlinks are recreated
-    // as symlinks instead of being dereferenced (controller-side sources only).
-    let local_follow = bo(a, "local_follow", true);
-    let mut symlinks: Vec<(String, String)> = vec![]; // (relative path, link target)
-    let local_root = if remote {
-        None
-    } else {
-        Some(find_src(ctx, "files", src)?)
-    };
-    if let Some(root) = &local_root {
-        fn walk(
-            dir: &std::path::Path,
-            rel: &str,
-            out: &mut Vec<(String, bool)>,
-            symlinks: &mut Vec<(String, String)>,
-            local_follow: bool,
-        ) -> Result<()> {
-            let mut names: Vec<_> = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
-            names.sort_by_key(|e| e.file_name());
-            for e in names {
-                let r = format!("{rel}{}", e.file_name().to_string_lossy());
-                let md = std::fs::symlink_metadata(e.path())?;
-                if md.file_type().is_symlink() && !local_follow {
-                    let tgt = std::fs::read_link(e.path())?;
-                    symlinks.push((r, tgt.to_string_lossy().into_owned()));
-                    continue;
-                }
-                if e.path().is_dir() {
-                    out.push((r.clone(), true));
-                    walk(&e.path(), &format!("{r}/"), out, symlinks, local_follow)?;
-                } else {
-                    out.push((r, false));
-                }
-            }
-            Ok(())
-        }
-        walk(root, "", &mut entries, &mut symlinks, local_follow)?;
-    } else {
+    {
         let o = ctx.conn.exec(&format!(
             "cd {} && find . -mindepth 1 \\( -type d -o -type f \\) | sort",
             q(src)
@@ -708,32 +699,12 @@ fn copy_dir(a: &Args, ctx: &Ctx, src: &str, dest: &str, remote: bool) -> Result<
             changed |= mk(&target)?;
             continue;
         }
-        let data = match &local_root {
-            Some(root) => crate::vault::read_file(&root.join(rel))?,
-            None => ctx
-                .conn
-                .get_bytes(&format!("{}/{}", src.trim_end_matches('/'), rel))?
-                .ok_or_else(|| anyhow!("remote src {src}/{rel} not found"))?,
-        };
+        let data = ctx
+            .conn
+            .get_bytes(&format!("{}/{}", src.trim_end_matches('/'), rel))?
+            .ok_or_else(|| anyhow!("remote src {src}/{rel} not found"))?;
         let r = put_content(a, ctx, &target, &data)?;
         changed |= r.get("changed").and_then(Value::as_bool).unwrap_or(false);
-    }
-    for (rel, target) in &symlinks {
-        let path = format!("{top}/{rel}");
-        let parent = path.rsplit_once('/').map_or(".", |(p, _)| p);
-        let cur = ctx
-            .conn
-            .exec(&format!("test -L {} && readlink {}", q(&path), q(&path)))?;
-        let same = cur.rc == 0 && cur.stdout.trim() == *target;
-        if !same && !ctx.check {
-            ctx.conn.exec(&format!(
-                "mkdir -p {} && ln -sfn {} {}",
-                q(parent),
-                q(target),
-                q(&path)
-            ))?;
-        }
-        changed |= !same;
     }
     let mut r = res(changed);
     // Ansible reports the requested dest on the first copy and the landing directory afterwards
@@ -745,6 +716,266 @@ fn copy_dir(a: &Args, ctx: &Ctx, src: &str, dest: &str, remote: bool) -> Result<
     add_file_facts(ctx, &mut r, shown);
     r.insert("state".into(), "directory".into());
     Ok(r)
+}
+
+/// Local recursive copy, mirroring the copy action plugin's `_walk_dirs` +
+/// `_run` tail: the source tree is split into files/directories/symlinks with
+/// rsync trailing-slash semantics, each file is transferred by the copy module
+/// (`put_content_ex`), directories and symlinks by the file module — and the
+/// result shape follows the `_run` rule: exactly one regular file in the tree
+/// yields that file's module result (the LAST module to run wins, so a
+/// directory or symlink entry can mask it, `changed` included); anything else
+/// yields the minimal `{dest, src, changed}` shape. Names are sorted per level
+/// for determinism (real uses readdir order — unobservable except which of
+/// several directory/symlink modules runs last).
+fn copy_dir_local(a: &Args, ctx: &Ctx, src: &str, dest: &str) -> Result<Res> {
+    use std::os::unix::fs::MetadataExt;
+
+    // `_find_needle('files', src)`; the user's trailing slash is preserved on
+    // the `src` reported by the minimal shape.
+    let src_trailing = src.ends_with('/');
+    let root = find_src(ctx, "files", src.trim_end_matches('/'))?;
+
+    let local_follow = bo(a, "local_follow", true);
+    let mut files: Vec<(String, String)> = vec![]; // (source path, rel path)
+    let mut directories: Vec<(String, String)> = vec![]; // (source path, rel path)
+    let mut symlinks: Vec<(String, String)> = vec![]; // (readlink target, rel path)
+    let root_md = std::fs::symlink_metadata(&root)?;
+    if root_md.file_type().is_symlink() && !local_follow {
+        // `_walk_dirs` bails out here with a single symlink entry (upstream
+        // stores a bare tuple — an upstream bug; keep the sane single reading)
+        symlinks.push((
+            std::fs::read_link(&root)?.to_string_lossy().into_owned(),
+            root.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        ));
+    } else {
+        // rel paths include the source directory name without a trailing slash
+        // on src, and are relative to its contents with one (rsync semantics)
+        let prefix = if src_trailing {
+            String::new()
+        } else {
+            match root.file_name() {
+                Some(n) => format!("{}/", n.to_string_lossy()),
+                None => String::new(),
+            }
+        };
+        // circular-directory-symlink guard, seeded with the top dir itself
+        let mut seen: Vec<(u64, u64)> = vec![];
+        if let Ok(m) = std::fs::metadata(&root) {
+            seen.push((m.dev(), m.ino()));
+        }
+        walk_local(
+            &root,
+            &prefix,
+            &mut files,
+            &mut directories,
+            &mut symlinks,
+            local_follow,
+            &mut seen,
+        )?;
+    }
+
+    // a recursive copy always treats dest as a directory (`join_path(dest, '')`)
+    let dest = if dest.ends_with('/') {
+        dest.to_string()
+    } else {
+        format!("{dest}/")
+    };
+
+    let mut accumulated = false;
+    let mut module_executed = false;
+    let mut last: Option<Res> = None;
+    let mut implicit: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+    // files loop: the copy module transfers each file; like the module's
+    // recursive-copy handling, missing parent directories are created
+    for (source, source_rel) in &files {
+        // `while (source_rel := os.path.dirname(source_rel)) != '': ...`
+        let mut d = source_rel.clone();
+        while let Some((p, _)) = d.rsplit_once('/') {
+            d = p.to_string();
+            if d.is_empty() {
+                break;
+            }
+            implicit.insert(d.clone());
+        }
+        let dest_file = format!("{dest}{source_rel}");
+        let data = crate::vault::read_file(std::path::Path::new(source))?;
+        let r = put_content_ex(a, ctx, &dest_file, &data, true, None)?;
+        if r.get("failed").and_then(Value::as_bool).unwrap_or(false) {
+            return Ok(r);
+        }
+        module_executed = true;
+        accumulated |= r.get("changed").and_then(Value::as_bool).unwrap_or(false);
+        last = Some(r);
+    }
+
+    // the action plugin forwards only the file-module-relevant task args
+    let filtered = || -> Args {
+        REAL_FILE_ARG_KEYS
+            .iter()
+            .filter_map(|k| a.get_key_value(*k).map(|(kk, v)| (kk.clone(), v.clone())))
+            .collect()
+    };
+
+    // directories loop: the file module creates the directories that the copied
+    // files did not bring in implicitly
+    for (_source, source_rel) in &directories {
+        if implicit.contains(source_rel) {
+            continue;
+        }
+        let mut fa = filtered();
+        fa.insert("path".into(), format!("{dest}{source_rel}").into());
+        fa.insert("state".into(), "directory".into());
+        fa.insert(
+            "mode".into(),
+            a.get("directory_mode").cloned().unwrap_or(Value::Null),
+        );
+        fa.insert("recurse".into(), false.into());
+        let r = file(&fa, ctx)?;
+        if r.get("failed").and_then(Value::as_bool).unwrap_or(false) {
+            return Ok(r);
+        }
+        module_executed = true;
+        accumulated |= r.get("changed").and_then(Value::as_bool).unwrap_or(false);
+        last = Some(r);
+    }
+
+    // symlinks loop: the file module recreates them; `follow` is only passed
+    // when the source tree has directories (real's non-recursive case)
+    for (target, source_rel) in &symlinks {
+        let mut fa = filtered();
+        fa.insert("path".into(), format!("{dest}{source_rel}").into());
+        fa.insert("src".into(), target.clone().into());
+        fa.insert("state".into(), "link".into());
+        fa.insert("force".into(), true.into());
+        if !directories.is_empty() {
+            fa.insert("follow".into(), false.into());
+        }
+        // the file module cannot deal with 'preserve' mode
+        if fa.get("mode").map(mode_s).as_deref() == Some("preserve") {
+            fa.remove("mode");
+        }
+        let r = file(&fa, ctx)?;
+        if r.get("failed").and_then(Value::as_bool).unwrap_or(false) {
+            return Ok(r);
+        }
+        module_executed = true;
+        accumulated |= r.get("changed").and_then(Value::as_bool).unwrap_or(false);
+        last = Some(r);
+    }
+
+    if module_executed && files.len() == 1 {
+        // `_run` tail: the last module's result IS the task result; the file
+        // module reports `path` where the copy module reports `dest`
+        let mut r = last.unwrap_or_else(|| res(false));
+        if let Some(p) = r.get("path").cloned() {
+            r.entry("dest".to_string()).or_insert(p);
+        }
+        return Ok(r);
+    }
+    // minimal shape `{dest, src, changed}` — no `ansible_parsed` (the action
+    // plugin builds it without merging a module result)
+    let mut shown_src = root.display().to_string();
+    if src_trailing && !shown_src.ends_with('/') {
+        shown_src.push('/');
+    } else if !src_trailing {
+        shown_src = shown_src.trim_end_matches('/').to_string();
+    }
+    let mut r = res(accumulated);
+    r.insert("dest".into(), dest.into());
+    r.insert("src".into(), shown_src.into());
+    r.insert(NO_PARSED_MARKER.into(), true.into());
+    Ok(r)
+}
+
+/// `_walk_dirs` equivalent for one directory level (names sorted): splits into
+/// files, directories and symlinks. Symlinks to files are dereferenced with
+/// `local_follow`; symlinks to directories are walked into (circular ones are
+/// recorded as symlinks); without `local_follow` every symlink is recorded as
+/// one. `rel_prefix` builds the rsync-style rel paths.
+fn walk_local(
+    dir: &std::path::Path,
+    rel_prefix: &str,
+    files: &mut Vec<(String, String)>,
+    directories: &mut Vec<(String, String)>,
+    symlinks: &mut Vec<(String, String)>,
+    local_follow: bool,
+    seen: &mut Vec<(u64, u64)>,
+) -> Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let mut entries: Vec<_> =
+        std::fs::read_dir(dir)?.collect::<std::result::Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let rel = format!("{rel_prefix}{name}");
+        let md = std::fs::symlink_metadata(e.path())?;
+        if md.file_type().is_symlink() {
+            match std::fs::metadata(e.path()) {
+                Ok(t) if t.is_dir() => {
+                    if local_follow {
+                        let key = (t.dev(), t.ino());
+                        if seen.contains(&key) {
+                            symlinks.push((
+                                std::fs::read_link(e.path())?.to_string_lossy().into_owned(),
+                                rel,
+                            ));
+                        } else {
+                            seen.push(key);
+                            directories.push((e.path().display().to_string(), rel.clone()));
+                            walk_local(
+                                &e.path(),
+                                &format!("{rel}/"),
+                                files,
+                                directories,
+                                symlinks,
+                                local_follow,
+                                seen,
+                            )?;
+                        }
+                    } else {
+                        symlinks.push((
+                            std::fs::read_link(e.path())?.to_string_lossy().into_owned(),
+                            rel,
+                        ));
+                    }
+                }
+                Ok(_) => {
+                    if local_follow {
+                        let real = std::fs::canonicalize(e.path())?;
+                        files.push((real.display().to_string(), rel));
+                    } else {
+                        symlinks.push((
+                            std::fs::read_link(e.path())?.to_string_lossy().into_owned(),
+                            rel,
+                        ));
+                    }
+                }
+                // broken symlink: recorded as one either way (real's isfile check fails)
+                Err(_) => symlinks.push((
+                    std::fs::read_link(e.path())?.to_string_lossy().into_owned(),
+                    rel,
+                )),
+            }
+        } else if md.is_dir() {
+            directories.push((e.path().display().to_string(), rel.clone()));
+            walk_local(
+                &e.path(),
+                &format!("{rel}/"),
+                files,
+                directories,
+                symlinks,
+                local_follow,
+                seen,
+            )?;
+        } else {
+            files.push((e.path().display().to_string(), rel));
+        }
+    }
+    Ok(())
 }
 
 /// `file` module diff: JSON before/after of the path state (what Ansible shows with --diff).

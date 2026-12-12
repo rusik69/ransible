@@ -1,0 +1,60 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/copydir}
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    # source trees: src0 empty, src1 one file, src2 two files, src3 one file +
+    # a symlink to it, src4 one file + an empty subdir, src5 file + subdir file
+    - file: {path: "{{ d }}/src0", state: directory}
+    - file: {path: "{{ d }}/src1", state: directory}
+    - copy: {content: "hello\n", dest: "{{ d }}/src1/f.txt"}
+    - file: {path: "{{ d }}/src2", state: directory}
+    - copy: {content: "a\n", dest: "{{ d }}/src2/a.txt"}
+    - copy: {content: "b\n", dest: "{{ d }}/src2/b.txt"}
+    - file: {path: "{{ d }}/src3", state: directory}
+    - copy: {content: "only\n", dest: "{{ d }}/src3/only.txt"}
+    - file: {path: "{{ d }}/src3/link.txt", state: link, src: only.txt, force: true}
+    - file: {path: "{{ d }}/src4", state: directory}
+    - file: {path: "{{ d }}/src4/sub", state: directory}
+    - copy: {content: "one\n", dest: "{{ d }}/src4/only.txt"}
+    - file: {path: "{{ d }}/src5", state: directory}
+    - file: {path: "{{ d }}/src5/sub", state: directory}
+    - copy: {content: "two\n", dest: "{{ d }}/src5/a.txt"}
+    - copy: {content: "three\n", dest: "{{ d }}/src5/sub/c.txt"}
+    # the copy action plugin's shape rule: exactly one regular file in the
+    # source tree yields that file's module result (the last module to run
+    # wins), anything else the minimal {dest, src, changed} shape
+    - copy: {src: "{{ d }}/src1", dest: "{{ d }}/cdest1"}
+      register: r1
+    - copy: {src: "{{ d }}/src2", dest: "{{ d }}/cdest2"}
+      register: r2
+    - copy: {src: "{{ d }}/src0", dest: "{{ d }}/cdest0"}
+      register: r3
+    - copy: {src: "{{ d }}/src3", dest: "{{ d }}/cdest3"}
+      register: r4
+    - copy: {src: "{{ d }}/src3", dest: "{{ d }}/cdest5", local_follow: false}
+      register: r5
+    - copy: {src: "{{ d }}/src4", dest: "{{ d }}/cdest6"}
+      register: r6
+    - copy: {src: "{{ d }}/src2/", dest: "{{ d }}/cdest7/"}
+      register: r7
+    - copy: {src: "{{ d }}/src1/", dest: "{{ d }}/cdest8/"}
+      register: r8
+    - copy: {src: "{{ d }}/src2", dest: "{{ d }}/cdest2"}
+      register: r9
+    - copy: {src: "{{ d }}/src5", dest: "{{ d }}/cdest10"}
+      register: r10
+    - debug:
+        msg: "{{ item.0 }} keys={{ item.1.keys() | sort | list }} changed={{ item.1.changed }} dest={{ item.1.dest | default('-') }} state={{ item.1.state | default('-') }} size={{ (item.1.size | default('-')) if item.1.state | default('-') != 'directory' else '-' }} linksrc={{ item.1.src | default('-') if item.1.state | default('-') == 'link' else '-' }} minimal_src={{ item.1.src | default('-') if item.1.keys() | list | length == 4 else '-' }}"
+      loop:
+        - [r1, "{{ r1 }}"]
+        - [r2, "{{ r2 }}"]
+        - [r3, "{{ r3 }}"]
+        - [r4, "{{ r4 }}"]
+        - [r5, "{{ r5 }}"]
+        - [r6, "{{ r6 }}"]
+        - [r7, "{{ r7 }}"]
+        - [r8, "{{ r8 }}"]
+        - [r9, "{{ r9 }}"]
+        - [r10, "{{ r10 }}"]
+      loop_control: {label: x}

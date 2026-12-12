@@ -341,3 +341,46 @@ Closed the three tracked fact divergences from workstreams D/I:
   natively) and real's passlib rejects a 9-char bcrypt salt
   ("source length must != 1 mod 4") that ransible accepts. These stem from the
   target's crypt/passlib availability, not from semantics.
+
+## L. Recursive-copy result shape — done (2026-12-08)
+
+COMPATIBILITY.md claimed ransible reported the recursive-copy result shape
+"only approximately". Probed the real action plugin
+(`ansible/plugins/action/copy.py`) and mapped the full shape matrix empirically
+against real 2.22.1 on localhost:
+
+- The `_run` tail picks the shape: when a module executed and the source tree
+  holds exactly one regular file, the task result IS the last module's result
+  (the copy-module result for that file — or the file-module result when a
+  directory/symlink module ran after it, which masks `changed`: a bug-compatible
+  quirk real exhibits); otherwise the minimal `{dest, src, changed}` shape (no
+  `ansible_parsed`, trailing-slash `dest`).
+- `_walk_dirs` rel-path semantics: without a trailing slash on `src`, rel paths
+  include the source dir name (rsync style); with one, they are relative to its
+  contents. Symlinks to files are dereferenced with `local_follow=true` (they
+  count as files); symlinks to directories are walked into (circular ones become
+  symlink entries); `local_follow=false` records every symlink; broken symlinks
+  are always symlink entries.
+- An empty source tree yields `changed: false` and creates nothing (previously
+  ransible created the dest dir and reported changed).
+- `remote_src: true` short-circuits to the module on the target (uniform
+  directory shape — already matched, kept as-is in `copy_dir_remote`).
+
+Implemented in `src/modules/files.rs`: `copy_dir` dispatches to
+`copy_dir_remote` (unchanged) or the new `copy_dir_local`, which mirrors
+`_walk_dirs` (`walk_local`), the `_run` loops (files via `put_content_ex`,
+directories/symlinks via the `file` module with REAL_FILE_ARGS filtering —
+owner/group/mode/directory_mode now apply to subdirs and symlinks like real)
+and the `_run` tail (incl. the file-module `path`->`dest` copy and the
+minimal-shape `ansible_parsed` suppression).
+
+Verified: new probe fixture `copydir` — a 10-case matrix (1-file dir, 2-file
+dir, empty dir, symlink follow/no-follow, 1-file+empty-subdir, trailing slashes,
+re-run, nested tree) — ransible output byte-identical to real 2.22.1 on every
+compared line; e2e `modules2` passes; `make check` green.
+
+Known residual differences (documented, not shape-observable in the fixtures):
+walk order is sorted per level (real: readdir order — only observable when
+several directory/symlink modules run, where real's own order is unstable);
+the circular-dir-symlink guard is a flat seen-set vs real's per-branch ancestor
+set.
