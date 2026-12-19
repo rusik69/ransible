@@ -28,6 +28,12 @@ pub fn load_config(cert: &Path, key: &Path) -> Result<rustls::ServerConfig> {
     }
     let key = PrivateKeyDer::from_pem_slice(&key_pem)
         .map_err(|e| anyhow!("invalid private key PEM: {e}"))?;
+    // rustls deprecates the ring provider because it has no post-quantum KX
+    // (that needs aws-lc-rs, a C build). ransible deliberately stays on ring: the
+    // server feature already bundles SQLite (a C build) and `make check-targets`
+    // cross-checks lean targets that cannot carry a second C toolchain. The
+    // deprecation is informational here, not a correctness regression.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut cfg = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()?
