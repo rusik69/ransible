@@ -765,7 +765,20 @@ mod tests {
                 }
             }
             if cmd.starts_with("test -d") {
-                return out(0, ""); // parent directories exist
+                // seeded paths are files; the directories containing them (and
+                // every ancestor) exist; anything else does not
+                let p = cmd.trim_start_matches("test -d ").trim().trim_matches('\'');
+                if files.iter().any(|(fp, _)| fp == p) {
+                    return out(1, "");
+                }
+                let is_dir = files.iter().any(|(fp, _)| {
+                    std::path::Path::new(fp)
+                        .ancestors()
+                        .skip(1)
+                        .any(|a| a.to_string_lossy() == p)
+                });
+                // `test -d` exits 0 when the path is a directory, non-zero otherwise
+                return out(i32::from(!is_dir), "");
             }
             if cmd.starts_with("test -e") || cmd.contains("test -e") {
                 return out(1, "");
@@ -799,10 +812,11 @@ mod tests {
 
     #[test]
     fn copy_content_creates_file_and_reports_changed() {
+        // seed a sibling so /tmp counts as an existing parent directory
         let (r, seen) = run_mock(
             "copy",
             json!({"content": "hello\n", "dest": "/tmp/x"}),
-            &[],
+            &[("/tmp/keep", "")],
             false,
         );
         assert_eq!(r["changed"], true);

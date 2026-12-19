@@ -1,0 +1,28 @@
+- hosts: localhost
+  gather_facts: false
+  vars: {d: /tmp/ransible-probe/copycheck}
+  tasks:
+    # check-mode copy shapes: the real action plugin answers differing content
+    # on the controller ({changed, diff} only, no module execution), identical
+    # content goes through the file module, remote_src executes the module
+    - copy: {src: /etc/hosts, dest: "{{ d }}/new1"}
+      register: r1
+    - copy: {src: /etc/hosts, dest: /etc/hosts}
+      register: r2
+    - copy: {content: "x\n", dest: "{{ d }}/new2"}
+      register: r3
+    # remote_src executes the module even in check mode, and the module needs
+    # the dest parent to exist — point it at /tmp (check mode never writes)
+    - copy: {src: /etc/hosts, dest: /tmp/ransible-probe-copycheck-new3, remote_src: true}
+      register: r4
+    - template: {src: /etc/hosts, dest: "{{ d }}/tpl1"}
+      register: r5
+    - debug:
+        msg: "{{ item.0 }} keys={{ item.1.keys() | sort | list | difference(['ansible_facts', 'warnings']) | sort }} changed={{ item.1.changed }} dest={{ item.1.dest | default('-') }}"
+      loop:
+        - [r1_content_new, "{{ r1 }}"]
+        - [r2_content_identical, "{{ r2 }}"]
+        - [r3_content_string, "{{ r3 }}"]
+        - [r4_remote_src, "{{ r4 }}"]
+        - [r5_template, "{{ r5 }}"]
+      loop_control: {label: x}

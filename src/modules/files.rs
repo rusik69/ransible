@@ -401,7 +401,11 @@ pub(crate) fn put_content_ex(
     use sha1::Digest;
     let sha = hex::encode(sha1::Sha1::digest(data));
     let diff_list = |entry: Option<Value>| -> Value { Value::Array(entry.into_iter().collect()) };
-    if let Some(want) = st(a, "checksum")
+    // the checksum parameter is validated module-side; in check mode the local
+    // path never reaches the module (the action plugin answers on the
+    // controller), so real does not validate it there
+    if !(ctx.check && remote_src.is_none())
+        && let Some(want) = st(a, "checksum")
         && !want.eq_ignore_ascii_case(&sha)
     {
         let mut r = fail("Copied file does not match the expected checksum. Transfer failed.");
@@ -413,6 +417,7 @@ pub(crate) fn put_content_ex(
     let parent = dir_of(dest);
     if !make_dirs
         && !parent.is_empty()
+        && !(ctx.check && remote_src.is_none())
         && ctx.conn.exec(&format!("test -d {}", q(&parent)))?.rc != 0
     {
         let mut r = fail(format!("Destination directory {parent} does not exist"));
@@ -441,6 +446,31 @@ pub(crate) fn put_content_ex(
                 })
                 .into(),
         );
+        return Ok(r);
+    }
+    // check mode, local source: the real action plugin answers differing
+    // content on the controller without executing the module — `{changed,
+    // diff}` only, and no `ansible_parsed`
+    if ctx.check && changed && remote_src.is_none() {
+        let mut r = res(true);
+        if ctx.diff {
+            let old = cur
+                .as_ref()
+                .map(|c| String::from_utf8_lossy(c).into_owned())
+                .unwrap_or_default();
+            r.insert(
+                "diff".into(),
+                diff_list(Some(diff_entry(
+                    cur.as_ref().map(|_| old.as_str()),
+                    &String::from_utf8_lossy(data),
+                    dest,
+                    false,
+                ))),
+            );
+        } else {
+            r.insert("diff".into(), diff_list(None));
+        }
+        r.insert(NO_PARSED_MARKER.into(), true.into());
         return Ok(r);
     }
     let mut r = res(false);
@@ -491,12 +521,15 @@ pub(crate) fn put_content_ex(
             r.insert("path".into(), dest.into());
         }
     }
-    if (changed || remote_src.is_some()) && !ctx.check {
-        // Ansible's copy/template also report the md5 and the (temporary) source path
+    if changed || remote_src.is_some() {
+        // Ansible's copy/template also report the md5 and the (temporary) source
+        // path; real md5s the SOURCE file (module.md5(src)), which for
+        // remote_src also exists in check mode when dest does not
+        let md5_of = remote_src.unwrap_or(dest);
         if let Ok(o) = ctx.conn.exec(&format!(
             "md5sum {} 2>/dev/null || md5 -q {}",
-            q(dest),
-            q(dest)
+            q(md5_of),
+            q(md5_of)
         )) && let Some(h) = o.stdout.split_whitespace().next()
         {
             r.insert("md5sum".into(), h.to_string().into());
@@ -520,6 +553,18 @@ pub(super) fn copy(a: &Args, ctx: &Ctx, templ: bool) -> Result<Res> {
     let mut dest = dest;
     let basename: String;
     if let Some(c) = a.get("content") {
+        // real rejects content with a dir as dest: a trailing slash fails at
+        // task validation (no diff key), an existing dir in the action plugin
+        // (the _copy_file base result carries `diff: []`)
+        if dest.ends_with('/') || ctx.conn.exec(&format!("test -d {}", q(&dest)))?.rc == 0 {
+            // action-plugin-level failure: no module ran, so no `ansible_parsed`
+            let mut r = fail("can not use content with a dir as dest");
+            r.insert(NO_PARSED_MARKER.into(), true.into());
+            if !dest.ends_with('/') {
+                r.insert("diff".into(), Value::Array(vec![]));
+            }
+            return Ok(r);
+        }
         data = match c {
             Value::String(s) => s.clone().into_bytes(),
             other => crate::events::pyjson_unsorted(other).into_bytes(),
@@ -806,6 +851,14 @@ fn copy_dir_local(a: &Args, ctx: &Ctx, src: &str, dest: &str) -> Result<Res> {
         let r = put_content_ex(a, ctx, &dest_file, &data, true, None)?;
         if r.get("failed").and_then(Value::as_bool).unwrap_or(false) {
             return Ok(r);
+        }
+        if r.contains_key(NO_PARSED_MARKER) && r.get("diff").is_none() {
+            // force: false over an existing dest — real's _copy_file answers
+            // this on the controller without executing the module (it returns
+            // None), so the file does not make the shape rule see an executed
+            // module. The check-mode early return also carries the marker but
+            // always has a `diff` key, so it is not skipped here.
+            continue;
         }
         module_executed = true;
         accumulated |= r.get("changed").and_then(Value::as_bool).unwrap_or(false);

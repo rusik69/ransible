@@ -45,7 +45,7 @@
     - copy: {src: "{{ d }}/src5", dest: "{{ d }}/cdest10"}
       register: r10
     - debug:
-        msg: "{{ item.0 }} keys={{ item.1.keys() | sort | list }} changed={{ item.1.changed }} dest={{ item.1.dest | default('-') }} state={{ item.1.state | default('-') }} size={{ (item.1.size | default('-')) if item.1.state | default('-') != 'directory' else '-' }} linksrc={{ item.1.src | default('-') if item.1.state | default('-') == 'link' else '-' }} minimal_src={{ item.1.src | default('-') if item.1.keys() | list | length == 4 else '-' }}"
+        msg: "{{ item.0 }} keys={{ item.1.keys() | sort | list | difference(['ansible_facts', 'warnings']) | sort }} changed={{ item.1.changed }} dest={{ item.1.dest | default('-') }} state={{ item.1.state | default('-') }} size={{ (item.1.size | default('-')) if item.1.state | default('-') != 'directory' else '-' }} linksrc={{ item.1.src | default('-') if item.1.state | default('-') == 'link' else '-' }} minimal_src={{ item.1.src | default('-') if item.1.keys() | list | length == 4 else '-' }}"
       loop:
         - [r1, "{{ r1 }}"]
         - [r2, "{{ r2 }}"]

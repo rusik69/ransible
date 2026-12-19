@@ -1,0 +1,41 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [copy] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+ok: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [template] ****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => (item=x) => {
+    "msg": "r1_content_new keys=['changed', 'diff', 'failed'] changed=True dest=-"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r2_content_identical keys=['ansible_parsed', 'changed', 'checksum', 'dest', 'diff', 'failed', 'gid', 'group', 'mode', 'owner', 'path', 'size', 'state', 'uid'] changed=False dest=/etc/hosts"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r3_content_string keys=['changed', 'diff', 'failed'] changed=True dest=-"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r4_remote_src keys=['ansible_parsed', 'changed', 'checksum', 'dest', 'failed', 'md5sum', 'src'] changed=True dest=/tmp/ransible-probe-copycheck-new3"
+}
+ok: [localhost] => (item=x) => {
+    "msg": "r5_template keys=['changed', 'diff', 'failed'] changed=True dest=-"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
