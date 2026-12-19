@@ -1238,3 +1238,31 @@ fn python_realpath(p: &str) -> String {
     }
     format!("/{}", out.join("/"))
 }
+
+#[cfg(test)]
+mod fuzz_tests {
+    use super::*;
+
+    /// The Jinja evaluator must never panic on mutated template input (item 24:
+    /// fuzz the expression evaluator alongside the parsers). minijinja returns
+    /// Err for bad syntax; a panic would be a bug.
+    #[test]
+    fn template_evaluator_never_panics_on_mutated_input() {
+        let seeds = [
+            "{{ a + b }}",
+            "{% if x %}y{% else %}z{% endif %}",
+            "{{ list | join(',') | upper }}",
+            "{{ d['k'] | default('v') }}",
+            "{% for i in range(3) %}{{ i }}{% endfor %}",
+            "{{ 'a' ~ 'b' ~ 1 }}",
+        ];
+        for seed in seeds {
+            crate::testutil::mutate(seed, 800, |t| {
+                let templar = Templar::new();
+                let vars = Vars::new();
+                let _ = templar.render_string(t, &vars);
+                let _ = templar.render_str(t, &vars);
+            });
+        }
+    }
+}
