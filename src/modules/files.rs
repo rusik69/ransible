@@ -546,13 +546,57 @@ pub(crate) fn put_content_ex(
     Ok(r)
 }
 
+/// Action-plugin pre-transfer validation for copy/template, run before the module's
+/// argument spec is checked (the real action plugins do this in `_run`, and the module
+/// never executes on these failures). Returns the failure message, or None when the
+/// arguments pass. Mirrors ansible/plugins/action/{copy,template}.py: copy checks
+/// src/content first, then dest, then mutual exclusion; template checks src+dest together.
+pub(crate) fn action_precheck(module: &str, a: &Args) -> Option<String> {
+    let content = a.get("content");
+    let src = st(a, "src");
+    let dest = st_any(a, &["dest", "path"]);
+    if module == "template" {
+        if src.is_none() || dest.is_none() {
+            return Some("src and dest are required".into());
+        }
+        return None;
+    }
+    if module == "unarchive" {
+        // the action plugin checks copy/remote_src mutual exclusion, then src/dest
+        // presence; the `dest must be an existing dir` check needs the connection and
+        // stays in the module body
+        if a.get("copy").is_some() && a.get("remote_src").is_some() {
+            return Some("parameters are mutually exclusive: ('copy', 'remote_src')".into());
+        }
+        if src.is_none() || dest.is_none() {
+            return Some("src (or content) and dest are required".into());
+        }
+        return None;
+    }
+    // copy
+    if src.is_none() && content.is_none() {
+        return Some("src (or content) is required".into());
+    }
+    if dest.is_none() {
+        return Some("dest is required".into());
+    }
+    if src.is_some() && content.is_some() {
+        return Some("src and content are mutually exclusive".into());
+    }
+    None
+}
+
 pub(super) fn copy(a: &Args, ctx: &Ctx, templ: bool) -> Result<Res> {
-    let dest =
-        st_any(a, &["dest", "path"]).ok_or_else(|| anyhow!("missing required argument: dest"))?;
+    // The action-plugin pre-checks (src/content/dest, mutual exclusion) already ran in
+    // `run()` before `validate_args`; here we only handle the dir-as-dest case, which
+    // needs the connection (and is the last check in the real `_run`).
+    let content = a.get("content");
+    let src_arg = st(a, "src");
+    let dest = st_any(a, &["dest", "path"]).unwrap();
     let data: Vec<u8>;
     let mut dest = dest;
     let basename: String;
-    if let Some(c) = a.get("content") {
+    if let Some(c) = content {
         // real rejects content with a dir as dest: a trailing slash fails at
         // task validation (no diff key), an existing dir in the action plugin
         // (the _copy_file base result carries `diff: []`)
@@ -571,7 +615,7 @@ pub(super) fn copy(a: &Args, ctx: &Ctx, templ: bool) -> Result<Res> {
         };
         basename = String::new();
     } else {
-        let src = st(a, "src").ok_or_else(|| anyhow!("missing required argument: src"))?;
+        let src = src_arg.unwrap();
         if !templ {
             let remote = bo(a, "remote_src", false);
             let is_dir = if remote {
@@ -2053,8 +2097,22 @@ pub(super) fn include_vars(a: &Args, ctx: &Ctx) -> Result<Res> {
 // ---------- control ----------
 
 pub(super) fn unarchive(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let src = st(a, "src").ok_or_else(|| anyhow!("missing required arguments: src"))?;
-    let dest = st(a, "dest").ok_or_else(|| anyhow!("missing required arguments: dest"))?;
+    // The action plugin validates before the module runs (and the module never executes
+    // on these failures): copy/remote_src mutual exclusion, then src/dest presence. See
+    // ansible/plugins/action/unarchive.py. The `dest must be an existing dir` check needs
+    // the connection and stays in the module body below.
+    if a.get("copy").is_some() && a.get("remote_src").is_some() {
+        let mut r = fail("parameters are mutually exclusive: ('copy', 'remote_src')");
+        r.insert(NO_PARSED_MARKER.into(), true.into());
+        return Ok(r);
+    }
+    if st(a, "src").is_none() || st(a, "dest").is_none() {
+        let mut r = fail("src (or content) and dest are required");
+        r.insert(NO_PARSED_MARKER.into(), true.into());
+        return Ok(r);
+    }
+    let src = st(a, "src").unwrap();
+    let dest = st(a, "dest").unwrap();
     let remote = bo(a, "remote_src", false);
     if let Some(c) = st(a, "creates")
         && ctx.conn.exec(&format!("test -e {}", q(&c)))?.rc == 0

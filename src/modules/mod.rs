@@ -196,12 +196,20 @@ pub struct SpecOpt {
     pub aliases: &'static [&'static str],
     pub required: bool,
     pub choices: &'static [&'static str],
+    /// Ansible argument type (`str`/`bool`/`int`/`float`/`list`/`dict`/`path`), used
+    /// by the type-validation pass in `validate_args`. Captured from `ansible-doc`.
+    pub t: &'static str,
 }
 
 /// Documented option set of an `ansible.builtin` module.
 pub struct Spec {
     pub module: &'static str,
     pub free_form: bool,
+    /// Internal (underscore-prefixed) arguments the module's runtime `argument_spec`
+    /// actually contains (`_diff_peek`, `_original_basename`). Ansible lists these in
+    /// the "Supported parameters" message only for modules whose spec has them; the
+    /// docs never mention them, so this is captured from the module source at gen time.
+    pub internal: &'static [&'static str],
     pub opts: &'static [SpecOpt],
 }
 
@@ -254,6 +262,137 @@ const INTERNAL_ARGS: &[&str] = &[
     "cacheable",
 ];
 
+/// Python's `boolean()` truthy/falsey sets (ansible `module_utils/parsing/convert_bool.py`).
+/// Real ansible renders the "Valid booleans include" list in set-iteration order, which is
+/// not deterministic across runs; ransible emits this fixed order (documented divergence).
+const BOOLEANS_TRUE: &[&str] = &["y", "yes", "on", "1", "true", "t"];
+const BOOLEANS_FALSE: &[&str] = &["n", "no", "off", "0", "false", "f"];
+
+/// Python type name of a JSON value, for the "is of type X" part of the message.
+fn native_type_name(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "NoneType",
+        Value::Bool(_) => "bool",
+        Value::Number(n) if n.is_i64() || n.is_u64() => "int",
+        Value::Number(_) => "float",
+        Value::String(_) => "str",
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+    }
+}
+
+/// Render Ansible's argument-type conversion failure for one option, or None when the
+/// value coerces cleanly. Mirrors `_validate_argument_types` + `boolean()`/int/float.
+fn type_error(name: &str, want: &str, v: &Value) -> Option<String> {
+    let native = native_type_name(v);
+    let prefix = format!("argument '{name}' is of type {native} and we were unable to convert to {want}");
+    match want {
+        "bool" => {
+            // bools coerce from bool/int/float and the boolean strings; anything else fails
+            match v {
+                Value::Bool(_) => None,
+                Value::Number(n) => {
+                    if n.as_f64() == Some(0.0) || n.as_f64() == Some(1.0) {
+                        None
+                    } else {
+                        Some(format!(
+                            "{prefix}: The value '{}' is not a valid boolean. Valid booleans include: {}",
+                            py_num(n),
+                            bool_list()
+                        ))
+                    }
+                }
+                Value::String(s) => {
+                    let l = s.to_lowercase();
+                    if BOOLEANS_TRUE.contains(&l.as_str()) || BOOLEANS_FALSE.contains(&l.as_str()) {
+                        None
+                    } else {
+                        Some(format!(
+                            "{prefix}: The value '{s}' is not a valid boolean. Valid booleans include: {}",
+                            bool_list()
+                        ))
+                    }
+                }
+                // list/dict/null cannot be converted to bool
+                other => Some(format!(
+                    "{prefix}: <class '{}'> cannot be converted to a bool",
+                    py_class(other)
+                )),
+            }
+        }
+        "int" | "float" => {
+            // numbers coerce; numeric strings coerce; everything else fails
+            match v {
+                Value::Number(_) => None,
+                Value::Bool(_) => None,
+                Value::String(s) => {
+                    let ok = if want == "int" {
+                        s.trim().parse::<i64>().is_ok()
+                    } else {
+                        s.trim().parse::<f64>().is_ok()
+                    };
+                    if ok {
+                        None
+                    } else {
+                        Some(format!(
+                            "{prefix}: \"'{s}'\" cannot be converted to an {want}"
+                        ))
+                    }
+                }
+                other => Some(format!(
+                    "{prefix}: \"{}\" cannot be converted to an {want}",
+                    py_repr(other)
+                )),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The fixed-order "Valid booleans include" list (real ansible's order is a Python set
+/// iteration and varies per run; see the note on BOOLEANS_TRUE).
+fn bool_list() -> String {
+    let mut items: Vec<String> = Vec::new();
+    for b in ["0", "1"] {
+        items.push(b.to_string());
+    }
+    for b in BOOLEANS_TRUE.iter().chain(BOOLEANS_FALSE.iter()) {
+        items.push(format!("'{b}'"));
+    }
+    items.join(", ")
+}
+
+/// Python `repr` of a JSON number as it appears in error messages (ints without `.0`).
+fn py_num(n: &serde_json::Number) -> String {
+    if let Some(i) = n.as_i64() {
+        i.to_string()
+    } else if let Some(u) = n.as_u64() {
+        u.to_string()
+    } else {
+        n.as_f64().map(|f| f.to_string()).unwrap_or_default()
+    }
+}
+
+/// Python class name for the "<class 'x'> cannot be converted" message.
+fn py_class(v: &Value) -> &'static str {
+    match v {
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+        Value::Null => "NoneType",
+        _ => "object",
+    }
+}
+
+/// Python repr of a non-string value for the int/float conversion message.
+fn py_repr(v: &Value) -> String {
+    match v {
+        Value::Array(_) => "[]".into(),
+        Value::Object(_) => "{}".into(),
+        Value::Null => "None".into(),
+        other => other.to_string(),
+    }
+}
+
 /// Ansible-style argument validation (unknown options, required options, choices).
 /// Returns the failure message, or None when the arguments are fine.
 pub fn validate_args(module: &str, a: &Args) -> Option<String> {
@@ -262,10 +401,15 @@ pub fn validate_args(module: &str, a: &Args) -> Option<String> {
         return None;
     }
     let spec = specs::SPECS.iter().find(|s| s.module == short)?;
-    // `shell` runs the command module's argument spec
-    let extra = (short == "shell")
-        .then(|| specs::SPECS.iter().find(|s| s.module == "command"))
-        .flatten();
+    // `shell` runs the command module's argument spec. `template` renders to a temp
+    // file and delegates to the copy action plugin, so its argument spec is copy's
+    // (the delegated validation reports `(ansible.legacy.copy)`); template's own jinja
+    // options are added on top (see TEMPLATE_OWN_OPTS in the type-validation pass).
+    let extra = match short {
+        "shell" => specs::SPECS.iter().find(|s| s.module == "command"),
+        "template" => specs::SPECS.iter().find(|s| s.module == "copy"),
+        _ => None,
+    };
     let norm = |s: &str| s.replace('-', "_");
     let find = |k: &str| {
         let k = norm(k);
@@ -274,51 +418,11 @@ pub fn validate_args(module: &str, a: &Args) -> Option<String> {
             .chain(extra.iter().flat_map(|e| e.opts.iter()))
             .find(|o| o.n == k || o.aliases.iter().any(|al| norm(al) == k))
     };
-    let mut unknown: Vec<&str> = a
-        .keys()
-        .map(|k| k.as_str())
-        .filter(|k| !k.starts_with("_ansible_") && !INTERNAL_ARGS.contains(k) && find(k).is_none())
-        .collect();
-    if !unknown.is_empty() {
-        unknown.sort();
-        let mut sup: Vec<String> = Vec::new();
-        if spec.free_form {
-            sup.push("_raw_params".into());
-            if matches!(short, "command" | "shell") {
-                sup.push("_uses_shell".into());
-            }
-        }
-        if spec.opts.iter().any(|o| o.n == "mode") {
-            sup.push("_diff_peek".into());
-            sup.push("_original_basename".into());
-        }
-        let mut al: Vec<&str> = Vec::new();
-        for o in spec
-            .opts
-            .iter()
-            .chain(extra.iter().flat_map(|e| e.opts.iter()))
-        {
-            sup.push(o.n.to_string());
-            al.extend(o.aliases.iter().copied());
-        }
-        sup.sort();
-        al.sort();
-        let label = if matches!(short, "command" | "shell" | "script" | "raw") {
-            format!("ansible.legacy.{short}")
-        } else {
-            short.to_string()
-        };
-        let mut m = format!(
-            "Unsupported parameters for ({label}) module: {}. Supported parameters include: {}",
-            unknown.join(", "),
-            sup.join(", ")
-        );
-        if !al.is_empty() {
-            m += &format!(" ({})", al.join(", "));
-        }
-        m.push('.');
-        return Some(m);
-    }
+    // Ansible collects every validation error and reports the FIRST one appended
+    // (`ValidationResult.msg` = `errors[0]`). The append order in
+    // `ArgumentSpecValidator.validate` is: required arguments, then argument values
+    // (choices/types), then unsupported parameters. So a task with both a missing
+    // required option and an unknown option fails with the missing-required message.
     let present = |o: &SpecOpt| {
         a.contains_key(o.n)
             || o.aliases
@@ -362,6 +466,121 @@ pub fn validate_args(module: &str, a: &Args) -> Option<String> {
             ));
         }
     }
+    // Ansible coerces/validates each argument's type (`_validate_argument_types`) and
+    // reports the first failure as
+    //   argument '<name>' is of type <native> and we were unable to convert to <want>: <why>
+    // The bool message's "Valid booleans include: ..." tail is a Python set iteration
+    // order and is therefore NOT deterministic in real ansible; ransible emits a fixed
+    // order (documented divergence). `str`/`path`/`list`/`dict` accept anything, so only
+    // bool/int/float are checked. Templated values ({{ }}) are not validated.
+    //
+    // template's own jinja options are excluded: its action plugin coerces them with
+    // `boolean(strict=False)` / `ensure_type` (non-strict — `maybe` -> False, scalars ->
+    // str), so a strict type error would be wrong. They are consumed before the module
+    // runs and never reach `_validate_argument_types`.
+    const TEMPLATE_OWN_OPTS: &[&str] = &[
+        "trim_blocks",
+        "lstrip_blocks",
+        "follow",
+        "newline_sequence",
+        "variable_start_string",
+        "variable_end_string",
+        "block_start_string",
+        "block_end_string",
+        "comment_start_string",
+        "comment_end_string",
+        "output_encoding",
+    ];
+    for o in spec.opts {
+        if !matches!(o.t, "bool" | "int" | "float") {
+            continue;
+        }
+        if short == "template" && TEMPLATE_OWN_OPTS.contains(&o.n) {
+            continue;
+        }
+        let v = std::iter::once(o.n)
+            .chain(o.aliases.iter().copied())
+            .find_map(|k| a.get(k).or_else(|| a.get(&norm(k))));
+        let Some(v) = v else { continue };
+        if v.is_null() {
+            continue;
+        }
+        if let Some(e) = type_error(o.n, o.t, v) {
+            return Some(e);
+        }
+    }
+    let mut unknown: Vec<&str> = a
+        .keys()
+        .map(|k| k.as_str())
+        .filter(|k| !k.starts_with("_ansible_") && !INTERNAL_ARGS.contains(k) && find(k).is_none())
+        .collect();
+    if !unknown.is_empty() {
+        unknown.sort();
+        let mut sup: Vec<String> = Vec::new();
+        if spec.free_form {
+            sup.push("_raw_params".into());
+            if matches!(short, "command" | "shell") {
+                sup.push("_uses_shell".into());
+            }
+        }
+        // Internal args only appear in the supported list for modules whose runtime
+        // argument_spec actually contains them (file: both, copy: _original_basename);
+        // the docs never mention them, so this is captured at spec-generation time.
+        for ia in spec.internal {
+            sup.push((*ia).to_string());
+        }
+        let mut al: Vec<&str> = Vec::new();
+        // template delegates to the copy action plugin: its "Supported parameters"
+        // list and label are copy's, not template's (template's own jinja options are
+        // consumed by the action plugin and never reach copy's validation, so they are
+        // accepted but not listed). For every other module the list is its own spec
+        // plus the `extra` spec it borrows (shell -> command).
+        let (list_spec, list_label) = match short {
+            "template" => (extra.unwrap(), "ansible.legacy.copy"),
+            _ => (spec, short),
+        };
+        let borrowed: Vec<&SpecOpt> = if short == "template" {
+            Vec::new()
+        } else {
+            extra.iter().flat_map(|e| e.opts.iter()).collect()
+        };
+        for o in list_spec.opts.iter().chain(borrowed.iter().copied()) {
+            sup.push(o.n.to_string());
+            al.extend(o.aliases.iter().copied());
+        }
+        // copy's internal args appear in its supported list (_original_basename)
+        if short == "template"
+            && let Some(cp) = extra
+        {
+            for ia in cp.internal {
+                sup.push((*ia).to_string());
+            }
+        }
+        sup.sort();
+        al.sort();
+        // Modules whose action plugin executes the module under the `ansible.legacy`
+        // namespace (to allow library/ overrides without a collection search) report
+        // that namespace in the validation message. Verified against real ansible's
+        // `Unsupported parameters for (ansible.legacy.X)` wording.
+        let label = if matches!(
+            list_label,
+            "command" | "shell" | "script" | "raw" | "uri" | "assemble"
+        ) {
+            format!("ansible.legacy.{list_label}")
+        } else {
+            list_label.to_string()
+        };
+        let mut m = format!(
+            "Unsupported parameters for ({label}) module: {}. Supported parameters include: {}",
+            unknown.join(", "),
+            sup.join(", ")
+        );
+        if !al.is_empty() {
+            m += &format!(" ({})", al.join(", "));
+        }
+        m.push('.');
+        return Some(m);
+    }
     None
 }
 
@@ -377,6 +596,31 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     } else {
         a
     };
+    // copy/template/unarchive are action plugins: their pre-transfer validation (src/
+    // content/dest presence, mutual exclusion) runs BEFORE the module's argument spec is
+    // checked, and the module never executes on those failures. Mirror that order here so
+    // a task with both a missing src and an unknown option fails the way the real action
+    // plugin does, not with the module's unsupported-parameters message.
+    let short0 = module.rsplit('.').next().unwrap_or(module);
+    if matches!(short0, "copy" | "template" | "unarchive")
+        && let Some(m) = crate::modules::files::action_precheck(short0, a)
+    {
+        let mut r = fail(m);
+        r.insert(NO_PARSED_MARKER.into(), true.into());
+        return Ok(r);
+    }
+    // unarchive's action plugin also stats dest before the module runs: a missing or
+    // non-directory dest fails with "dest '<x>' must be an existing dir" regardless of
+    // any other argument problem. This needs the connection, so it lives here rather
+    // than in the connection-less action_precheck.
+    if short0 == "unarchive"
+        && let Some(dest) = a.get("dest").and_then(|v| v.as_str())
+        && ctx.conn.exec(&format!("test -d {}", crate::template::shell_quote(dest)))?.rc != 0
+    {
+        let mut r = fail(format!("dest '{dest}' must be an existing dir"));
+        r.insert(NO_PARSED_MARKER.into(), true.into());
+        return Ok(r);
+    }
     if let Some(m) = validate_args(module, a) {
         return Ok(fail(m));
     }

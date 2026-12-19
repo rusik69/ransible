@@ -1,0 +1,26 @@
+# module<TAB>yaml-args — an invalid-argument task; both engines must fail with
+# the same msg. Covers the validation classes Ansible emits (wording reproduced
+# from src/modules/specs.rs): missing required, invalid choice, type conversion,
+# unsupported parameter. args are a YAML flow mapping appended after "module: ".
+# Cases that need a real file use an existing path so the action plugin resolves
+# it and validation is actually reached.
+file	{state: touch}
+file	{path: /x, state: weird}
+file	{path: /x, bogus: 1}
+copy	{dest: /x, bogus: 1}
+copy	{src: /etc/hosts, bogus: 1}
+template	{src: /etc/hosts, dest: /tmp/ransible-erraudit-tpl, bogus: 1}
+lineinfile	{path: /x, bogus: 1}
+blockinfile	{path: /x, bogus: 1}
+replace	{path: /x, bogus: 1}
+stat	{path: /x, bogus: 1}
+get_url	{dest: /x, bogus: 1}
+uri	{url: "http://127.0.0.1:9/", bogus: 1}
+user	{name: x, state: weird}
+user	{name: x, bogus: 1}
+group	{name: x, state: weird}
+service	{name: x, enabled: maybe}
+apt	{name: foo, state: weird}
+apt	{name: foo, bogus: 1}
+git	{repo: "http://x", dest: /x, bogus: 1}
+unarchive	{src: /etc/hosts, dest: /tmp/ransible-erraudit-un, bogus: 1}
