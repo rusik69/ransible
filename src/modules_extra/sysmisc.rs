@@ -542,7 +542,11 @@ pub(super) fn git_config(a: &Args, ctx: &Ctx) -> Result<Res> {
         .to_string();
     if st(a, "state").as_deref() == Some("absent") {
         if cur.is_empty() {
-            return Ok(res(false));
+            // community.general.git_config: unset with nothing to unset is a no-op
+            // with `msg: "no setting to unset"`
+            let mut r = res(false);
+            r.insert("msg".into(), "no setting to unset".into());
+            return Ok(r);
         }
         if !ctx.check {
             run_sh(
@@ -550,11 +554,15 @@ pub(super) fn git_config(a: &Args, ctx: &Ctx) -> Result<Res> {
                 &format!("git {repo}config {flag} --unset {}", q(&name)),
             )?;
         }
-        return Ok(res(true));
+        let mut r = res(true);
+        r.insert("msg".into(), "setting changed".into());
+        return Ok(r);
     }
     let value = st(a, "value").unwrap_or_default();
     if cur == value {
-        return Ok(res(false));
+        let mut r = res(false);
+        r.insert("msg".into(), "".into());
+        return Ok(r);
     }
     if !ctx.check
         && let Some(f) = ok_or_fail(
@@ -568,5 +576,7 @@ pub(super) fn git_config(a: &Args, ctx: &Ctx) -> Result<Res> {
         return Ok(f);
     }
     let _ = apply_attrs;
-    Ok(res(true))
+    let mut r = res(true);
+    r.insert("msg".into(), "setting changed".into());
+    Ok(r)
 }

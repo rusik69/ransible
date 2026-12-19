@@ -1,0 +1,30 @@
+# module<TAB>yaml-args — one idempotence task per case, run twice on the local
+# connection. The second run must report `changed: false` with the same result
+# shape on both engines. Stateful fixtures live under /tmp/ransible-idemaudit
+# (the harness resets it between engines). Distro-specific modules belong in the
+# e2e suite instead. args are valid YAML appended after "module: ".
+file	{path: /tmp/ransible-idemaudit/d, state: directory}
+file	{path: /tmp/ransible-idemaudit/gone, state: absent}
+file	{path: /tmp/ransible-idemaudit/l, src: /etc/hosts, state: link}
+copy	{content: "hi\n", dest: /tmp/ransible-idemaudit/c}
+copy	{src: /etc/hosts, dest: /tmp/ransible-idemaudit/cs}
+template	{src: /etc/hosts, dest: /tmp/ransible-idemaudit/t}
+lineinfile	{path: /tmp/ransible-idemaudit/ln, line: hello, create: true}
+lineinfile	{path: /etc/hosts, line: '^__no__$'}
+blockinfile	{path: /tmp/ransible-idemaudit/bl, block: hello, create: true}
+replace	{path: /tmp/ransible-idemaudit/rp, regexp: '^hello$', replace: hello}
+stat	{path: /etc/hosts}
+find	{path: /etc, patterns: hosts}
+slurp	{src: /etc/hosts}
+ping	
+debug	msg=hi
+set_fact	f=1
+assert	{that: ["1 == 1"], success_msg: "ok", fail_msg: "no"}
+known_hosts	{name: localhost, key: "localhost ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB1234567890"}
+cron	{name: ransible-idemaudit, job: "true", state: absent}
+git_config	{name: user.name, value: ransible, scope: file, file: /tmp/ransible-idemaudit/gitconfig}
+ini_file	{path: /tmp/ransible-idemaudit/ini, section: s, option: o, value: v}
+sysctl	{name: net.ransible.idemaudit, value: 1, state: absent}
+# htpasswd needs passlib on the controller (platform availability, not shape);
+# audited by the container e2e suite instead
+timezone	{name: UTC}

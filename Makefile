@@ -1,4 +1,4 @@
-.PHONY: ui-smoke check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci keyaudit erraudit
+.PHONY: ui-smoke check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci keyaudit erraudit checkaudit idemaudit
 CARGO ?= cargo
 all: build
 
@@ -65,6 +65,14 @@ keyaudit: build
 # Error-text differential audit vs real ansible-playbook (needs ansible-playbook)
 erraudit: build
 	python3 tests/tools/erraudit.py
+
+# Check-mode differential audit vs real ansible-playbook (needs ansible-playbook)
+checkaudit: build
+	python3 tests/tools/checkaudit.py
+
+# Idempotence differential audit vs real ansible-playbook (needs ansible-playbook)
+idemaudit: build
+	python3 tests/tools/idemaudit.py
 
 # Smoke-test the embedded web UI in jsdom (needs node + `npm install` in tests/ui)
 ui-smoke: build

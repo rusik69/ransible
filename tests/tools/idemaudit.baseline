@@ -1,0 +1,10 @@
+# Whitelisted idempotence-shape drift: `module key` per line, with a reason
+# comment. Empty = zero drift.
+#
+tempfile gid  # tempfile is inherently non-idempotent (new file per run); shape via e2e
+tempfile group
+tempfile mode
+tempfile owner
+tempfile size
+tempfile state
+tempfile uid

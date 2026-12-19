@@ -30,7 +30,12 @@ pub(super) fn sysctl(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         (Some(i), false) => ls[i] = format!("{name}={value}"),
         (None, false) => ls.push(format!("{name}={value}")),
-        _ => {}
+        // absent on a key that is not in the file is a no-op: real ansible reports
+        // `changed: false` and does not create the file (sysctl.py: the absent-with-
+        // no-entry branch sets changed=False and never sets write_file)
+        (None, true) => {
+            return Ok(res(false));
+        }
     }
     let new = if ls.is_empty() {
         String::new()
@@ -149,10 +154,37 @@ pub(super) fn known_hosts(a: &Args, ctx: &Ctx) -> Result<Res> {
     } else {
         ls.join("\n") + "\n"
     };
+    // known_hosts always carries a `diff` dict, check/diff mode or not
+    // (known_hosts.py compute_diff): before = current file (or /dev/null header
+    // when missing), after = the resulting content.
+    let mut r = res(false);
+    // real known_hosts returns `copy.copy(module.params)` merged with the module
+    // result ("TODO: deprecate returning everything that was passed in"), so the
+    // supplied params are echoed back under their option names — with the
+    // documented defaults filled in (path=~/.ssh/known_hosts, hash_host=false)
+    if let Some(v) = a.get("name") {
+        r.insert("name".into(), v.clone());
+    }
+    if let Some(v) = a.get("key") {
+        r.insert("key".into(), v.clone());
+    }
+    let path_echo = st(a, "path").unwrap_or_else(|| "~/.ssh/known_hosts".into());
+    r.insert("path".into(), path_echo.into());
+    let hash_echo = a.get("hash_host").cloned().unwrap_or(Value::Bool(false));
+    r.insert("hash_host".into(), hash_echo);
+    r.insert(
+        "diff".into(),
+        json!({
+            "before_header": if old.is_some() { path.as_str() } else { "/dev/null" },
+            "after_header": path,
+            "before": old.as_deref().unwrap_or(""),
+            "after": new,
+        }),
+    );
     if !ctx.check {
         let _ = run_sh(ctx, &format!("mkdir -p {}", q(&dir_of(&path))));
     }
-    write_text(a, ctx, &path, old.as_deref(), &new, res(false))
+    write_text(a, ctx, &path, old.as_deref(), &new, r)
 }
 
 // ---------- reboot ----------

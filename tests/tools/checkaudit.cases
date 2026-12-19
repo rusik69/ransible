@@ -1,0 +1,43 @@
+# module<TAB>yaml-args — one check-mode task per case, run on the local connection.
+# Cases exercise the check-mode promises: no side effects, accurate `changed`
+# prediction, and the same result shape as normal mode minus on-disk facts that
+# do not exist yet. Distro-specific modules belong in the e2e suite instead.
+# args are valid YAML appended after "module: "; use inline flow mappings/dicts.
+file	{path: /tmp/ransible-checkaudit/f-new, state: touch}
+file	{path: /tmp/ransible-checkaudit/d-new, state: directory}
+file	{path: /tmp/ransible-checkaudit/gone, state: absent}
+file	{path: /etc/hosts, state: touch}
+file	{path: /etc, state: directory}
+copy	{content: "hi\n", dest: /tmp/ransible-checkaudit/copy-new}
+copy	{src: /etc/hosts, dest: /tmp/ransible-checkaudit/copy-src}
+copy	{src: /etc/hosts, dest: /etc/hosts}
+template	{src: /etc/hosts, dest: /tmp/ransible-checkaudit/tpl-new}
+lineinfile	{path: /tmp/ransible-checkaudit/line-new, line: hello, create: true}
+blockinfile	{path: /tmp/ransible-checkaudit/block-new, block: hi, create: true}
+replace	{path: /tmp/ransible-checkaudit/rep, regexp: "^__no__", replace: y}
+stat	{path: /etc/hosts}
+find	{path: /etc, patterns: hosts}
+slurp	{src: /etc/hosts}
+command	/usr/bin/env
+shell	echo hi
+script	/bin/echo
+raw	echo hi
+ping	
+debug	msg=hi
+set_fact	f=1
+assert	{that: ["1 == 1"], success_msg: "ok", fail_msg: "no"}
+uri	{url: "http://127.0.0.1:9/", timeout: 1}
+wait_for	{timeout: 1}
+tempfile	{state: file}
+git	{repo: "https://example.invalid/x", dest: /tmp/ransible-checkaudit/git-new}
+unarchive	{src: /etc/hosts, dest: /tmp/ransible-checkaudit/un-new, remote_src: true}
+user	{name: ransible-checkaudit-nouser, state: absent}
+group	{name: ransible-checkaudit-nogroup, state: absent}
+cron	{name: ransible-checkaudit, job: "true", state: absent}
+# mount needs a privileged container fs (times out on the runner); e2e material
+sysctl	{name: net.ransible.checkaudit, value: 1, state: absent}
+# service/apt/package fail on macOS before check mode (platform availability,
+# not shape); audited by the container e2e suite instead
+# seboolean needs SELinux; e2e material
+# (apt covered above)
+# (package covered above)

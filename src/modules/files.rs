@@ -1266,10 +1266,20 @@ pub(super) fn file(a: &Args, ctx: &Ctx) -> Result<Res> {
         "path"
     };
     r.insert(key.into(), path.clone().into());
-    r.insert("state".into(), state.clone().into());
-    if !ctx.check || exists || changed {
+    if ctx.check {
+        // Check mode can stat an existing path (so real ansible still reports the
+        // on-disk facts: gid/group/mode/owner/size/state/uid), but a path check
+        // mode would create has no type yet and real ansible reports none — except
+        // the `state=absent` no-op on a missing path, which always carries
+        // `state: absent`.
+        if !exists {
+            if state == "absent" {
+                r.insert("state".into(), "absent".into());
+            }
+            return Ok(r);
+        }
         add_file_facts(ctx, &mut r, &path);
-        // add_file_facts reports the on-disk type; hard links stay `hard`, files stay `file`
+        // the on-disk type wins over the requested state, like normal mode
         r.insert("state".into(), state.clone().into());
         if state == "touch" {
             r.insert("state".into(), "file".into());
@@ -1277,6 +1287,16 @@ pub(super) fn file(a: &Args, ctx: &Ctx) -> Result<Res> {
         if key == "dest" {
             r.remove("path");
         }
+        return Ok(r);
+    }
+    add_file_facts(ctx, &mut r, &path);
+    // add_file_facts reports the on-disk type; hard links stay `hard`, files stay `file`
+    r.insert("state".into(), state.clone().into());
+    if state == "touch" {
+        r.insert("state".into(), "file".into());
+    }
+    if key == "dest" {
+        r.remove("path");
     }
     if matches!(state.as_str(), "link" | "hard")
         && let Some(src) = st(a, "src")

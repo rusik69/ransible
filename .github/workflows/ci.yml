@@ -133,6 +133,40 @@ jobs:
           pipx inject ansible-core jmespath
       - run: cargo build
       - run: python3 tests/tools/erraudit.py
+  checkaudit:
+    # Check-mode differential audit: every case in tests/tools/checkaudit.cases
+    # must produce the same result shape (changed/skipped/key set) in --check on
+    # both engines (whitelisted in checkaudit.baseline).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ansible
+        run: |
+          sudo apt-get update -qq
+          pipx install ansible-core
+          pipx inject ansible-core jmespath
+      - run: cargo build
+      - run: python3 tests/tools/checkaudit.py
+  idemaudit:
+    # Idempotence differential audit: every case in tests/tools/idemaudit.cases
+    # runs twice; the second run must report changed=false with the same result
+    # shape on both engines (whitelisted in idemaudit.baseline).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ansible
+        run: |
+          sudo apt-get update -qq
+          pipx install ansible-core
+          pipx inject ansible-core jmespath
+      - run: cargo build
+      - run: python3 tests/tools/idemaudit.py
   keyaudit:
     # Return-key differential audit: every module in tests/tools/keyaudit.cases is
     # run through real ansible-playbook and ransible on the local connection; the

@@ -94,7 +94,49 @@ pub(super) fn git(a: &Args, ctx: &Ctx) -> Result<Res> {
             return Ok(r);
         }
         if ctx.check {
-            return Ok(res(true));
+            // Real ansible's check mode still runs `git ls-remote` against the repo
+            // (with check_rc) to determine what WOULD be cloned: an unreachable
+            // repo/ref fails the task instead of silently predicting `changed`.
+            // Mirrors git.py get_remote_head(): `-h HEAD` for the default version,
+            // `-h refs/heads/<v>` / `-t refs/tags/<v>*` for branch/tag, a SHA probe
+            // otherwise; then `changed: true, before: null, after: <sha>`.
+            let head = if version == "HEAD" {
+                git(&format!("ls-remote -- {} -h HEAD", q(&repo)))?
+            } else {
+                let probe = git(&format!(
+                    "ls-remote -- {} -h refs/heads/{}",
+                    q(&repo),
+                    q(&version)
+                ))?;
+                if probe.rc == 0 && !probe.stdout.trim().is_empty() {
+                    probe
+                } else {
+                    git(&format!(
+                        "ls-remote -- {} -t refs/tags/{}*",
+                        q(&repo),
+                        q(&version)
+                    ))?
+                }
+            };
+            if head.rc != 0 {
+                let msg = head
+                    .stderr
+                    .lines()
+                    .last()
+                    .unwrap_or("Could not determine remote revision")
+                    .trim()
+                    .to_string();
+                return Ok(failed(&msg, &format!("git ls-remote {repo}"), &head));
+            }
+            let sha = head
+                .stdout
+                .split_whitespace()
+                .next()
+                .map_or(Value::Null, |s| s.to_string().into());
+            let mut r = res(true);
+            r.insert("before".into(), Value::Null);
+            r.insert("after".into(), sha);
+            return Ok(r);
         }
         let mut flags = String::new();
         if bare {
