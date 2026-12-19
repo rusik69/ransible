@@ -1,0 +1,5 @@
+# Whitelisted error-text drift: one `module args` key per line (with a reason
+# comment). An entry here means the divergence is known and accepted. The
+# normalization in erraudit.py already handles the two known classes (bool-list
+# order, action-plugin-only `decrypt`), so this is empty unless a new divergence
+# appears that normalization cannot fold.

@@ -69,21 +69,60 @@ def err_from(out):
     return None
 
 
+def normalize(msg):
+    """Normalise known non-deterministic / documented divergences so the audit
+    compares semantics, not incidental ordering.
+
+    * The bool error's "Valid booleans include: ..." tail is a Python set
+      iteration order in real ansible and varies per run; sort both sides.
+    * `decrypt` is an action-plugin-only option for copy/template: real's module
+      spec (and thus its "Supported parameters" list) lacks it, while ransible's
+      doc-derived spec includes it. Drop it from the supported list on both sides.
+    """
+    if msg is None:
+        return None
+    import re
+    m = re.search(r"Valid booleans include: (.*)$", msg)
+    if m:
+        items = sorted(x.strip() for x in m.group(1).split(','))
+        msg = msg[: m.start(1)] + ', '.join(items)
+    msg = re.sub(r"\bdecrypt, ", "", msg)
+    msg = msg.replace(", decrypt", "")
+    return msg
+
+
+def load_baseline():
+    base = set()
+    p = os.path.join(ROOT, 'tests/tools/erraudit.baseline')
+    if not os.path.exists(p):
+        return base
+    with open(p) as f:
+        for line in f:
+            line = line.split('#', 1)[0].strip()
+            if line:
+                base.add(line)
+    return base
+
+
 def main():
     only = set(sys.argv[1:])
     cases = [(m, a) for m, a in load_cases() if not only or m in only]
+    base = load_baseline()
     tmp = os.path.join(ROOT, 'tests/tools/.erraudit.yml')
     findings = []
     for module, args in cases:
         with open(tmp, 'w') as f:
             f.write(play(module, args))
         try:
-            a = err_from(run('ansible', tmp))
-            r = err_from(run('ransible', tmp))
+            a = normalize(err_from(run('ansible', tmp)))
+            r = normalize(err_from(run('ransible', tmp)))
         except subprocess.TimeoutExpired:
             findings.append((module, 'TIMEOUT', '-', '-'))
             continue
         if a != r:
+            key = f'{module} {args}'
+            if key in base:
+                continue
             findings.append((module, a, r))
     os.path.exists(tmp) and os.remove(tmp)
     if findings:
