@@ -464,3 +464,80 @@ ansible is absent); e2e case `facts-keys` (ubuntu containers) still passes.
   directory_mode now reach subdirectories and symlinks, like real).
 - Empty source dir: `changed: false`, nothing created (real parity).
 - Probe fixture `copydir` (10 cases) is byte-identical to real 2.22.1.
+
+## Round 6: validation parity, audit harnesses, hygiene (2026-12-19)
+
+A second compatibility pass focused on argument validation, error wording and
+the audit tooling that finds future drift. Measured against ansible-core 2.22.1
+(homebrew ansible 15.1.0) on localhost.
+
+### Validation parity (`src/modules/mod.rs`, `tests/tools/genspec.py`)
+
+- **Argument-validation order** now matches ansible's `ArgumentSpecValidator`:
+  required arguments, then choices/types, then unsupported parameters. Previously
+  ransible reported unsupported-parameters first, so a task with both a missing
+  required option and an unknown option failed with the wrong message.
+- **`apt` canonical option name**: the docs present `name` with aliases
+  `[package, pkg]`, but the module's runtime `argument_spec` uses `package` as the
+  key with `[pkg, name]` aliases. ansible's messages use the runtime key, so
+  `genspec.py` now reconciles doc options against the runtime spec (the only
+  builtin module with this divergence).
+- **Internal arguments** (`_diff_peek`, `_original_basename`) appear in the
+  "Supported parameters" list only for modules whose runtime `argument_spec`
+  actually contains them (`file`: both, `copy`: `_original_basename`); the docs
+  never mention them, so this is captured from the module source at gen time.
+- **`ansible.legacy` labels**: `uri` and `assemble` are executed by their action
+  plugins under the `ansible.legacy` namespace, so their validation messages say
+  `(ansible.legacy.uri)` / `(ansible.legacy.assemble)`; added to the label set
+  (alongside command/shell/script/raw).
+- **Action-plugin pre-checks** run before the module's argument spec is checked
+  (the module never executes on these failures, so no `ansible_parsed`):
+  - `copy`/`template`: src/content/dest presence, src+content mutual exclusion,
+    in the action plugin's order (`src (or content) is required`,
+    `dest is required`, `src and content are mutually exclusive`,
+    `can not use content with a dir as dest`); `template` checks src+dest together
+    (`src and dest are required`).
+  - `template` delegates to the copy action plugin: its "Supported parameters"
+    list and label are copy's (`ansible.legacy.copy`), and its own jinja options
+    (trim_blocks, lstrip_blocks, delimiters, ...) are consumed with non-strict
+    coercion and are therefore excluded from strict type validation.
+  - `unarchive`: copy/remote_src mutual exclusion, src/dest presence, and the
+    `dest '<x>' must be an existing dir` stat (which needs the connection).
+- **Argument type validation** (`bool`/`int`/`float`) reproduces ansible's
+  `argument '<x>' is of type <native> and we were unable to convert to <want>:
+  <why>` wording. Documented divergence: the bool error's "Valid booleans
+  include: ..." tail is a Python set iteration order in real ansible and is not
+  deterministic across runs; ransible emits a fixed order.
+
+### YAML parse errors (`src/playbook.rs`)
+
+- Parse failures now render ansible's `Origin:` block: `Origin: <file>:<line>:<col>`,
+  a blank line, a numbered source excerpt around the offending line and a
+  `^ column N` caret. Documented divergence: the message wording comes from
+  serde_yaml ("mapping values are not allowed in this context ..."), which differs
+  from ansible's own YAML parser ("Colons in unquoted values must be followed by
+  a non-space character."); the Origin format and location match.
+
+### Audit harnesses (`tests/tools/`)
+
+- **`keyaudit.py`** (return-key differential): runs every module in
+  `keyaudit.cases` through real ansible-playbook and ransible on the local
+  connection and diffs the sorted result-key sets (noise keys filtered). 17
+  localhost-safe modules, clean vs real ansible. CI job + `make keyaudit`.
+- **`erraudit.py`** (error-text differential): runs every invalid-argument case in
+  `erraudit.cases` and compares the failure `msg` verbatim, normalising the two
+  known non-deterministic/action-plugin-only classes. 20 cases, clean. CI job +
+  `make erraudit`.
+- **Fuzz**: the Jinja/template evaluator joined the inventory/playbook/vault
+  never-panic mutation fuzzers (`src/template.rs` `fuzz_tests`).
+
+### Hygiene
+
+- README "Supported"/"Not yet supported" rewritten (the old list still claimed
+  Galaxy/Vault/free-strategy/async/callbacks were missing); stale server
+  OIDC/LDAP "not yet" line corrected.
+- Dependency bumps clear the `serde 1.0.229` yanked advisory; the rustls ring
+  provider deprecation is documented (post-quantum KX needs aws-lc-rs, a second C
+  toolchain the lean cross-target builds cannot carry).
+- `IMPROVEMENTS.md` records the round-6 100-item plan and what landed vs what is
+  blocked on per-distro containers / multi-day module work.

@@ -2,11 +2,18 @@
 
 Working plan for the compatibility work on ransible (Rust reimplementation of Ansible,
 v0.3.0). Status snapshot: baseline aligned with **ansible-core 2.22.1** (see
-`COMPATIBILITY.md`, "Round 5"); 45 probe fixtures + compat fixtures + ~25 container
-e2e cases. Method is unchanged and probe-first: measure real `ansible-playbook`
+`COMPATIBILITY.md`, "Round 5" + "Round 6"); 49 probe fixtures + compat fixtures +
+~40 container e2e cases + two differential audit harnesses (`keyaudit.py`,
+`erraudit.py`). Method is unchanged and probe-first: measure real `ansible-playbook`
 behaviour (freeze -> compare), implement, justify every change with a probe/e2e
 case, `make check` before every commit. Unsupported features fail loudly; never
 commit secrets.
+
+Round 6 (2026-12-19) added argument-validation parity (order, apt canonical name,
+internal args, ansible.legacy labels, action-plugin pre-checks, type validation),
+YAML `Origin:` error blocks, and the keyaudit/erraudit harnesses. See
+`COMPATIBILITY.md` "Round 6" and `IMPROVEMENTS.md` for the full 100-item round-6
+plan and what is blocked on per-distro containers or multi-day module work.
 
 Workstreams are executed roughly in the order below; each one lands with its
 acceptance criteria met before the next starts.
