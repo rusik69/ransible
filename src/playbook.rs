@@ -229,12 +229,16 @@ fn yaml_error_with_origin(err: serde_yaml::Error, file: Option<&Path>, src: &str
         let end = (idx + 3).min(lines.len());
         // the line-number gutter width follows the largest number shown
         let width = end.to_string().len();
-        for i in start..end {
-            msg.push_str(&format!("{:>width$} {}\n", i + 1, lines[i], width = width));
+        for (i, line) in lines.iter().enumerate().take(end).skip(start) {
+            msg.push_str(&format!("{:>width$} {}\n", i + 1, line, width = width));
             if i == idx {
                 // caret under the column; the gutter is `{width} ` wide
-                let col = l.column().saturating_sub(1).min(lines[i].chars().count());
-                msg.push_str(&format!("{}^ column {}\n", " ".repeat(width + 1 + col), l.column()));
+                let col = l.column().saturating_sub(1).min(line.chars().count());
+                msg.push_str(&format!(
+                    "{}^ column {}\n",
+                    " ".repeat(width + 1 + col),
+                    l.column()
+                ));
             }
         }
     } else if let Some(l) = loc.as_ref() {

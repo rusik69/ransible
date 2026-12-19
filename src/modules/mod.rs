@@ -285,7 +285,8 @@ fn native_type_name(v: &Value) -> &'static str {
 /// value coerces cleanly. Mirrors `_validate_argument_types` + `boolean()`/int/float.
 fn type_error(name: &str, want: &str, v: &Value) -> Option<String> {
     let native = native_type_name(v);
-    let prefix = format!("argument '{name}' is of type {native} and we were unable to convert to {want}");
+    let prefix =
+        format!("argument '{name}' is of type {native} and we were unable to convert to {want}");
     match want {
         "bool" => {
             // bools coerce from bool/int/float and the boolean strings; anything else fails
@@ -615,7 +616,11 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     // than in the connection-less action_precheck.
     if short0 == "unarchive"
         && let Some(dest) = a.get("dest").and_then(|v| v.as_str())
-        && ctx.conn.exec(&format!("test -d {}", crate::template::shell_quote(dest)))?.rc != 0
+        && ctx
+            .conn
+            .exec(&format!("test -d {}", crate::template::shell_quote(dest)))?
+            .rc
+            != 0
     {
         let mut r = fail(format!("dest '{dest}' must be an existing dir"));
         r.insert(NO_PARSED_MARKER.into(), true.into());
