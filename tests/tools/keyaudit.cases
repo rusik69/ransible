@@ -1,0 +1,22 @@
+# module<TAB>yaml-args — one task per module, run on the local connection.
+# Only modules whose return keys are observable without a remote target or a
+# side effect that both engines reproduce identically belong here. Modules that
+# need a container (apt, dnf, service, ...) are audited through e2e cases instead.
+# args are valid YAML appended after "module: "; use inline flow mappings/dicts.
+stat	path=/etc/hosts
+find	path=/etc paths=/etc
+slurp	src=/etc/hosts
+command	/usr/bin/env
+shell	echo hi
+raw	echo hi
+ping	
+debug	msg=hi
+set_fact	f=1
+assert	{that: ["1 == 1"], success_msg: "ok", fail_msg: "no"}
+add_host	name=auditHost
+group_by	key=audit
+file	{path: /tmp/ransible-keyaudit, state: directory}
+copy	{content: hi, dest: /tmp/ransible-keyaudit-copy}
+lineinfile	{path: /tmp/ransible-keyaudit-line, line: hello, regex: "^hello$", create: true}
+blockinfile	{path: /tmp/ransible-keyaudit-block, block: hi, create: true}
+replace	{path: /etc/hosts, regexp: "^__ransible_nomatch__$", replace: x, backup: false}

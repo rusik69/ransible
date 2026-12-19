@@ -1,4 +1,4 @@
-.PHONY: ui-smoke check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci
+.PHONY: ui-smoke check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci keyaudit
 CARGO ?= cargo
 all: build
 
@@ -57,6 +57,10 @@ check-targets:
 # Build a release archive for the host platform into dist/
 dist: release
 	@mkdir -p dist && tar -C target/release -czf dist/ransible-$$(uname -s | tr A-Z a-z)-$$(uname -m).tar.gz ransible && ls -l dist
+
+# Return-key differential audit vs real ansible-playbook (needs ansible-playbook)
+keyaudit: build
+	python3 tests/tools/keyaudit.py
 
 # Smoke-test the embedded web UI in jsdom (needs node + `npm install` in tests/ui)
 ui-smoke: build

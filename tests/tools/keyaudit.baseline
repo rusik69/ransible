@@ -1,0 +1,7 @@
+# Whitelisted return-key drift: `module key` per line, with a reason comment.
+# An entry here means the key difference is known and accepted (engine-specific
+# noise, or a deliberate divergence). Empty = zero drift.
+#
+# Currently empty: every module in keyaudit.cases returns the same key set on
+# both engines (noise keys filtered: ansible_facts, warnings, invocation,
+# ansible_parsed, deprecations).

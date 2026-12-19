@@ -116,6 +116,23 @@ jobs:
           ansible --version | head -2
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
       - run: tests/tools/probe_drift.py
+  keyaudit:
+    # Return-key differential audit: every module in tests/tools/keyaudit.cases is
+    # run through real ansible-playbook and ransible on the local connection; the
+    # sorted result-key sets must match (whitelisted drift in keyaudit.baseline).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ansible
+        run: |
+          sudo apt-get update -qq
+          pipx install ansible-core
+          pipx inject ansible-core jmespath
+      - run: cargo build
+      - run: python3 tests/tools/keyaudit.py
   e2e:
     # Differential tests against real ansible-playbook using podman containers.
     runs-on: ubuntu-latest
