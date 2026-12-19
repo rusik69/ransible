@@ -205,9 +205,57 @@ pub fn parse_yaml_str(t: &str) -> Result<Value> {
     yaml_to_json(serde_yaml::from_str(t)?)
 }
 
+/// Render a YAML parse failure the way ansible does: the message, then an
+/// `Origin: <file>:<line>:<col>` line and a numbered source excerpt with a
+/// `^ column N` marker under the offending position. `file` is None for inline
+/// content (no Origin header, just the excerpt). serde_yaml's message wording
+/// differs from ansible's own YAML parser (documented divergence); the Origin
+/// block format and location match.
+fn yaml_error_with_origin(err: serde_yaml::Error, file: Option<&Path>, src: &str) -> anyhow::Error {
+    let loc = err.location();
+    let mut msg = format!("YAML parsing failed: {err}");
+    if let (Some(l), Some(f)) = (loc.as_ref(), file) {
+        // ansible prints `Origin: <file>:<line>:<col>` then a blank line and a
+        // numbered excerpt of the whole file (capped around the offending line)
+        msg.push_str(&format!(
+            "\nOrigin: {}:{}:{}\n\n",
+            f.display(),
+            l.line(),
+            l.column()
+        ));
+        let lines: Vec<&str> = src.lines().collect();
+        let idx = l.line().saturating_sub(1);
+        let start = idx.saturating_sub(2);
+        let end = (idx + 3).min(lines.len());
+        // the line-number gutter width follows the largest number shown
+        let width = end.to_string().len();
+        for i in start..end {
+            msg.push_str(&format!("{:>width$} {}\n", i + 1, lines[i], width = width));
+            if i == idx {
+                // caret under the column; the gutter is `{width} ` wide
+                let col = l.column().saturating_sub(1).min(lines[i].chars().count());
+                msg.push_str(&format!("{}^ column {}\n", " ".repeat(width + 1 + col), l.column()));
+            }
+        }
+    } else if let Some(l) = loc.as_ref() {
+        msg.push_str(&format!("\nOrigin: line {}:{}", l.line(), l.column()));
+    }
+    anyhow!(msg)
+}
+
 pub fn read_yaml(p: &Path) -> Result<Value> {
     let t = std::fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
-    parse_yaml_str(&t).with_context(|| format!("parsing {}", p.display()))
+    match parse_yaml_str(&t) {
+        Ok(v) => Ok(v),
+        Err(e) => {
+            // re-parse to attach the Origin block (the propagated error lost the
+            // serde_yaml location); fall back to the original on any mismatch
+            match serde_yaml::from_str::<serde_yaml::Value>(&t) {
+                Ok(_) => Err(e),
+                Err(se) => Err(yaml_error_with_origin(se, Some(p), &t)),
+            }
+        }
+    }
 }
 
 /// Parse `k=v k2="v 2"` into a map.
