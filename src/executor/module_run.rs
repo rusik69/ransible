@@ -388,15 +388,20 @@ impl Runner {
         }
         // facts
         if let Some(Value::Object(f)) = res.get("ansible_facts").cloned() {
+            // ansible's namespace_facts strips the `ansible_` prefix from facts for
+            // templating EXCEPT `ansible_local`, which keeps its prefix (and is also
+            // promoted to a top-level var). Mirror that here.
+            let deprefix = |k: &str| -> String {
+                if k == "ansible_local" {
+                    k.to_string()
+                } else {
+                    k.strip_prefix("ansible_").unwrap_or(k).to_string()
+                }
+            };
             if t.module == "setup" {
                 let stripped: Map<String, Value> = f
                     .iter()
-                    .map(|(k, v)| {
-                        (
-                            k.strip_prefix("ansible_").unwrap_or(k).to_string(),
-                            v.clone(),
-                        )
-                    })
+                    .map(|(k, v)| (deprefix(k), v.clone()))
                     .collect();
                 h.facts
                     .insert("ansible_facts".into(), Value::Object(stripped));
@@ -406,10 +411,7 @@ impl Runner {
                     _ => Map::new(),
                 };
                 for (k, v) in &f {
-                    cur.insert(
-                        k.strip_prefix("ansible_").unwrap_or(k).to_string(),
-                        v.clone(),
-                    );
+                    cur.insert(deprefix(k), v.clone());
                 }
                 h.facts.insert("ansible_facts".into(), Value::Object(cur));
             }

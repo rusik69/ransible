@@ -169,7 +169,11 @@ fn subset_of(key: &str) -> &'static str {
         | "locally_reachable_ips" => "network",
         // collectors only part of the default "all" set
         "fibre_channel_wwn" | "iscsi_iqn" | "hostnqn" | "is_chroot" | "systemd" => "extra",
-        "loadavg" | "model" | "osversion" | "osrevision" => "hardware",
+        "model" | "osversion" | "osrevision" => "hardware",
+        // real's loadavg collector is its own gather_subset ('loadavg'), not part
+        // of 'hardware': gather_subset=hardware excludes it, gather_subset=loadavg
+        // (or 'all') includes it
+        "loadavg" => "loadavg",
         _ => "min",
     }
 }
@@ -1305,7 +1309,9 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             local.insert(name, v);
         }
     }
-    put("ansible_local", Value::Object(local));
+    // the `put` closure prepends `ansible_`; the local-facts key must not already
+    // carry it (real's key is `ansible_local`, not `ansible_ansible_local`)
+    put("local", Value::Object(local));
     // gather_subset / filter
     let subsets: Vec<String> = match a.get("gather_subset") {
         Some(Value::Array(v)) => v
@@ -1322,7 +1328,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             match s.as_str() {
                 "all" => {
                     seen_all = true;
-                    on.extend(["hardware", "network", "virtual", "extra"]);
+                    on.extend(["hardware", "network", "virtual", "extra", "loadavg"]);
                 }
                 "!all" => {
                     on = ["min"].into_iter().collect();
@@ -1337,6 +1343,8 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                         "hardware" => "hardware",
                         "network" => "network",
                         "virtual" => "virtual",
+                        "extra" => "extra",
+                        "loadavg" => "loadavg",
                         _ => "min",
                     });
                 }
