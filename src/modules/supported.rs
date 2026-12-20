@@ -125,6 +125,7 @@ pub const SUPPORTED: &[&str] = &[
     "unarchive",
     "uri",
     "user",
+    "usb_facts",
     "validate_argument_spec",
     "wait_for",
     "wait_for_connection",
@@ -344,6 +345,7 @@ pub const DOCS: &[(&str, &str)] = &[
     ),
     ("uri", "Interacts with webservices"),
     ("user", "Manage user accounts"),
+    ("usb_facts", "Allows listing information about USB devices"),
     ("validate_argument_spec", "Validate role argument specs"),
     ("wait_for", "Waits for a condition before continuing"),
     (

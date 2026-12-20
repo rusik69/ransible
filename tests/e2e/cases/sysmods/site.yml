@@ -1,10 +1,11 @@
-- name: crypttab, rhel_facts and pids parity
+- name: crypttab, rhel_facts, pids and usb_facts parity
   hosts: all
   become: true
   gather_facts: false
   tasks:
     # real ansible's pids module requires psutil on the target (pinned in
-    # Dockerfile.debian-full); ransible is native
+    # Dockerfile.debian-full); ransible is native. usb_facts parses lsusb output
+    # (a deterministic fake binary is provided below).
     - apt: {name: [python3-psutil], state: present, update_cache: true}
       ignore_errors: true
 
@@ -54,6 +55,18 @@
       ignore_errors: true
       register: pe2
 
+    # --- usb_facts (community.general) ---
+    - copy:
+        dest: /usr/local/bin/lsusb
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          echo "Bus 001 Device 001: ID 1d6b:0002 Linux Foundation 2.0 root hub"
+          echo "Bus 001 Device 002: ID 8087:0024 Intel Corp. Integrated Rate Matching Hub"
+    - community.general.usb_facts:
+      register: uf
+    - file: {path: /usr/local/bin/lsusb, state: absent}
+
     - copy:
         dest: /tmp/sysmods-results
         content: |
@@ -74,4 +87,5 @@
           p5={{ p5.pids | length }}
           pe1={{ pe1.msg }}
           pe2={{ pe2.msg }}
+          uf={{ uf.msg }}/{{ uf.ansible_facts.usb_devices | length }}
     - shell: "pkill -f 'sleep 300' || true"

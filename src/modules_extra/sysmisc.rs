@@ -581,6 +581,58 @@ pub(super) fn git_config(a: &Args, ctx: &Ctx) -> Result<Res> {
     Ok(r)
 }
 
+// ---------- usb_facts (community.general) ----------
+
+pub(super) fn usb_facts(_a: &Args, ctx: &Ctx) -> Result<Res> {
+    // community.general.usb_facts: parse `lsusb` output into ansible_facts.usb_devices.
+    let has = run_sh(ctx, "command -v lsusb")?;
+    if has.rc != 0 {
+        let path = run_sh(ctx, "printf %s \"$PATH\"")?.stdout;
+        return Ok(fail(format!(
+            "Failed to find required executable \"lsusb\" in paths: {path}"
+        )));
+    }
+    let o = run_sh(ctx, "LANG=C LC_ALL=C lsusb")?;
+    if o.rc != 0 {
+        let mut r = fail("non-zero return code");
+        r.insert("rc".into(), o.rc.into());
+        r.insert("stdout_lines".into(), crate::modules::lines(&o.stdout));
+        r.insert("stderr_lines".into(), crate::modules::lines(&o.stderr));
+        r.insert("stdout".into(), o.stdout.into());
+        r.insert("stderr".into(), o.stderr.into());
+        return Ok(r);
+    }
+    let re =
+        regex::Regex::new(r"^Bus ([0-9]{3}) Device ([0-9]{3}): ID ([0-9a-f]{4}:[0-9a-f]{4}) (.*)$")
+            .unwrap();
+    let mut devs = Vec::new();
+    for line in o.stdout.lines() {
+        let Some(c) = re.captures(line) else {
+            let mut r = fail(format!("failed to parse unknown lsusb output {line}"));
+            r.insert("stdout_lines".into(), crate::modules::lines(&o.stdout));
+            r.insert("stderr_lines".into(), crate::modules::lines(&o.stderr));
+            r.insert("stdout".into(), o.stdout.into());
+            r.insert("stderr".into(), o.stderr.into());
+            return Ok(r);
+        };
+        devs.push(json!({
+            "bus": &c[1],
+            "device": &c[2],
+            "id": &c[3],
+            "name": &c[4],
+        }));
+    }
+    let n = devs.len();
+    let mut r = res(false);
+    r.insert("msg".into(), format!("parsed {n} USB devices").into());
+    r.insert("stdout_lines".into(), crate::modules::lines(&o.stdout));
+    r.insert("stderr_lines".into(), crate::modules::lines(&o.stderr));
+    r.insert("stdout".into(), o.stdout.into());
+    r.insert("stderr".into(), o.stderr.into());
+    r.insert("ansible_facts".into(), json!({"usb_devices": devs}));
+    Ok(r)
+}
+
 // ---------- rhel_facts (ansible.posix) ----------
 
 pub(super) fn rhel_facts(_a: &Args, ctx: &Ctx) -> Result<Res> {

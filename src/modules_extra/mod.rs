@@ -43,6 +43,7 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "git_config" => git_config(a, ctx),
         "crypttab" => crypttab(a, ctx),
         "pids" => pids(a, ctx),
+        "usb_facts" => usb_facts(a, ctx),
         "rhel_facts" => rhel_facts(a, ctx),
         other => Err(anyhow!("unsupported module '{other}'")),
     }

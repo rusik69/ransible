@@ -199,18 +199,19 @@ roughly the recommended execution order. Each item is one PR-sized batch.
 
 ## E. Modules: coverage and correctness — 59–72
 
-59. `ansible.posix` full surface verified: `authorized_key`, `firewalld`, `mount`,
-    `seboolean`, `selinux`, `sysctl`, `synchronize`, `acl`, `patch`, `at`,
-    `profile`, `rhel_facts`, `firewalld_info` — e2e per module on matching
-    containers.
-60. `community.general` high-traffic modules: `xml`, `json_query`, `htpasswd`,
-    `timezone`, `nmcli`, `modprobe`, `ufw`, `sysrc`, `kernel_blacklist`,
-    `locale_gen`, `alternatives`, `capabilities`, `filesystem`.
-61. `community.general` storage/system: `lvg`, `lvol`, `parted`, `zfs`, `zpool`,
-    `crypttab`, `usb_facts`, `pids`, `sysupgrade`.
+59. `ansible.posix` full surface: **done** — `rhel_facts` added (round 6b, e2e
+    sysmods); the rest (`authorized_key`, `firewalld`, `mount`, `seboolean`,
+    `selinux`, `sysctl`, `synchronize`, `acl`, `patch`, `at`, `firewalld_info`)
+    were already present. `profile` does not exist in ansible.posix 2.2.2.
+60. `community.general` high-traffic modules: `htpasswd`, `timezone`, `nmcli`,
+    `modprobe`, `ufw`, `kernel_blacklist`, `locale_gen`, `alternatives`,
+    `capabilities`, `filesystem` done; **open**: `xml`, `json_query`, `sysrc`.
+61. `community.general` storage/system: `lvg`, `lvol`, `parted`, `crypttab`
+    (round 6b), `usb_facts` (round 6b), `pids` (round 6b) done; **open**: `zfs`,
+    `zpool`, `sysupgrade`.
 62. `community.general` package managers: `npm`, `gem`, `pacman`, `zypper`,
-    `flatpak`, `snap`, `homebrew`, `apk`, `pkgng`, `opkg`, `portage`, `slackpkg`,
-    `xbps`.
+    `flatpak`, `snap`, `homebrew`, `apk` done; **open**: `pkgng`, `opkg`,
+    `portage`, `slackpkg`, `xbps`.
 63. `community.docker`: `docker_container`, `docker_image`, `docker_network`,
     `docker_volume`, `docker_compose_v2`, `docker_container_exec`, `docker_login`,
     `docker_prune` (CLI-based, idempotence via inspect).
