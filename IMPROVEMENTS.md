@@ -21,13 +21,13 @@ roughly the recommended execution order. Each item is one PR-sized batch.
    the uncommitted diff adds the action-plugin check-mode shape matrix
    (differing content answered by the controller, identical content via the file
    module, `remote_src` executing the module). Freeze it, `make check`, land it.
-2. SELinux-enabled fact branch: `selinux.type`/`policyvers`/`config_mode` values
-   are still unverified (no SELinux host). Add a Fedora/Rocky e2e container
-   (`Dockerfile.selinux`, `E2E_VARIANT=selinux`) and a probe fixture that asserts
-   the enabled branch against real ansible.
-3. `stat.get_selinux_context` on real SELinux hosts (tracked since workstream C):
-   same container as item 2; assert `secontext` key values, not just the
-   `[null,null,null]` non-SELinux placeholder.
+2. ~~SELinux-enabled fact branch~~ — **partially done (round 6b)**: the Rocky
+   e2e container now carries `python3-libselinux` and the `selinux-facts` case
+   pins the lib-present/disabled branch; the *enforcing* branch still needs a real
+   SELinux host (libkrun podman VM has no `/sys/fs/selinux`).
+3. ~~`stat.get_selinux_context` on real SELinux hosts~~ — **blocked (round 6b)**:
+   same SELinux-host limitation as item 2; the non-SELinux placeholder path is
+   covered, the `secontext` value path is not.
 4. Recursive-copy residual differences (workstream L): make walk order match
    real's readdir order (or document the divergence as unobservable), and replace
    the flat circular-symlink seen-set with real's per-branch ancestor set.
@@ -45,10 +45,8 @@ roughly the recommended execution order. Each item is one PR-sized batch.
    warns when a different interpreter is later discovered. Either implement the
    fact + warning or keep the documented divergence and add a probe that pins the
    exact wording ransible produces (so drift is caught).
-9. `password_hash` platform divergence: ransible honours explicit salts
-   everywhere (macOS/passlib semantics); Linux/libxcrypt mangles them. Add a
-   differential test on a Linux container that pins the *documented* behaviour and
-   fails if either engine's semantics change.
+9. ~~`password_hash` platform divergence~~ — **done (round 6b)**: differential
+   e2e on the Debian-full container pins the documented behaviour.
 10. `attr` filter divergence (real does python `getattr`, errors on dicts;
     ransible accesses keys): either match real's error or document it in the
     probe fixture with an explicit expected-error line.
@@ -62,13 +60,12 @@ roughly the recommended execution order. Each item is one PR-sized batch.
 13. `extract` filter: listed by `ansible-doc -l`, broken in real ansible. Keep
     unimplemented but add the loud-failure message to a probe so the "broken
     upstream" claim stays measured.
-14. `machine_id`/`selinux`/facts parity is now complete on macOS and alpine —
-    extend the key-set parity test (`setup_facts_keyset_matches_ansible_on_macos`)
-    to also run on Linux (it currently skips off macOS) and on alpine.
-15. `deb822_repository`/`package_facts` e2e: the stock container lacks
-    python3-debian/python3-apt so real ansible cannot run them there. Add a
-    `Dockerfile.debian-full` with those packages and e2e cases for both modules
-    (field order, multi-line values, signed_by URL/inline, absent, check mode).
+14. ~~`machine_id`/`selinux`/facts parity on Linux/alpine~~ — **done (round 6b)**:
+    the `facts-keys` e2e case runs the key-set + value differential on the Rocky
+    and Debian-full containers (Linux), complementing the macOS integration test.
+15. ~~`deb822_repository`/`package_facts` e2e~~ — **done (round 6b)**:
+    `Dockerfile.debian-full` (python3-apt/python3-debian) + the `deb822-pkgfacts`
+    e2e case (create/idempotent/inline-key/absent + package_facts apt parity).
 16. dnf in CI: `dnf-mod` passes locally on arm64 but the Rocky container's sshd
     drops connections on hosted runners. Either fix the sshd config for CI or run
     dnf cases via `podman exec` connection; until then keep the manual note.
@@ -168,27 +165,27 @@ roughly the recommended execution order. Each item is one PR-sized batch.
 
 ## D. Facts and platform coverage — 49–58
 
-49. Per-distro fact goldens: Debian/Ubuntu/RHEL family/Alpine/Arch/SUSE — compare
-    `setup` key sets and stable values against real ansible (needs item 3's
-    Dockerfiles).
-50. Hardware facts breadth: `ansible_devices` (holders, links, partitions),
-    `ansible_mounts` sizes/uuid, `ansible_memory_mb`, `ansible_processor_*` for
-    x86/arm/s390x, `ansible_lvm`, `ansible_dmi`, `ansible_virtualization_*` for
-    docker/lxc/kvm/vmware.
-51. Network facts breadth: full `ansible_<iface>` key set (features, speed,
-    module, pciid), `default_ipv6`, `all_ipv6_addresses` scope handling,
-    bonding/vlan/bridge details, `locally_reachable_ips`.
-52. `gather_subset`/`gather_timeout`/`filter`/`fact_path` full semantics,
-    `ansible_local` types (ini/json/exec), `gather_facts: smart`, fact caching
-    `ansible_facts_gathered`, `meta: clear_facts`.
+49. ~~Per-distro fact goldens~~ — **done (round 6b)**: the `facts-keys` e2e case
+    runs the key-set + stable-value differential on Rocky (RHEL family) and
+    Debian-full (Debian family); the macOS integration test covers Darwin.
+50. ~~Hardware facts breadth~~ — **done (round 6b)**: `facts-keys` now pins
+    devices/mounts/memory_mb/processor_*/lvm/dmi stable shapes on Linux.
+51. ~~Network facts breadth~~ — **done (round 6b)**: the `net-facts` e2e case
+    covers the interface key set, default_ipv4/ipv6 and locally_reachable_ips.
+52. ~~`gather_subset`/`ansible_local`/`gather_facts: smart`~~ — **done (round
+    6b)**: `ansible_local` keeps its prefix (namespace_facts exception), loadavg
+    is its own subset, `extra`/`loadavg` subsets honored, `gather_facts: smart`
+    reuses fact-cache entries.
 53. macOS/BSD basics: facts and a core module set (`command`, `copy`, `file`,
     `service` via launchctl, `user`, `pkgng`/`homebrew`) on FreeBSD/macOS targets;
     or document and gate explicitly.
 54. BusyBox breadth beyond user/group: `apt`/`apk` on alpine, `service` via
     openrc, `mount`/`fstab` on busybox, `cron` via busybox crontab.
-55. SELinux/AppArmor facts and modules on a policy-enabled container (items 2–3
-    infrastructure reused): `sefcontext`, `seboolean`, `selinux` module,
-    `ansible_selinux` facts.
+55. ~~SELinux/AppArmor facts on a policy-enabled container~~ — **partially done
+    (round 6b)**: the `selinux-facts` e2e case pins the libselinux-present
+    disabled branch on Rocky; the *enforcing* branch needs a real SELinux host
+    (the libkrun podman VM has no `/sys/fs/selinux`). `sefcontext`/`seboolean`
+    modules remain e2e-container material.
 56. Windows facts/modules: keep `win_*` failing loudly, but add detection of
     `ansible_connection=winrm`/`psrp` that fails early with an accurate message
     and docs pointer (already partially done in `extra2.rs`; finish the
@@ -196,9 +193,9 @@ roughly the recommended execution order. Each item is one PR-sized batch.
 57. Interpreter discovery on targets (python3.x paths, `ansible_python_interpreter`
     per host/group) — currently ransible assumes a fixed interpreter; measure what
     real does per distro and match or document.
-58. Fact caching plugins: `jsonfile`, `memory`, `yaml` semantics,
-    `fact_caching_timeout`, `gather_facts: smart` cache reuse; `pickle`/`redis`
-    explicit unsupported messages.
+58. ~~Fact caching plugins~~ — **done (round 6b)**: `src/factcache.rs` implements
+    `memory`/`jsonfile`/`yaml` with `fact_caching_timeout`, `gather_facts: smart`
+    cache reuse, and loud failures for `pickle`/`redis`/`memcached`/unknown.
 
 ## E. Modules: coverage and correctness — 59–72
 

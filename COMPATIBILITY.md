@@ -573,3 +573,46 @@ document this.
   toolchain the lean cross-target builds cannot carry).
 - `IMPROVEMENTS.md` records the round-6 100-item plan and what landed vs what is
   blocked on per-distro containers / multi-day module work.
+
+## Round 6b: container matrix, fact caching, gather_subset (2026-12-20)
+
+The container-blocked items from round 6, unblocked with podman, plus fact
+caching and the remaining `gather_subset` semantics.
+
+### Container matrix (`tests/e2e/`)
+
+- `Dockerfile.rocky` gains `python3-libselinux` so the SELinux fact branch is
+  exercised (lib present, SELinux disabled in the libkrun VM — the disabled
+  branch is what's verifiable here).
+- `Dockerfile.debian-full` adds `python3-apt` + `python3-debian` so real ansible
+  can run `deb822_repository`/`package_facts` deterministically (ransible modules
+  are native and need neither).
+- New e2e cases: `selinux-facts` (SELinux fact parity on the disabled branch),
+  `deb822-pkgfacts` (deb822_repository create/idempotent/inline-key/absent +
+  package_facts apt parity), and `facts-keys` extended with hardware fact value
+  parity (devices/mounts/memory_mb/processor/lvm/dmi stable shapes).
+- True SELinux-enforcing e2e (items 2/3/55's enabled branch) needs an SELinux
+  host; the libkrun podman VM has no `/sys/fs/selinux` even with `--privileged`.
+
+### Fact caching (`src/factcache.rs`, item 58)
+
+- `fact_caching` / `fact_caching_connection` / `fact_caching_prefix` /
+  `fact_caching_timeout` config (ansible.cfg `[defaults]` + `ANSIBLE_FACT_CACHING_*`
+  env). Supported plugins: `memory` (default, process-local), `jsonfile`, `yaml`
+  (file-backed). `pickle`/`redis`/`memcached`/`mongodb`/unknown fail loudly with
+  an accurate message (exit 2), never a silent no-op.
+- `gather_facts: smart` reuses cached facts for hosts that already have them and
+  skips the setup task on a full hit; a miss gathers and stores. `gather_facts:
+  true` always gathers (cache is write-through only for smart).
+
+### gather_subset / ansible_local (item 52)
+
+- `ansible_local` keeps its `ansible_` prefix in `ansible_facts` (ansible's
+  `namespace_facts` strips the prefix from every fact *except* `ansible_local`);
+  ransible's executor was stripping it too aggressively.
+- `loadavg` is its own gather_subset (gathered under `all` or `loadavg`, not
+  `hardware`), matching real's `LoadAvgFactCollector`.
+- The `extra` subset and explicit `loadavg` subset are now honored by the
+  `gather_subset` filter.
+- `discovered_interpreter_python` remains the one documented key-set divergence
+  (ansible's interpreter-discovery artifact; ransible does not implement it).
