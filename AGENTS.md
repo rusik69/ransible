@@ -52,6 +52,12 @@ unless a divergence is known and deliberate).
 Primary development and all OS-matrix testing happen in the Proxmox lab at
 `root@192.168.178.41` (LAN `192.168.178.0/24`), not on the laptop.
 
+- External USB HDD `/dev/sdb1` (ext4, label `2tb`) is mounted at `/mnt` via
+  `/etc/fstab` (`nofail,x-systemd.device-timeout=15s`). PVE directory storage
+  `hdd` at `/mnt/vmstore` (`is_mountpoint /mnt`) holds the heavy test VM disks
+  (`freebsd15` 230 and `win2025` 240, qcow2); `omp` (110) and the Linux test
+  LXCs stay on internal `local-lvm`.
+
 ### Dev container: LXC 110 `omp` (Debian 13) — `ssh root@192.168.178.210`
 
 - 4 cores / 8 GB RAM / 40 GB disk, static `192.168.178.210`, onboot.
@@ -76,6 +82,25 @@ Primary development and all OS-matrix testing happen in the Proxmox lab at
   (or `cargo`/`make check`). Verified green in this container: `make check`
   (fmt + clippy + unit/integration/probe/server tests against real
   ansible-core 2.22.1) and `make ui-smoke` (jsdom).
+
+### CI runner: LXC 111 `ci-runner` (Debian 13) — `ssh root@192.168.178.211`
+
+- Dedicated 4 cores / 4 GB RAM / 24 GB rootfs on `local-lvm`, static
+  `192.168.178.211`, `onboot=1`, `features=nesting=1,keyctl=1`, root SSH keys
+  from `/etc/pve/priv/authorized_keys`.
+- Repository-scoped self-hosted GitHub Actions runner for
+  `rusik69/ransible`: `/home/ghrunner/actions-runner`, user `ghrunner`,
+  systemd service `actions.runner.rusik69-ransible.ci-runner-ransible.service`,
+  labels `self-hosted`, `Linux`, `X64`, `ransible`. Toolchain: Rust stable
+  (rustup with rustfmt/clippy), Node.js/npm, pipx, musl-tools, build-essential,
+  `pkg-config`, `libssl-dev`, `expect`, `sshpass`, `rsync`, `socat`.
+- `.github/workflows/ci.yml` runs Linux jobs on this runner; every job has an
+  owner guard (`github.repository == 'rusik69/ransible'` and
+  `github.actor == 'rusik69'`, plus push `head_commit.author.username ==
+  'rusik69'` or `workflow_dispatch`). CI has no `pull_request` trigger so fork
+  PRs never reach the runner; the repo's fork-PR workflow approval policy is
+  `all_external_contributors`. `e2e` stays on GitHub-hosted Ubuntu because
+  rootless podman cannot map user namespaces inside the unprivileged LXC.
 
 ### Linux OS targets — LXC containers (use these, not laptop podman)
 
@@ -105,8 +130,8 @@ Ensure `sshd` + `python3` are installed/enabled per distro.
 
 | VMID | name | OS | IP | notes |
 |---|---|---|---|---|
-| 230 | `freebsd15` | FreeBSD 15.0-RELEASE-p14 | 192.168.178.231 | BIOS, virtio-scsi 8G disk, 1024 MB; `root` SSH key auth; `python3` at `/usr/local/bin/python3`; console on VGA |
-| 240 | `win2025` | Windows Server 2025 Standard Evaluation (Desktop Experience) | 192.168.178.232 | machine `q35`, OVMF + Secure Boot keys (`efidisk0 ... pre-enrolled-keys=1`), vTPM 2.0, 4 cores / 6 GB, 40G SATA, `e1000`; install ISO + `windows-unattend.iso`; Administrator SSH key access + OpenSSH Server configured on first logon |
+| 230 | `freebsd15` | FreeBSD 15.0-RELEASE-p14 | 192.168.178.231 | BIOS, virtio-scsi 8G qcow2 on `hdd`, 2048 MB; `root` SSH key auth; `python3` at `/usr/local/bin/python3`; virtio-balloon built into GENERIC + `qemu-guest-agent` installed/enabled; console on VGA |
+| 240 | `win2025` | Windows Server 2025 Standard Evaluation (Server Core) | 192.168.178.232 | machine `q35`, OVMF + Secure Boot keys (`efidisk0 ... pre-enrolled-keys=1`), vTPM 2.0, 2 cores / 4 GB, 32G SATA qcow2 on `hdd`, `e1000`; install ISO + `windows-unattend.iso`; Administrator SSH key access + OpenSSH Server configured on first logon; virtio-win Balloon/vioserial drivers + QEMU guest agent; balloon 2048 |
 
 - FreeBSD 15 uses `nuageinit`, which only reads **network-config v2**; Proxmox's
   generated v1 config is silently ignored. The VM therefore boots a custom
@@ -120,7 +145,8 @@ Ensure `sshd` + `python3` are installed/enabled per distro.
 - Windows install media: `/var/lib/vz/template/iso/WindowsServer2025-Eval.iso`
   (eval ISO) + `/var/lib/vz/template/iso/windows-unattend.iso` (autounattend
   with UEFI partition layout, `/IMAGE/NAME = Windows Server 2025 Standard
-  Evaluation (Desktop Experience)`, product key `MFY9F-XBN2F-TYFMP-CCV49-RMYVH`,
+  Evaluation` = the Server Core image; the Desktop Experience image adds
+  ` (Desktop Experience)`, product key `MFY9F-XBN2F-TYFMP-CCV49-RMYVH`,
   static IP `192.168.178.232/24 gw 192.168.178.1 dns 1.1.1.1`, auto-logon and
   FirstLogonCommands to set the static IP, install/start OpenSSH Server, open
   firewall TCP 22 (`netsh advfirewall firewall add rule ...`) and write
@@ -138,12 +164,24 @@ Ensure `sshd` + `python3` are installed/enabled per distro.
   so reboots go straight to Windows; the ISOs remain attached as `ide0`/`ide1`
   for reinstalls (set boot order `ide0;sata0` again). Administrator password
   is in the unattend ISO on the Proxmox host (do not commit secrets).
+  Virtio drivers are installed from `/var/lib/vz/template/iso/virtio-win.iso`
+  (attached temporarily as `ide2`, then deleted): `pnputil /add-driver ...
+  Balloon\2k25\amd64\balloon.inf /install`, `vioserial\2k25\amd64\vioser.inf
+  /install`, and `msiexec /i guest-agent\qemu-ga-x86_64.msi /qn`; `QEMU-GA`
+  service is Automatic, `BALLOON` driver running, `balloon: 2048` in `qm`.
   Verified from the omp container: static IP `192.168.178.232`, hostname
-  `win2025-test`, `sshd` Running, key-only SSH as `Administrator` with
-  PowerShell as default shell, survives reboot.
+  `win2025-test`, `InstallationType=Server Core`, no `C:\Windows\explorer.exe`,
+  `sshd` Running, key-only SSH as `Administrator` with PowerShell as default
+  shell, `qm agent 240 ping` OK, 4 GB RAM visible, boots from `hdd`.
+- FreeBSD 230: `virtio_balloon` is built into GENERIC (`vtballoon0`), and
+  `qemu-guest-agent` is installed via pkg with `qemu_guest_agent_enable=YES`;
+  `qm agent 230 ping` OK, `balloon: 1024` in `qm`, 2 GB RAM visible.
 - For BSD/Windows tests, reach VMs via `ssh root@192.168.178.41` -> `qm` or
   directly via their static IPs from the `omp` container (FreeBSD: `root`;
   Windows: `Administrator`).
+- `omp`'s key is already authorized on the Proxmox host
+  (`/etc/pve/priv/authorized_keys`), the Proxmox host's `/root/.ssh/id_rsa.pub`
+  is authorized in `omp`, and both directions were verified over SSH.
 
 ### Running tests against the lab
 
