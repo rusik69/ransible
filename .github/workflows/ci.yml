@@ -198,6 +198,8 @@ jobs:
         run: |
           pipx install ansible-core
           pipx inject ansible-core jmespath
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          ansible-galaxy collection install community.general ansible.posix
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
       - run: cargo build
       - run: python3 tests/tools/erraudit.py
@@ -224,6 +226,8 @@ jobs:
         run: |
           pipx install ansible-core
           pipx inject ansible-core jmespath
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          ansible-galaxy collection install community.general ansible.posix
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
       - run: cargo build
       - run: python3 tests/tools/checkaudit.py
@@ -250,6 +254,8 @@ jobs:
         run: |
           pipx install ansible-core
           pipx inject ansible-core jmespath
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          ansible-galaxy collection install community.general ansible.posix
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
       - run: cargo build
       - run: python3 tests/tools/idemaudit.py
@@ -276,6 +282,8 @@ jobs:
         run: |
           pipx install ansible-core
           pipx inject ansible-core jmespath
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          ansible-galaxy collection install community.general ansible.posix
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
       - run: cargo build
       - run: python3 tests/tools/keyaudit.py
