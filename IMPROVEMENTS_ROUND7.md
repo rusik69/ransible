@@ -70,9 +70,13 @@ means landed earlier and re-verified here.
 18. ~~Linux `user_shell`/`user_dir` from passwd (`getent`/`/etc/passwd`) rather
     than `$SHELL`/`$HOME`, matching real on non-login shells.~~
 19. ~~FreeBSD devices drive regex includes `da*` so `/dev/da0` slices appear.~~
-20. Add the same key-set + stable-value differential for Windows once the
+20. ~~Add the same key-set + stable-value differential for Windows once the
     replacement win2025 VM is available (currently excluded: ransible fails
-    loudly on winrm/psrp; verify the error matrix only).
+    loudly on winrm/psrp; verify the error matrix only).~~ **done (error matrix)**:
+    `make lab-windows-audit` verifies SSH reachability of win2025 and loud
+    rejection for winrm/psrp/`win_ping`/`ansible.windows.win_ping`. Real Ansible
+    facts over SSH need Python on the target and its winrm path needs pywinrm
+    (absent in the lab), so Windows fact differential stays out of scope.
 
 ## B. Distro-specific fact detail — 21–30
 
@@ -86,7 +90,9 @@ means landed earlier and re-verified here.
 26. Ubuntu 26.04 container once available for Python 3.14/dnf? coverage.
 27. Alpine busybox applet parity audit (`service`, `mount`, `cron`, `user`,
     `group`) via `tests/tools/busybox_parity.sh` extended to lab hosts.
-28. FreeBSD pkg/rc.conf/service module differential on `freebsd15`.
+28. ~~FreeBSD pkg/rc.conf/service module differential on `freebsd15`.~~
+    **done**: `make lab-freebsd-audit` compares package/service/mount facts,
+    pkgng, sysrc, service enable/start, user/group, cron/cronvar and mount.
 29. macOS fact key/value drift check in CI (existing keyset test only checks
     keys; add stable-value comparison).
 30. ~~Fact subset filtering (`gather_subset` combinations) differential per distro.~~
@@ -148,11 +154,31 @@ means landed earlier and re-verified here.
 
 ## E. BSD & macOS coverage — 61–68
 
-61. FreeBSD `pkgng` module install/remove/audit differential.
-62. FreeBSD `service` (rc.conf + rc.d) differential.
-63. FreeBSD `sysrc`, `user`/`group`, `cron`, `mount`, `fstab` differential.
-64. FreeBSD `pkg` facts / `package_facts` support check.
-65. FreeBSD `jail` connection plugin (explicit unsupported or implement).
+61. ~~FreeBSD `pkgng` module install/remove/audit differential.~~ **done**:
+    native `pkgng` (community.general) with present/latest/absent, check mode,
+    update/cached/globs, autoremove and exact result keys; verified install,
+    idempotence, remove, absent/check-mode against community.general on FreeBSD 15.
+62. ~~FreeBSD `service` (rc.conf + rc.d) differential.~~ **done**: FreeBSD
+    `pw`/sysrc path for enabled/disabled (rcvar discovery + sysrc verification),
+    onestart/onestop/onereload/onestatus state handling, check-mode early return
+    and `enabled`/`state`/`name` result keys match real.
+63. ~~FreeBSD `sysrc`, `user`/`group`, `cron`, `mount`, `fstab` differential.~~
+    **done**: `sysrc` (present/absent/value_present/value_absent, jail/path/delim),
+    FreeBSD `user` (pw/chpass, groups lookup, lock, create/modify/delete) and
+    `group` (pw groupadd/mod/del), cron/cronvar result shape, FreeBSD
+    `mount_facts` (mount_points/aggregate_mounts/ansible_context/statfs) and
+    `mount` fstab logical comparison + result keys all match real in
+    `make lab-freebsd-audit`.
+64. ~~FreeBSD `pkg` facts / `package_facts` support check.~~ **done**:
+    `package_facts` detects `pkg` on FreeBSD and parses `pkg query` fields
+    (version/revision/port_epoch types, origin, installed, automatic, arch,
+    category, prefix, vital); 501 installed packages match real exactly.
+    `service_facts` FreeBSD path uses `service -e` + describe/status and matches
+    all 32 services (including real's `pid: N/A` quirk and unknown-only rows).
+65. ~~FreeBSD `jail` connection plugin (explicit unsupported or implement).~~
+    **done (explicit unsupported)**: `ansible_connection=jail` fails loudly with
+    `unsupported connection plugin 'jail'`; real's jail plugin also fails on the
+    controller because `jls` is absent.
 66. macOS `homebrew`/`launchctl` service module integration test expansion.
 67. macOS facts stable-value differential vs real in CI.
 68. BSD network facts on OpenBSD/NetBSD (document/gate explicitly if unsupported).

@@ -1,4 +1,4 @@
-.PHONY: ui-smoke check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci keyaudit erraudit checkaudit idemaudit lab-audit lab-module-audit lab-subset-audit
+.PHONY: ui-smoke check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci keyaudit erraudit checkaudit idemaudit lab-audit lab-module-audit lab-subset-audit lab-windows-audit lab-freebsd-audit
 CARGO ?= cargo
 all: build
 
@@ -85,6 +85,14 @@ lab-module-audit: build
 # Differential gather_subset key-set audit across the Proxmox lab
 lab-subset-audit: build
 	python3 tests/tools/lab_facts_audit.py --subsets
+
+# Windows VM error-matrix audit (winrm/psrp/win_* fail loudly)
+lab-windows-audit: build
+	python3 tests/tools/lab_windows_audit.py
+
+# Differential FreeBSD module audit (facts/service/pkgng/sysrc/user/group/mount/cron)
+lab-freebsd-audit: build
+	python3 tests/tools/lab_freebsd_audit.py
 
 # Wall-clock comparison vs ansible-playbook (tests/bench/bench.sh HOSTS="1 50 500")
 bench: release

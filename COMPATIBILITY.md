@@ -845,3 +845,47 @@ identical to the normal run; only `ansible_python`, `ansible_python_version` and
   (`gather_subset` key sets across 6 expressions x 8 hosts), and
   `make lab-module-audit` (module matrix summary diff + second-run idempotence +
   check-mode state contract + inventory `--list` JSON parity) all pass 8/8 hosts.
+
+
+### Round 7 follow-ups: FreeBSD modules + Windows error matrix (2026-12-20)
+
+- FreeBSD `package_facts`: detects `pkg` and mirrors ansible-core's PKG parser
+  (`pkg query "%n\t%v\t%R\t%t\t%a\t%q\t%o\t%p\t%V"`): version `_revision`
+  and `,port_epoch` splitting (epoch is an int 0 when absent, string otherwise),
+  arch from `FreeBSD:15:amd64` -> `amd64`, category first path segment, prefix,
+  installed timestamp, automatic/vital booleans. 501 packages exact match.
+- FreeBSD `service_facts`: `service -e` enabled list, per-service `describe` +
+  `status`; `running` sets `pid: "N/A"` (matching ansible-core 2.22's
+  `stdout[0]` match bug), `is not running` -> `stopped`, otherwise `unknown`.
+  32/32 services exact match.
+- FreeBSD `service` module: rcvar discovery from `service <name> rcvar`, current
+  value via `sysrc -n`, change via `sysrc key=YES|NO` then verified with
+  `service <name> enabled`; state via `onestatus`/`onestart`/`onestop`/
+  `onereload`; check-mode change returns `{changed: true, msg: "changing service
+  enablement"}`; `enabled`/`state`/`name` result keys match real.
+- New native modules: `community.general.sysrc` (present/absent/value_present/
+  value_absent, `path`/`jail`/`delim`, value result semantics) and
+  `community.general.pkgng` (present/latest/absent, cached, use_globs,
+  rootdir/chroot/jail, ignore_osver, autoremove, check mode, stdout/stderr/
+  lines, exact messages).
+- FreeBSD `user` uses `pw useradd/usermod/userdel` + `chpass` + `pw lock/unlock`
+  and reports group membership from `/etc/group` minus the primary group
+  (`root` -> `operator`); `group` uses `pw groupadd/groupmod/groupdel` with
+  `force` rejection on delete. User/group create/list/delete differentials match.
+- FreeBSD `mount_facts` returns ansible-core 2.22's `mount_points`/
+  `aggregate_mounts` shape (fstab entries + mounted `mount` entries such as
+  `/dev`, `ansible_context`, statfs block/inode/size fields, `uuid: null`);
+  volatile size fields vary only by the temporary module payload real Ansible
+  copies to the target during execution. `ansible.posix.mount` fstab handling
+  compares parsed fields (no spurious rewrite when formatting differs) and
+  returns real's `src/opts/dump/passno/boot/fstab/backup_file/name/fstype` keys.
+- `cronvar` returns `vars` as a list of variable names like real (was a map).
+- Makefile/lab: `make lab-freebsd-audit` (`tests/tools/lab_freebsd_audit.py`)
+  runs 26 differential checks on freebsd15 (facts, sysrc state machine, pkgng
+  idempotent/check, service, user/group lookup + deterministic create/delete,
+  cron/cronvar, mount check + fstab-untouched assertion). `make
+  lab-windows-audit` (`tests/tools/lab_windows_audit.py`) verifies win2025 SSH
+  reachability and loud rejection of winrm, psrp, win_ping and
+  ansible.windows.win_ping. Windows fact gathering stays out of scope: real
+  Ansible over SSH needs target Python and its winrm path needs pywinrm, neither
+  present in the lab.

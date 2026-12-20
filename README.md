@@ -47,13 +47,13 @@ Open the printed URL. On first start an `admin` user is created (generated passw
 ## Platforms
 Release binaries (GitHub Releases, with SHA256SUMS and build provenance): Linux x86_64/aarch64 (glibc and static musl), macOS x86_64/aarch64, Windows x86_64/aarch64 (SSH controller; the `local` connection needs a POSIX `sh`). Targets must pass `make check-targets`.
 
-Managed targets tested in the Proxmox lab: Debian 13, Ubuntu 24.04, Alpine 3.24, Rocky Linux 9, AlmaLinux 10, Arch Linux, openSUSE Leap 16, FreeBSD 15 (facts key-set + stable-value differential is green on all of them). Windows targets (winrm/psrp/`win_*`) are not supported and fail loudly.
+Managed targets tested in the Proxmox lab: Debian 13, Ubuntu 24.04, Alpine 3.24, Rocky Linux 9, AlmaLinux 10, Arch Linux, openSUSE Leap 16, FreeBSD 15 (facts + module differentials are green on Linux/FreeBSD; FreeBSD additionally covers pkgng/sysrc/service/user/group/cron/mount/mount_facts). Windows targets (winrm/psrp/`win_*`) are not supported and fail loudly (error matrix enforced by `make lab-windows-audit` on win2025).
 
 ## Vault
 `ransible vault encrypt|decrypt|view|rekey|encrypt_string --vault-password-file pw`; encrypted vars files, `!vault` values and encrypted `copy`/`template` sources are decrypted transparently (`--vault-password-file`, `--ask-vault-pass`, `ANSIBLE_VAULT_PASSWORD_FILE`). Files interoperate with `ansible-vault`.
 
 ## Development
-`make check` (fmt, clippy, tests), `make e2e` (differential vs real ansible on podman), `make lab-audit` / `make lab-subset-audit` / `make lab-module-audit` (differential facts, gather_subset key sets, module matrix + idempotence + check-mode + inventory across the Proxmox OS lab in `tests/proxmox/inventory.ini`: Debian 13, Ubuntu 24.04, Alpine 3.24, Rocky 9, AlmaLinux 10, Arch, openSUSE Leap 16, FreeBSD 15), `make security` (cargo-audit, cargo-deny). See `AGENTS.md`, `COMPATIBILITY.md`, `IMPROVEMENTS_ROUND7.md`.
+`make check` (fmt, clippy, tests), `make e2e` (differential vs real ansible on podman), `make lab-audit` / `make lab-subset-audit` / `make lab-module-audit` / `make lab-freebsd-audit` / `make lab-windows-audit` (differential facts, gather_subset key sets, module matrix + idempotence + check-mode + inventory across the Proxmox OS lab in `tests/proxmox/inventory.ini`: Debian 13, Ubuntu 24.04, Alpine 3.24, Rocky 9, AlmaLinux 10, Arch, openSUSE Leap 16, FreeBSD 15; FreeBSD module audit and Windows error matrix), `make security` (cargo-audit, cargo-deny). See `AGENTS.md`, `COMPATIBILITY.md`, `IMPROVEMENTS_ROUND7.md`.
 
 ## Testing
 `cargo test` runs fixtures in `tests/fixtures` on the local connection. Fixtures were also checked

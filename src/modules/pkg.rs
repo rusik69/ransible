@@ -12,6 +12,11 @@ pub(super) fn detect_pkg(ctx: &Ctx) -> Result<String> {
             });
         }
     }
+    if ctx.conn.exec("uname -s")?.stdout.trim() == "FreeBSD"
+        && ctx.conn.exec("command -v pkg")?.rc == 0
+    {
+        return Ok("pkg".into());
+    }
     bail!("no supported package manager found")
 }
 
@@ -24,9 +29,10 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     }
     let mgr = match module {
         "apt" => "apt".to_string(),
-        "yum" | "dnf" | "apk" | "pacman" | "zypper" => module.to_string(),
+        "yum" | "dnf" | "apk" | "pacman" | "zypper" | "pkg" => module.to_string(),
         "dnf5" => "dnf".to_string(),
         "homebrew" | "brew" => "brew".into(),
+        "pkgng" => "pkg".into(),
         _ => detect_pkg(ctx)?,
     };
     let state = st(a, "state").unwrap_or_else(|| "present".into());
@@ -44,6 +50,7 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
             "pacman" => "pacman -Sy",
             "zypper" => "zypper --non-interactive refresh",
             "brew" => "brew update",
+            "pkg" => "pkg update",
             "dnf" | "yum" => "true",
             _ => "true",
         };
@@ -79,6 +86,7 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
                 "brew list --formula {p} >/dev/null 2>&1 || brew list --cask {p} >/dev/null 2>&1",
                 p = q(p)
             ),
+            "pkg" => format!("BATCH=yes pkg info -e {}", q(p)),
             _ => format!("rpm -q {} >/dev/null 2>&1", q(p)),
         };
         Ok(ctx.conn.exec(&cmd)?.rc == 0)
@@ -111,6 +119,7 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
             "pacman" => format!("pacman -S --noconfirm --needed {}", joined(&to_install)),
             "zypper" => format!("zypper --non-interactive install {}", joined(&to_install)),
             "brew" => format!("brew install {}", joined(&to_install)),
+            "pkg" => format!("BATCH=yes pkg install -y {}", joined(&to_install)),
             m => format!("{m} install -y {}", joined(&to_install)),
         };
         if state == "latest" {
@@ -118,6 +127,10 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
             let sim = match mgr.as_str() {
                 "apt" => Some(format!(
                     "apt-get -s install {} | grep -E '^Inst ' | wc -l",
+                    joined(&to_install)
+                )),
+                "pkg" => Some(format!(
+                    "BATCH=yes pkg upgrade -n {} 2>&1 | grep -c 'will be affected' || true",
                     joined(&to_install)
                 )),
                 _ => None,
@@ -168,6 +181,7 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
                 "pacman" => format!("pacman -R --noconfirm {}", joined(&to_remove)),
                 "zypper" => format!("zypper --non-interactive remove {}", joined(&to_remove)),
                 "brew" => format!("brew uninstall {}", joined(&to_remove)),
+                "pkg" => format!("BATCH=yes pkg delete -y {}", joined(&to_remove)),
                 m => format!("{m} remove -y {}", joined(&to_remove)),
             };
             let o = ctx.conn.exec(&cmd)?;
@@ -179,6 +193,281 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     }
     let mut r = res(changed);
     r.insert("msg".into(), msgs.join("; ").into());
+    Ok(r)
+}
+
+/// community.general.pkgng: binary packages on FreeBSD using pkg(8).
+pub(super) fn pkgng(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let state = st(a, "state").unwrap_or_else(|| "present".into());
+    let mut names = if a.contains_key("name") {
+        list(a, "name")
+    } else {
+        list(a, "pkg")
+    };
+    if names.is_empty() {
+        return Ok(fail("missing required arguments: name".to_string()));
+    }
+    if names.len() == 1 && (names[0].contains(',') || names[0].contains(' ')) {
+        names = names[0]
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|x| !x.is_empty())
+            .map(String::from)
+            .collect();
+    }
+    let cached = bo(a, "cached", false);
+    let use_globs = a.get("use_globs").and_then(loose_bool).unwrap_or(true);
+    let dir_arg = if let Some(v) = st(a, "rootdir") {
+        format!(" --rootdir={}", q(&v))
+    } else if let Some(v) = st(a, "chroot") {
+        format!(" --chroot={}", q(&v))
+    } else if let Some(v) = st(a, "jail") {
+        format!(" --jail={}", q(&v))
+    } else {
+        String::new()
+    };
+    let env = if bo(a, "ignore_osver", false) {
+        "BATCH=yes LANGUAGE=C LC_ALL=C IGNORE_OSVERSION=yes"
+    } else {
+        "BATCH=yes LANGUAGE=C LC_ALL=C"
+    };
+    let dir = format!("{env} pkg{dir_arg}");
+    let run =
+        |args: &str| -> Result<crate::conn::Output> { ctx.conn.exec(&format!("{dir} {args}")) };
+    let query = |name: &str| -> Result<bool> {
+        let g = if use_globs { "-g " } else { "" };
+        Ok(run(&format!("info {g}-e {}", q(name)))?.rc == 0)
+    };
+    let query_update = |name: &str| -> Result<bool> {
+        let o = ctx
+            .conn
+            .exec(&format!("{dir} upgrade -n {} 2>&1 || true", q(name)))?;
+        if o.rc == 1 {
+            return Ok(true);
+        }
+        Ok(o.stdout.lines().any(|l| {
+            let l = l.trim();
+            l.starts_with("The following ")
+                && l.contains("will be affected")
+                && l.split_whitespace()
+                    .nth(2)
+                    .and_then(|n| n.parse::<i64>().ok())
+                    .unwrap_or(0)
+                    > 0
+        }))
+    };
+    let mut changed = false;
+    let mut msgs: Vec<String> = vec![];
+    let mut out_all = String::new();
+    let mut err_all = String::new();
+
+    if names.iter().any(|n| n == "*") && state == "latest" {
+        let o = run(if ctx.check {
+            "upgrade -n"
+        } else {
+            "upgrade -y"
+        })?;
+        out_all.push_str(&o.stdout);
+        err_all.push_str(&o.stderr);
+        if o.rc != 0 && !ctx.check {
+            return Ok(fail(format!(
+                "failed to upgrade all packages: {}",
+                o.stderr.trim()
+            )));
+        }
+        let mut n = 0i64;
+        for l in o.stdout.lines() {
+            let l = l.trim();
+            for key in [
+                "Number of packages to be upgraded:",
+                "Number of packages to be reinstalled:",
+            ] {
+                if let Some(v) = l.strip_prefix(key) {
+                    n += v.trim().parse::<i64>().unwrap_or(0);
+                }
+            }
+        }
+        if n > 0 {
+            changed = true;
+            msgs.push(format!("updated {n} package(s)"));
+        } else {
+            msgs.push("no packages need upgrades".into());
+        }
+        names.retain(|n| n != "*");
+    }
+
+    let mut installs: Vec<String> = vec![];
+    let mut upgrades: Vec<String> = vec![];
+    let mut removes: Vec<String> = vec![];
+    if state == "present" || state == "latest" {
+        if !ctx.check && !cached {
+            let o = run("update")?;
+            out_all.push_str(&o.stdout);
+            err_all.push_str(&o.stderr);
+            if o.rc != 0 {
+                return Ok(fail(format!(
+                    "Could not update catalogue [{}]: {} {}",
+                    o.rc,
+                    o.stdout.trim(),
+                    o.stderr.trim()
+                )));
+            }
+        }
+        for name in &names {
+            let installed = query(name)?;
+            if installed && state == "present" {
+                continue;
+            }
+            if installed {
+                if !query_update(name)? {
+                    continue;
+                }
+                upgrades.push(name.clone());
+            } else {
+                installs.push(name.clone());
+            }
+        }
+        let mut total = 0usize;
+        if !installs.is_empty() {
+            if ctx.check {
+                total += installs.len();
+            } else {
+                let mut args = String::from("install -g ");
+                if cached {
+                    args.push_str("-U ");
+                }
+                args.push_str("-y ");
+                args.push_str(&installs.iter().map(|x| q(x)).collect::<Vec<_>>().join(" "));
+                let o = run(&args)?;
+                out_all.push_str(&o.stdout);
+                err_all.push_str(&o.stderr);
+                let mut ok = 0usize;
+                for name in &installs {
+                    if query(name)? {
+                        ok += 1;
+                    } else {
+                        return Ok(fail(format!("failed to install {name}",)));
+                    }
+                }
+                total += ok;
+            }
+        }
+        if !upgrades.is_empty() {
+            if ctx.check {
+                total += upgrades.len();
+            } else {
+                let mut args = String::from("upgrade -g ");
+                if cached {
+                    args.push_str("-U ");
+                }
+                args.push_str("-y ");
+                args.push_str(&upgrades.iter().map(|x| q(x)).collect::<Vec<_>>().join(" "));
+                let o = run(&args)?;
+                out_all.push_str(&o.stdout);
+                err_all.push_str(&o.stderr);
+                let mut ok = 0usize;
+                for name in &upgrades {
+                    if !query_update(name)? {
+                        ok += 1;
+                    } else {
+                        return Ok(fail(format!("failed to upgrade {name}")));
+                    }
+                }
+                total += ok;
+            }
+        }
+        if total > 0 {
+            changed = true;
+            let mut parts = vec![];
+            if !installs.is_empty() {
+                parts.push(if installs.len() == 1 {
+                    "installed 1 package".to_string()
+                } else {
+                    format!("installed {} packages", installs.len())
+                });
+            }
+            if !upgrades.is_empty() {
+                parts.push(if upgrades.len() == 1 {
+                    "upgraded 1 package".to_string()
+                } else {
+                    format!("upgraded {} packages", upgrades.len())
+                });
+            }
+            msgs.push(parts.join("; "));
+        } else {
+            msgs.push(format!("package(s) already {state}"));
+        }
+    } else if state == "absent" {
+        for name in &names {
+            if query(name)? {
+                removes.push(name.clone());
+            }
+        }
+        let mut total = 0usize;
+        for name in &removes {
+            if !ctx.check {
+                let o = run(&format!("delete -y {}", q(name)))?;
+                out_all.push_str(&o.stdout);
+                err_all.push_str(&o.stderr);
+                if query(name)? {
+                    return Ok(fail(format!(
+                        "failed to remove {name}: {}",
+                        o.stdout.trim()
+                    )));
+                }
+            }
+            total += 1;
+        }
+        if total > 0 {
+            changed = true;
+            msgs.push(format!("removed {total} package(s)"));
+        } else {
+            msgs.push("package(s) already absent".into());
+        }
+    } else {
+        return Ok(fail(format!(
+            "value of state must be one of: absent, latest, present, got: {state}"
+        )));
+    }
+
+    if bo(a, "autoremove", false) {
+        let o = run("autoremove -n")?;
+        out_all.push_str(&o.stdout);
+        err_all.push_str(&o.stderr);
+        let mut n = 0i64;
+        for l in o.stdout.lines() {
+            let l = l.trim();
+            if let Some(rest) =
+                l.strip_prefix("Deinstallation has been requested for the following ")
+                && let Some(v) = rest.split_whitespace().next()
+            {
+                n = v.parse::<i64>().unwrap_or(0);
+            }
+        }
+        if n > 0 {
+            if !ctx.check {
+                let o = run("autoremove -y")?;
+                out_all.push_str(&o.stdout);
+                err_all.push_str(&o.stderr);
+            }
+            changed = true;
+            msgs.push(format!("autoremoved {n} package(s)"));
+        } else {
+            msgs.push("no package(s) to autoremove".into());
+        }
+    }
+
+    let mut r = res(changed);
+    r.insert("msg".into(), msgs.join(", ").into());
+    r.insert("stdout".into(), out_all.clone().into());
+    r.insert(
+        "stdout_lines".into(),
+        Value::Array(out_all.lines().map(Value::from).collect()),
+    );
+    r.insert("stderr".into(), err_all.clone().into());
+    r.insert(
+        "stderr_lines".into(),
+        Value::Array(err_all.lines().map(Value::from).collect()),
+    );
     Ok(r)
 }
 
@@ -296,15 +585,29 @@ pub(super) fn package_facts(a: &Args, ctx: &Ctx) -> Result<Res> {
             .unwrap_or(false)
     };
     let mut mgrs: Vec<&str> = vec![];
-    for m in ["apt", "rpm", "pacman", "apk"] {
+    for m in ["apt", "rpm", "pacman", "apk", "pkg"] {
         let bin = match m {
             "apt" => "dpkg-query",
             "rpm" => "rpm",
             "pacman" => "pacman",
-            _ => "apk",
+            "apk" => "apk",
+            _ => "pkg",
         };
-        let asked = want.iter().any(|w| w == m);
-        if asked || (want.iter().any(|w| w == "auto") && have(bin) && mgrs.is_empty()) {
+        let aliases: &[&str] = match m {
+            "pkg" => &["pkg", "pkgng", "pkg5"],
+            _ => &[m],
+        };
+        let asked = want.iter().any(|w| aliases.contains(&w.as_str()));
+        let auto = want.iter().any(|w| w == "auto")
+            && mgrs.is_empty()
+            && have(bin)
+            && (m != "pkg"
+                || ctx
+                    .conn
+                    .exec("uname -s")
+                    .map(|o| o.stdout.trim() == "FreeBSD")
+                    .unwrap_or(false));
+        if asked || auto {
             if have(bin) {
                 mgrs.push(m);
             } else if asked {
@@ -359,6 +662,44 @@ pub(super) fn package_facts(a: &Args, ctx: &Ctx) -> Result<Res> {
                     push(
                         f[0],
                         json!({"name": f[0], "version": f[1], "release": f[2], "epoch": epoch, "arch": f[4], "source": "rpm"}),
+                    );
+                }
+            }
+            "pkg" => {
+                let o = ctx
+                    .conn
+                    .exec("LC_ALL=C LANGUAGE=C pkg query '%n\t%v\t%R\t%t\t%a\t%q\t%o\t%p\t%V'")?;
+                for l in o.stdout.lines() {
+                    let f: Vec<&str> = l.split('\t').collect();
+                    if f.len() < 9 {
+                        continue;
+                    }
+                    let (ver_raw, port_epoch): (&str, Value) = match f[1].split_once(',') {
+                        Some((v, e)) => (v, Value::from(e)),
+                        None => (f[1], Value::from(0)),
+                    };
+                    let (ver, revision) = match ver_raw.split_once('_') {
+                        Some((v, r)) => (v, r),
+                        None => (ver_raw, "0"),
+                    };
+                    let arch = f[5].split(':').nth(2).unwrap_or(f[5]);
+                    let category = f[6].split('/').next().unwrap_or(f[6]);
+                    push(
+                        f[0],
+                        json!({
+                            "name": f[0],
+                            "version": ver,
+                            "origin": f[2],
+                            "installed": f[3],
+                            "automatic": f[4] != "0",
+                            "arch": arch,
+                            "category": category,
+                            "prefix": f[7],
+                            "vital": f[8] != "0",
+                            "port_epoch": port_epoch,
+                            "revision": revision,
+                            "source": "pkg",
+                        }),
                     );
                 }
             }

@@ -100,17 +100,17 @@ pub(super) fn cronvar(a: &Args, ctx: &Ctx) -> Result<Res> {
     if let Some(f) = &file {
         r.insert("cron_file".into(), f.clone().into());
     }
-    let mut vars = Map::new();
+    let mut vars: Vec<Value> = vec![];
     for l in &lines {
-        if let Some((k, v)) = l.split_once('=')
+        if let Some((k, _v)) = l.split_once('=')
             && !k.is_empty()
             && !k.contains(' ')
             && !l.starts_with('#')
         {
-            vars.insert(k.to_string(), v.to_string().into());
+            vars.push(k.to_string().into());
         }
     }
-    r.insert("vars".into(), Value::Object(vars));
+    r.insert("vars".into(), Value::Array(vars));
     Ok(r)
 }
 
@@ -1003,6 +1003,14 @@ pub(super) fn firewalld_info(_a: &Args, ctx: &Ctx) -> Result<Res> {
 }
 
 pub(super) fn mount_facts(a: &Args, ctx: &Ctx) -> Result<Res> {
+    if ctx
+        .conn
+        .exec("test \"$(uname -s)\" = FreeBSD")
+        .map(|o| o.rc == 0)
+        .unwrap_or(false)
+    {
+        return freebsd_mount_facts(a, ctx);
+    }
     let sources = list(a, "sources");
     let src_cmd = if sources.is_empty() {
         "cat /proc/mounts".to_string()
@@ -1033,6 +1041,208 @@ pub(super) fn mount_facts(a: &Args, ctx: &Ctx) -> Result<Res> {
         .collect();
     let mut facts = Map::new();
     facts.insert("mounts".into(), Value::Array(mounts));
+    let mut r = res(false);
+    r.insert("ansible_facts".into(), Value::Object(facts));
+    Ok(r)
+}
+
+fn freebsd_mount_facts(a: &Args, ctx: &Ctx) -> Result<Res> {
+    use std::collections::HashMap;
+    // df -kP: 1024-byte blocks per mountpoint (total_k, avail_k)
+    let mut dfk: HashMap<String, (i64, i64)> = HashMap::new();
+    if let Ok(o) = sh(ctx, "df -kP") {
+        for l in o.stdout.lines().skip(1) {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() >= 6
+                && let (Ok(total), Ok(avail)) = (f[1].parse::<i64>(), f[3].parse::<i64>())
+            {
+                dfk.insert(f[f.len() - 1].to_string(), (total, avail));
+            }
+        }
+    }
+    // df -iPk: inode used/free per mountpoint (df -i always reports 512-blocks first)
+    let mut dfi: HashMap<String, (i64, i64)> = HashMap::new();
+    if let Ok(o) = sh(ctx, "df -iPk") {
+        for l in o.stdout.lines().skip(1) {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() >= 9
+                && let (Ok(u), Ok(fr)) = (f[5].parse::<i64>(), f[6].parse::<i64>())
+            {
+                dfi.insert(f[f.len() - 1].to_string(), (u, fr));
+            }
+        }
+    }
+    // dumpfs (UFS): fsize (fragment size) and bsize for each fstab device
+    let mut dump: HashMap<String, (i64, i64)> = HashMap::new();
+    if let Ok(o) = sh(ctx, "cat /etc/fstab") {
+        for line in o.stdout.lines() {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            let f: Vec<&str> = t.split_whitespace().collect();
+            if f.len() >= 4
+                && matches!(f[2], "ufs" | "ffs")
+                && let Ok(d) = sh(ctx, &format!("dumpfs {}", q(f[0])))
+            {
+                let mut fsize = 0i64;
+                let mut bsize = 0i64;
+                for dl in d.stdout.lines() {
+                    let mut it = dl.split_whitespace();
+                    match it.next() {
+                        Some("fsize") => {
+                            fsize = it.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                        }
+                        Some("bsize") => {
+                            bsize = it.next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                        }
+                        _ => {}
+                    }
+                }
+                if fsize > 0 && bsize > 0 {
+                    dump.insert(f[0].to_string(), (fsize, bsize));
+                }
+            }
+        }
+    }
+    let fstypes_filter = list(a, "fstypes");
+    let devices_filter = list(a, "devices");
+    let glob_match = |pat: &str, val: &str| -> bool {
+        if pat == "*" {
+            return true;
+        }
+        if let Some((p, s)) = pat.split_once('*') {
+            val.starts_with(p) && val.ends_with(s)
+        } else {
+            pat == val
+        }
+    };
+    let sources = list(a, "sources");
+    let want_static = sources.is_empty()
+        || sources
+            .iter()
+            .any(|s| matches!(s.as_str(), "all" | "static"))
+        || sources.iter().any(|s| s.starts_with('/'));
+    let want_mount = sources.is_empty()
+        || sources
+            .iter()
+            .any(|s| matches!(s.as_str(), "all" | "dynamic" | "mount"));
+    let mut mount_points: serde_json::Map<String, Value> = Map::new();
+    let mut aggregate: Vec<Value> = vec![];
+    let mut add_entry = |mnt: &str,
+                         mut fields: Map<String, Value>,
+                         src: &str,
+                         src_data: &str,
+                         aggregate: &mut Vec<Value>| {
+        let device = fields.get("device").and_then(|v| v.as_str()).unwrap_or("");
+        let fstype = fields.get("fstype").and_then(|v| v.as_str()).unwrap_or("");
+        if !devices_filter.is_empty() && !devices_filter.iter().any(|p| glob_match(p, device)) {
+            return;
+        }
+        if !fstypes_filter.is_empty() && !fstypes_filter.iter().any(|p| glob_match(p, fstype)) {
+            return;
+        }
+        if fstype != "swap"
+            && let Some(&(total_k, avail_k)) = dfk.get(mnt)
+        {
+            let frsize = dump.get(device).map(|(f, _)| *f).unwrap_or(512);
+            let bsize = dump.get(device).map(|(_, b)| *b).unwrap_or(512);
+            let total_b = total_k * 1024;
+            let avail_b = avail_k * 1024;
+            if frsize > 0 {
+                let btotal = total_b / frsize;
+                let bavail = avail_b / frsize;
+                fields.insert("size_total".into(), total_b.into());
+                fields.insert("size_available".into(), avail_b.into());
+                fields.insert("block_size".into(), bsize.into());
+                fields.insert("block_total".into(), btotal.into());
+                fields.insert("block_available".into(), bavail.into());
+                fields.insert("block_used".into(), (btotal - bavail).into());
+            }
+            let (iu, ifree) = dfi.get(mnt).copied().unwrap_or((0, 0));
+            fields.insert("inode_total".into(), (iu + ifree).into());
+            fields.insert("inode_available".into(), ifree.into());
+            fields.insert("inode_used".into(), iu.into());
+        }
+        fields.insert(
+            "ansible_context".into(),
+            json!({"source": src, "source_data": src_data}),
+        );
+        fields.insert("uuid".into(), Value::Null);
+        let entry = Value::Object(fields);
+        if !mount_points.contains_key(mnt) {
+            mount_points.insert(mnt.to_string(), entry.clone());
+        }
+        aggregate.push(entry);
+    };
+    if want_static && let Ok(o) = sh(ctx, "cat /etc/fstab") {
+        for line in o.stdout.lines() {
+            let t = line.trim();
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            let f: Vec<&str> = t.split_whitespace().collect();
+            if f.len() < 4 {
+                continue;
+            }
+            let mut fields = Map::new();
+            fields.insert("device".into(), f[0].into());
+            fields.insert("mount".into(), f[1].into());
+            fields.insert("fstype".into(), f[2].into());
+            fields.insert("options".into(), f[3].into());
+            if let Some(d) = f.get(4).and_then(|v| v.parse::<i64>().ok()) {
+                fields.insert("dump".into(), d.into());
+            }
+            if let Some(p) = f.get(5).and_then(|v| v.parse::<i64>().ok()) {
+                fields.insert("passno".into(), p.into());
+            }
+            add_entry(f[1], fields, "/etc/fstab", t, &mut aggregate);
+        }
+    }
+    if want_mount && let Ok(o) = sh(ctx, "mount") {
+        let freebsd_mount = |l: &str| -> Option<(String, String, String, Option<String>)> {
+            let (dev, rest) = l.split_once(" on ")?;
+            let (mnt, paren) = rest.rsplit_once(" (")?;
+            let paren = paren.strip_suffix(')')?;
+            if paren.contains(',') {
+                let (ft, opts) = paren.split_once(',').unwrap();
+                Some((
+                    dev.to_string(),
+                    mnt.to_string(),
+                    ft.to_string(),
+                    Some(opts.trim().to_string()),
+                ))
+            } else {
+                Some((dev.to_string(), mnt.to_string(), paren.to_string(), None))
+            }
+        };
+        let lines: Vec<&str> = o.stdout.lines().collect();
+        if lines.iter().all(|l| freebsd_mount(l).is_some()) {
+            for l in lines {
+                if let Some((dev, mnt, ft, opts)) = freebsd_mount(l) {
+                    let mut fields = Map::new();
+                    fields.insert("device".into(), dev.into());
+                    fields.insert("mount".into(), mnt.clone().into());
+                    fields.insert("fstype".into(), ft.into());
+                    if let Some(opt) = opts {
+                        fields.insert("options".into(), opt.into());
+                    }
+                    add_entry(&mnt, fields, "mount", l, &mut aggregate);
+                }
+            }
+        }
+    }
+    let include_agg = bo(a, "include_aggregate_mounts", false);
+    let mut facts = Map::new();
+    facts.insert("mount_points".into(), Value::Object(mount_points));
+    facts.insert(
+        "aggregate_mounts".into(),
+        if include_agg {
+            Value::Array(aggregate)
+        } else {
+            Value::Array(vec![])
+        },
+    );
     let mut r = res(false);
     r.insert("ansible_facts".into(), Value::Object(facts));
     Ok(r)

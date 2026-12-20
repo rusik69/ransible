@@ -255,8 +255,23 @@ pub(super) fn mount(a: &Args, ctx: &Ctx) -> Result<Res> {
     let path = st(a, "path").ok_or_else(|| anyhow!("missing path"))?;
     let state = st(a, "state").ok_or_else(|| anyhow!("missing state"))?;
     let fstab = st(a, "fstab").unwrap_or_else(|| "/etc/fstab".into());
+    let freebsd = run_sh(ctx, "test \"$(uname -s)\" = FreeBSD")?.rc == 0;
     let mut changed = false;
-    let mounted = run_sh(ctx, &format!("findmnt -n {} >/dev/null 2>&1", q(&path)))?.rc == 0;
+    let mounted = if freebsd {
+        run_sh(ctx, "mount")?.stdout.lines().any(|l| {
+            l.split_once(" on ")
+                .and_then(|(_, r)| r.rsplit_once(" ("))
+                .map(|(m, _)| m == path)
+                .unwrap_or(false)
+        })
+    } else {
+        run_sh(ctx, &format!("findmnt -n {} >/dev/null 2>&1", q(&path)))?.rc == 0
+    };
+    let mut fb_src = st(a, "src");
+    let mut fb_fstype = st(a, "fstype");
+    let mut fb_opts = st(a, "opts");
+    let mut fb_dump = st(a, "dump");
+    let mut fb_passno = st(a, "passno");
     if matches!(
         state.as_str(),
         "present" | "mounted" | "absent" | "unmounted"
@@ -272,30 +287,86 @@ pub(super) fn mount(a: &Args, ctx: &Ctx) -> Result<Res> {
         let idx = ls.iter().position(|l| {
             !l.trim_start().starts_with('#') && l.split_whitespace().nth(1) == Some(path.as_str())
         });
-        if state == "absent" {
-            if let Some(i) = idx {
-                ls.remove(i);
+        if freebsd {
+            let ex: Vec<String> = idx
+                .and_then(|i| ls.get(i))
+                .map(|l| l.split_whitespace().map(String::from).collect())
+                .unwrap_or_default();
+            if state == "absent" {
+                if let Some(i) = idx {
+                    ls.remove(i);
+                    changed = true;
+                }
+            } else {
+                let want_src = st(a, "src")
+                    .or_else(|| ex.first().cloned())
+                    .unwrap_or_default();
+                let want_fs = st(a, "fstype")
+                    .or_else(|| ex.get(2).cloned())
+                    .unwrap_or_default();
+                if want_src.is_empty() {
+                    return Err(anyhow!("missing src"));
+                }
+                if want_fs.is_empty() {
+                    return Err(anyhow!("missing fstype"));
+                }
+                let want_opts = st(a, "opts")
+                    .or_else(|| ex.get(3).cloned())
+                    .unwrap_or_else(|| "defaults".into());
+                let want_dump = st(a, "dump").unwrap_or_else(|| "0".into());
+                let want_pass = st(a, "passno").unwrap_or_else(|| "0".into());
+                fb_src = Some(want_src.clone());
+                fb_fstype = Some(want_fs.clone());
+                fb_opts = Some(want_opts.clone());
+                fb_dump = Some(want_dump.clone());
+                fb_passno = Some(want_pass.clone());
+                let same = ex.len() >= 6
+                    && ex[0] == want_src
+                    && ex[1] == path
+                    && ex[2] == want_fs
+                    && ex[3] == want_opts
+                    && ex[4] == want_dump
+                    && ex[5] == want_pass;
+                if !same {
+                    let line =
+                        format!("{want_src} {path} {want_fs} {want_opts} {want_dump} {want_pass}");
+                    match idx {
+                        Some(i) => ls[i] = line,
+                        None => ls.push(line),
+                    }
+                    changed = true;
+                }
+            }
+            if changed && !ctx.check {
+                let new = ls.join("\n") + "\n";
+                ctx.conn.put(&fstab, new.as_bytes(), None)?;
             }
         } else {
-            let line = format!(
-                "{} {} {} {} {} {}",
-                st(a, "src").ok_or_else(|| anyhow!("missing src"))?,
-                path,
-                st(a, "fstype").ok_or_else(|| anyhow!("missing fstype"))?,
-                st(a, "opts").unwrap_or_else(|| "defaults".into()),
-                st(a, "dump").unwrap_or_else(|| "0".into()),
-                st(a, "passno").unwrap_or_else(|| "0".into())
-            );
-            match idx {
-                Some(i) => ls[i] = line,
-                None => ls.push(line),
+            if state == "absent" {
+                if let Some(i) = idx {
+                    ls.remove(i);
+                }
+            } else {
+                let line = format!(
+                    "{} {} {} {} {} {}",
+                    st(a, "src").ok_or_else(|| anyhow!("missing src"))?,
+                    path,
+                    st(a, "fstype").ok_or_else(|| anyhow!("missing fstype"))?,
+                    st(a, "opts").unwrap_or_else(|| "defaults".into()),
+                    st(a, "dump").unwrap_or_else(|| "0".into()),
+                    st(a, "passno").unwrap_or_else(|| "0".into())
+                );
+                match idx {
+                    Some(i) => ls[i] = line,
+                    None => ls.push(line),
+                }
             }
-        }
-        let new = ls.join("\n") + "\n";
-        if old.as_deref() != Some(new.as_str()) {
-            changed = true;
-            if !ctx.check {
-                ctx.conn.put(&fstab, new.as_bytes(), None)?;
+            let new = ls.join("\n") + "\n";
+            if old.as_deref() != Some(new.as_str()) {
+                changed = true;
+                if !ctx.check {
+                    ctx.conn.put(&fstab, new.as_bytes(), None)?;
+                }
             }
         }
     }
@@ -313,7 +384,29 @@ pub(super) fn mount(a: &Args, ctx: &Ctx) -> Result<Res> {
             return Ok(f);
         }
     }
-    Ok(res(changed))
+    let mut r = res(changed);
+    if freebsd {
+        r.insert("name".into(), path.clone().into());
+        if let Some(s) = fb_src {
+            r.insert("src".into(), s.into());
+        }
+        if let Some(f) = fb_fstype {
+            r.insert("fstype".into(), f.into());
+        }
+        if let Some(o) = fb_opts {
+            r.insert("opts".into(), o.into());
+        }
+        if let Some(d) = fb_dump {
+            r.insert("dump".into(), d.into());
+        }
+        if let Some(p) = fb_passno {
+            r.insert("passno".into(), p.into());
+        }
+        r.insert("boot".into(), "yes".into());
+        r.insert("fstab".into(), fstab.into());
+        r.insert("backup_file".into(), "".into());
+    }
+    Ok(r)
 }
 
 pub(super) fn firewalld(a: &Args, ctx: &Ctx) -> Result<Res> {

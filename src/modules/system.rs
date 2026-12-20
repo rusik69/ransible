@@ -37,6 +37,12 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
         .exec("command -v systemctl >/dev/null && test -d /run/systemd/system")?
         .rc
         == 0;
+    let freebsd = !systemd
+        && ctx
+            .conn
+            .exec("test \"$(uname -s)\" = FreeBSD")
+            .map(|o| o.rc == 0)
+            .unwrap_or(false);
     let mut changed = false;
     let n = q(&name);
     let run = |cmd: String| -> Result<()> {
@@ -50,7 +56,50 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
         run("systemctl daemon-reload".into())?;
     }
     if let Some(en) = a.get("enabled").and_then(loose_bool) {
-        if !systemd {
+        if freebsd {
+            let rcv = ctx.conn.exec(&format!("service {} rcvar", q(&name)))?;
+            let mut key = None;
+            let mut default_val = String::new();
+            for l in rcv.stdout.lines() {
+                let t = l.trim();
+                if t.is_empty() || t.starts_with('#') {
+                    continue;
+                }
+                if let Some((k, v)) = t.split_once('=') {
+                    key = Some(k.trim().to_string());
+                    default_val = v.trim().trim_matches('"').to_string();
+                    break;
+                }
+            }
+            let Some(key) = key else {
+                return Ok(fail("unable to determine rcvar".to_string()));
+            };
+            let want = if en { "YES" } else { "NO" };
+            let cur = ctx.conn.exec(&format!("sysrc -n {}", q(&key)))?;
+            let cur_val = if cur.rc == 0 {
+                cur.stdout.trim().to_string()
+            } else {
+                default_val
+            };
+            if cur_val.to_uppercase() != want {
+                changed = true;
+                if ctx.check {
+                    let mut r = res(true);
+                    r.insert("msg".into(), "changing service enablement".into());
+                    return Ok(r);
+                }
+                let o = ctx.conn.exec(&format!("sysrc {}={}", key, q(want)))?;
+                if o.rc != 0 {
+                    return Ok(fail("unable to set rcvar using sysrc".to_string()));
+                }
+                let now_en = ctx.conn.exec(&format!("service {} enabled", q(&name)))?.rc == 0;
+                if now_en != en {
+                    return Ok(fail(
+                        "unable to set rcvar: sysrc did not change value".to_string(),
+                    ));
+                }
+            }
+        } else if !systemd {
             if ctx.conn.exec("command -v update-rc.d")?.rc == 0 && !ctx.check {
                 let _ = ctx.conn.exec(&format!(
                     "update-rc.d {n} {}",
@@ -90,6 +139,11 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
                 .stdout
                 .trim()
                 == "active"
+        } else if freebsd {
+            ctx.conn
+                .exec(&format!("service {} onestatus", q(&name)))?
+                .rc
+                == 0
         } else {
             ctx.conn.exec(&format!("service {n} status"))?.rc == 0
         };
@@ -105,6 +159,17 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
             if !ctx.check {
                 run(if systemd {
                     format!("systemctl {act} {n}")
+                } else if freebsd {
+                    let act = match act {
+                        "start" => "onestart",
+                        "stop" => "onestop",
+                        "reload" => "onereload",
+                        other => other,
+                    };
+                    let args = st(a, "arguments")
+                        .map(|x| format!(" {x}"))
+                        .unwrap_or_default();
+                    format!("service{args} {} {act}", q(&name))
                 } else {
                     let args = st(a, "arguments")
                         .map(|x| format!(" {x}"))
@@ -116,6 +181,19 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
     }
     let mut r = res(changed);
     r.insert("name".into(), name.into());
+    if let Some(en) = a.get("enabled").and_then(loose_bool) {
+        r.insert("enabled".into(), en.into());
+    }
+    if let Some(state) = st(a, "state") {
+        r.insert(
+            "state".into(),
+            if matches!(state.as_str(), "reloaded" | "restarted" | "started") {
+                "started".into()
+            } else {
+                "stopped".into()
+            },
+        );
+    }
     Ok(r)
 }
 
@@ -440,6 +518,14 @@ fn busybox_modify_user(
 
 pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
     let name = st(a, "name").ok_or_else(|| anyhow!("missing name"))?;
+    if ctx
+        .conn
+        .exec("test \"$(uname -s)\" = FreeBSD")
+        .map(|o| o.rc == 0)
+        .unwrap_or(false)
+    {
+        return freebsd_user(a, ctx, &name);
+    }
     let state = st(a, "state").unwrap_or_else(|| "present".into());
     let n = q(&name);
     let pw = getent_rec(ctx, "passwd", &name)?;
@@ -875,6 +961,14 @@ pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
 
 pub(super) fn group(a: &Args, ctx: &Ctx) -> Result<Res> {
     let name = st(a, "name").ok_or_else(|| anyhow!("missing name"))?;
+    if ctx
+        .conn
+        .exec("test \"$(uname -s)\" = FreeBSD")
+        .map(|o| o.rc == 0)
+        .unwrap_or(false)
+    {
+        return freebsd_group(a, ctx, &name);
+    }
     let absent = st(a, "state").as_deref() == Some("absent");
     let cur = getent_rec(ctx, "group", &name)?;
     let non_unique = bo(a, "non_unique", false);
@@ -989,6 +1083,447 @@ pub(super) fn group(a: &Args, ctx: &Ctx) -> Result<Res> {
         if let Some(g) = gid {
             out.insert("gid".into(), num_or(&g));
         }
+    }
+    out.insert("changed".into(), changed.into());
+    Ok(out)
+}
+
+/// FreeBSD user module path: pw(8) + chpass(1), matching ansible user.py's
+/// FreeBsdUser class (SHADOWFILE /etc/master.passwd, pw useradd/usermod/userdel).
+fn freebsd_user(a: &Args, ctx: &Ctx, name: &str) -> Result<Res> {
+    let state = st(a, "state").unwrap_or_else(|| "present".into());
+    let n = q(name);
+    let pw = getent_rec(ctx, "passwd", name)?;
+    let exists = pw.is_some();
+    let failed = |cmd: &str, o: &crate::conn::Output| -> Res {
+        let mut r = fail(format!("{cmd}: {}", o.stderr.trim()));
+        r.insert("name".into(), name.into());
+        r.insert("rc".into(), o.rc.into());
+        r.insert("stderr".into(), o.stderr.clone().into());
+        r.insert("stdout".into(), o.stdout.clone().into());
+        r
+    };
+    if state == "absent" {
+        let mut out = res(false);
+        out.insert("name".into(), name.into());
+        out.insert("state".into(), "absent".into());
+        if exists {
+            out.insert("force".into(), bo(a, "force", false).into());
+            out.insert("remove".into(), bo(a, "remove", false).into());
+            if !ctx.check {
+                let cmd = format!(
+                    "pw userdel -n {n}{}",
+                    if bo(a, "remove", false) { " -r" } else { "" }
+                );
+                let o = ctx.conn.exec(&cmd)?;
+                if o.rc != 0 {
+                    return Ok(failed(&cmd, &o));
+                }
+                out.insert("stderr".into(), o.stderr.clone().into());
+                out.insert("stderr_lines".into(), lines(&o.stderr));
+            }
+            out.insert("changed".into(), true.into());
+        }
+        return Ok(out);
+    }
+    if let Some(g) = st(a, "group")
+        && getent_rec(ctx, "group", &g)?.is_none()
+    {
+        let mut r = fail(format!("Group {g} does not exist"));
+        r.insert("name".into(), name.into());
+        return Ok(r);
+    }
+    let groups = list(a, "groups");
+    for g in &groups {
+        if getent_rec(ctx, "group", g)?.is_none() {
+            let mut r = fail(format!("Group {g} does not exist"));
+            r.insert("name".into(), name.into());
+            return Ok(r);
+        }
+    }
+    let append = bo(a, "append", false);
+    let create_home = bo(a, "create_home", true);
+    let move_home = bo(a, "move_home", false);
+    let system = bo(a, "system", false);
+    let lock = a.get("password_lock").and_then(loose_bool);
+    let mut changed = false;
+    let mut created = false;
+    let mut out_stdout = String::new();
+    let mut out_stderr = String::new();
+    let mut rc_last: Option<i32> = None;
+    if !exists {
+        created = true;
+        changed = true;
+        if !ctx.check {
+            let mut cmd = format!("pw useradd -n {n}");
+            if let Some(v) = st(a, "uid") {
+                cmd += &format!(" -u {}", q(&v));
+                if bo(a, "non_unique", false) {
+                    cmd += " -o";
+                }
+            }
+            if let Some(v) = st(a, "comment") {
+                cmd += &format!(" -c {}", q(&v));
+            }
+            if let Some(v) = st(a, "home") {
+                cmd += &format!(" -d {}", q(&v));
+            }
+            if let Some(v) = st(a, "group") {
+                cmd += &format!(" -g {}", q(&v));
+            }
+            if !groups.is_empty() {
+                cmd += &format!(" -G {}", q(&groups.join(",")));
+            }
+            if create_home {
+                cmd += " -m";
+                if let Some(v) = st(a, "skeleton") {
+                    cmd += &format!(" -k {}", q(&v));
+                }
+                if let Some(v) = st(a, "umask") {
+                    cmd += &format!(" -K {}", q(&format!("UMASK={v}")));
+                }
+            }
+            if let Some(v) = st(a, "shell") {
+                cmd += &format!(" -s {}", q(&v));
+            }
+            if let Some(v) = st(a, "login_class") {
+                cmd += &format!(" -L {}", q(&v));
+            }
+            if let Some(v) = st(a, "expires") {
+                // FreeBSD pw useradd -e takes seconds since epoch.
+                let secs = v.parse::<f64>().map(|s| s.floor() as i64).unwrap_or(0);
+                cmd += &format!(" -e {}", if secs < 0 { 0 } else { secs });
+            }
+            if let Some(v) = st(a, "uid_min") {
+                cmd += &format!(" -K {}", q(&format!("UID_MIN={v}")));
+            }
+            if let Some(v) = st(a, "uid_max") {
+                cmd += &format!(" -K {}", q(&format!("UID_MAX={v}")));
+            }
+            let o = ctx.conn.exec(&cmd)?;
+            if o.rc != 0 {
+                return Ok(failed(&cmd, &o));
+            }
+            rc_last = Some(o.rc);
+            out_stdout.push_str(&o.stdout);
+            out_stderr.push_str(&o.stderr);
+            if let Some(pwval) = st(a, "password") {
+                let c = format!("chpass -p {} {n}", q(&pwval));
+                let o = ctx.conn.exec(&c)?;
+                rc_last = Some(o.rc);
+                out_stdout.push_str(&o.stdout);
+                out_stderr.push_str(&o.stderr);
+                if o.rc != 0 {
+                    return Ok(failed(&c, &o));
+                }
+            }
+            if let Some(l) = lock {
+                let act = if l { "lock" } else { "unlock" };
+                let c = format!("pw {act} {n}");
+                let o = ctx.conn.exec(&c)?;
+                rc_last = Some(o.rc);
+                out_stdout.push_str(&o.stdout);
+                out_stderr.push_str(&o.stderr);
+                if o.rc != 0 {
+                    return Ok(failed(&c, &o));
+                }
+            }
+        }
+    } else {
+        let f = pw.clone().unwrap_or_default();
+        let mut cmd = format!("pw usermod -n {n}");
+        let mut flags = String::new();
+        let gid_of = |g: &str| -> Result<Option<String>> {
+            if g.chars().all(|c| c.is_ascii_digit()) {
+                return Ok(Some(g.to_string()));
+            }
+            Ok(getent_rec(ctx, "group", g)?.and_then(|v| v.get(2).cloned()))
+        };
+        if let Some(w) = st(a, "uid")
+            && f.get(2) != Some(&w)
+        {
+            flags += &format!(" -u {}", q(&w));
+            if bo(a, "non_unique", false) {
+                flags += " -o";
+            }
+        }
+        if let Some(w) = st(a, "comment")
+            && f.get(4) != Some(&w)
+        {
+            flags += &format!(" -c {}", q(&w));
+        }
+        if let Some(w) = st(a, "home") {
+            if (f.get(5) != Some(&w) && move_home)
+                || (f
+                    .get(5)
+                    .map(|h| h != "/nonexistent" && h != "/dev/null")
+                    .unwrap_or(true)
+                    && ctx.conn.exec(&format!("test -e {}", q(&w)))?.rc != 0
+                    && create_home)
+            {
+                flags += " -m";
+            }
+            if f.get(5) != Some(&w) {
+                flags += &format!(" -d {}", q(&w));
+            }
+            if let Some(v) = st(a, "skeleton") {
+                flags += &format!(" -k {}", q(&v));
+            }
+            if let Some(v) = st(a, "umask") {
+                flags += &format!(" -K {}", q(&format!("UMASK={v}")));
+            }
+        }
+        if let Some(w) = st(a, "group")
+            && let Some(gid) = gid_of(&w)?
+            && f.get(3) != Some(&gid)
+        {
+            flags += &format!(" -g {}", q(&w));
+        }
+        if let Some(w) = st(a, "shell")
+            && f.get(6) != Some(&w)
+        {
+            flags += &format!(" -s {}", q(&w));
+        }
+        if let Some(v) = st(a, "login_class") {
+            let cur_lc = ctx
+                .conn
+                .exec(&format!(
+                    "awk -F: -v u={} '$1==u {{print $5}}' /etc/master.passwd",
+                    q(name)
+                ))?
+                .stdout
+                .trim()
+                .to_string();
+            if cur_lc != v {
+                flags += &format!(" -L {}", q(&v));
+            }
+        }
+        if a.get("groups").is_some() {
+            let primary_gid = f.get(3).cloned().unwrap_or_default();
+            let current = busybox_membership(ctx, name, &primary_gid)?;
+            let want: Vec<String> = groups.clone();
+            let diff = current.iter().any(|g| !want.contains(g))
+                || want.iter().any(|g| !current.contains(g));
+            let need = if append {
+                want.iter().any(|g| !current.contains(g))
+            } else {
+                diff
+            };
+            if need {
+                let new_groups = if append {
+                    let mut all = current.clone();
+                    for g in &want {
+                        if !all.contains(g) {
+                            all.push(g.clone());
+                        }
+                    }
+                    all
+                } else {
+                    want.clone()
+                };
+                flags += &format!(" -G {}", q(&new_groups.join(",")));
+            }
+        }
+        if let Some(v) = st(a, "expires") {
+            let exp = v.parse::<f64>().map(|s| s.floor() as i64).unwrap_or(0);
+            if exp > 0 {
+                flags += &format!(" -e {exp}");
+            }
+        }
+        if flags.is_empty() {
+            // Real FreeBSD modify_user skips pw usermod when nothing differs.
+        } else {
+            changed = true;
+            cmd += &flags;
+            if !ctx.check {
+                let o = ctx.conn.exec(&cmd)?;
+                if o.rc != 0 {
+                    return Ok(failed(&cmd, &o));
+                }
+                rc_last = Some(o.rc);
+                out_stdout.push_str(&o.stdout);
+                out_stderr.push_str(&o.stderr);
+            }
+        }
+        let cur_pw = ctx
+            .conn
+            .exec(&format!(
+                "awk -F: -v u={} '$1==u {{print $2}}' /etc/master.passwd",
+                q(name)
+            ))?
+            .stdout
+            .trim()
+            .to_string();
+        if let Some(pwval) = st(a, "password")
+            && st(a, "update_password").as_deref() != Some("on_create")
+            && cur_pw != pwval
+        {
+            changed = true;
+            if !ctx.check {
+                let c = format!("chpass -p {} {n}", q(&pwval));
+                let o = ctx.conn.exec(&c)?;
+                rc_last = Some(o.rc);
+                out_stdout.push_str(&o.stdout);
+                out_stderr.push_str(&o.stderr);
+                if o.rc != 0 {
+                    return Ok(failed(&c, &o));
+                }
+            }
+        }
+        if let Some(l) = lock {
+            let locked = cur_pw.starts_with("*LOCKED*");
+            if l != locked {
+                changed = true;
+                if !ctx.check {
+                    let c = format!("pw {} {n}", if l { "lock" } else { "unlock" });
+                    let o = ctx.conn.exec(&c)?;
+                    rc_last = Some(o.rc);
+                    out_stdout.push_str(&o.stdout);
+                    out_stderr.push_str(&o.stderr);
+                    if o.rc != 0 {
+                        return Ok(failed(&c, &o));
+                    }
+                }
+            }
+        }
+    }
+    let after = getent_rec(ctx, "passwd", name)?;
+    let mut out = res(changed);
+    out.insert("name".into(), name.into());
+    if let Some(p) = after {
+        out.insert(
+            "uid".into(),
+            num_or(p.get(2).map(String::as_str).unwrap_or("")),
+        );
+        out.insert(
+            "group".into(),
+            num_or(p.get(3).map(String::as_str).unwrap_or("")),
+        );
+        out.insert(
+            "comment".into(),
+            p.get(4).cloned().unwrap_or_default().into(),
+        );
+        out.insert("home".into(), p.get(5).cloned().unwrap_or_default().into());
+        out.insert("shell".into(), p.get(6).cloned().unwrap_or_default().into());
+        let gid = p.get(3).cloned().unwrap_or_default();
+        let mem = busybox_membership(ctx, name, &gid)?;
+        out.insert("groups".into(), mem.join(",").into());
+    }
+    out.insert("state".into(), "present".into());
+    if created {
+        out.insert("system".into(), system.into());
+        out.insert("create_home".into(), create_home.into());
+    } else {
+        out.insert("append".into(), append.into());
+        out.insert("move_home".into(), move_home.into());
+    }
+    if a.get("password").is_some() {
+        out.insert("password".into(), "NOT_LOGGING_PASSWORD".into());
+    }
+    if !out_stdout.is_empty() {
+        out.insert("stdout".into(), out_stdout.into());
+    }
+    if !out_stderr.is_empty() {
+        out.insert("stderr".into(), out_stderr.into());
+    }
+    let _ = rc_last;
+    Ok(out)
+}
+
+fn freebsd_group(a: &Args, ctx: &Ctx, name: &str) -> Result<Res> {
+    let absent = st(a, "state").as_deref() == Some("absent");
+    let cur = getent_rec(ctx, "group", name)?;
+    let mut out = res(false);
+    out.insert("name".into(), name.into());
+    out.insert(
+        "state".into(),
+        if absent { "absent" } else { "present" }.into(),
+    );
+    if absent {
+        if cur.is_some() {
+            if bo(a, "force", false) {
+                let mut r =
+                    fail("The force option is not supported for group deletion on this platform.");
+                r.insert("name".into(), name.into());
+                return Ok(r);
+            }
+            out.insert("force".into(), false.into());
+            if !ctx.check {
+                let cmd = format!("pw groupdel {}", q(name));
+                let o = ctx.conn.exec(&cmd)?;
+                if o.rc != 0 {
+                    let mut r = fail(format!("pw groupdel: {}", o.stderr.trim()));
+                    r.insert("name".into(), name.into());
+                    return Ok(r);
+                }
+            }
+            out.insert("changed".into(), true.into());
+        }
+        return Ok(out);
+    }
+    let mut cmd: Option<String> = None;
+    match &cur {
+        None => {
+            let mut c = format!("pw groupadd {}", q(name));
+            if let Some(g) = st(a, "gid") {
+                c += &format!(" -g {}", q(&g));
+                if bo(a, "non_unique", false) {
+                    c += " -o";
+                }
+            }
+            for (opt, key) in [("GID_MIN", "gid_min"), ("GID_MAX", "gid_max")] {
+                if let Some(v) = st(a, key) {
+                    c += &format!(" -K {}", q(&format!("{opt}={v}")));
+                }
+            }
+            cmd = Some(c);
+        }
+        Some(f) => {
+            if let Some(g) = st(a, "gid")
+                && f.get(2) != Some(&g)
+            {
+                cmd = Some(format!(
+                    "pw groupmod {} -g {}{}",
+                    q(name),
+                    q(&g),
+                    if bo(a, "non_unique", false) {
+                        " -o"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+        }
+    }
+    let changed = cmd.is_some();
+    if let Some(c) = &cmd
+        && !ctx.check
+    {
+        let o = ctx.conn.exec(c)?;
+        if o.rc != 0 {
+            let mut r = fail(format!("pw: {}", o.stderr.trim()));
+            r.insert("name".into(), name.into());
+            return Ok(r);
+        }
+    }
+    out.insert("system".into(), bo(a, "system", false).into());
+    if let Some(g) = cur
+        .as_ref()
+        .and_then(|f| f.get(2))
+        .cloned()
+        .or_else(|| st(a, "gid"))
+        .or_else(|| {
+            if ctx.check {
+                None
+            } else {
+                getent_rec(ctx, "group", name)
+                    .ok()
+                    .flatten()
+                    .and_then(|f| f.get(2).cloned())
+            }
+        })
+    {
+        out.insert("gid".into(), num_or(&g));
     }
     out.insert("changed".into(), changed.into());
     Ok(out)
@@ -1463,7 +1998,48 @@ pub(super) fn service_facts(ctx: &Ctx) -> Result<Res> {
         .exec("command -v systemctl >/dev/null && test -d /run/systemd/system")?
         .rc
         == 0;
-    if systemd {
+    let freebsd = !systemd
+        && ctx
+            .conn
+            .exec("test \"$(uname -s)\" = FreeBSD")
+            .map(|o| o.rc == 0)
+            .unwrap_or(false);
+    if freebsd {
+        let o = ctx.conn.exec("service -e")?;
+        for l in o.stdout.lines() {
+            let p = l.trim();
+            if !p.starts_with('/') {
+                continue;
+            }
+            let name = p.rsplit('/').next().unwrap_or(p);
+            let d = ctx.conn.exec(&format!("service {} describe", q(name)))?;
+            if d.rc != 0 {
+                svcs.insert(name.to_string(), json!({"status": "unknown"}));
+                continue;
+            }
+            let mut m = Map::new();
+            m.insert("description".into(), d.stdout.into());
+            let st = ctx.conn.exec(&format!("service {} status", q(name)))?;
+            if st.rc == 0 {
+                m.insert("status".into(), "running".into());
+                // ansible-core 2.22's FreeBSDScanService checks stdout[0] (a
+                // single char) against the pid regex, so the match never
+                // succeeds and pid is always 'N/A' when running.
+                m.insert("pid".into(), "N/A".into());
+            } else if st.rc == 1
+                && st
+                    .stdout
+                    .lines()
+                    .next()
+                    .is_some_and(|l| l.contains("is not running"))
+            {
+                m.insert("status".into(), "stopped".into());
+            } else {
+                m.insert("status".into(), "unknown".into());
+            }
+            svcs.insert(name.to_string(), Value::Object(m));
+        }
+    } else if systemd {
         let o = ctx
             .conn
             .exec("systemctl list-units --no-pager --no-legend --all --type=service")?;
@@ -1503,6 +2079,117 @@ pub(super) fn service_facts(ctx: &Ctx) -> Result<Res> {
     f.insert("services".into(), Value::Object(svcs));
     let mut r = res(false);
     r.insert("ansible_facts".into(), Value::Object(f));
+    Ok(r)
+}
+
+pub(super) fn sysrc(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let name = st(a, "name").ok_or_else(|| anyhow!("missing required arguments: name"))?;
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') || name.is_empty() {
+        return Ok(fail(
+            "Name may only contain alpha-numeric and underscore characters".to_string(),
+        ));
+    }
+    let state = st(a, "state").unwrap_or_else(|| "present".into());
+    let path = st(a, "path").unwrap_or_else(|| "/etc/rc.conf".into());
+    let delim = st(a, "delim").unwrap_or_else(|| " ".into());
+    let jail = st(a, "jail");
+    let base = {
+        let mut c = format!("sysrc -f {}", q(&path));
+        if let Some(j) = &jail {
+            c.push_str(&format!(" -j {}", q(j)));
+        }
+        c
+    };
+    let get = |ctx: &Ctx| -> Result<Option<String>> {
+        if ctx.conn.exec(&format!("test -f {}", q(&path)))?.rc != 0 {
+            return Ok(None);
+        }
+        let o = ctx.conn.exec(&format!("{base} -v -n {}", q(&name)))?;
+        if o.stderr.contains("unknown variable") {
+            return Ok(None);
+        }
+        let prefix = format!("{path}: ");
+        if let Some(rest) = o.stdout.strip_prefix(&prefix) {
+            return Ok(Some(rest.trim_end_matches('\n').to_string()));
+        }
+        Ok(None)
+    };
+    let mut changed = false;
+    let cur = get(ctx)?;
+    let mut value = cur.clone();
+    match state.as_str() {
+        "absent" => {
+            if cur.is_some() {
+                changed = true;
+                if !ctx.check {
+                    let o = ctx.conn.exec(&format!("{base} -x {}", q(&name)))?;
+                    if o.stderr.contains("Permission denied") {
+                        return Ok(fail(format!("Permission denied for {path}")));
+                    }
+                }
+                value = None;
+            }
+        }
+        "present" => {
+            if let Some(want) = st(a, "value")
+                && cur.as_deref() != Some(want.as_str())
+            {
+                changed = true;
+                if !ctx.check {
+                    let o = ctx
+                        .conn
+                        .exec(&format!("{base} {}", q(&format!("{name}={want}"))))?;
+                    if o.stderr.contains("Permission denied") {
+                        return Ok(fail(format!("Permission denied for {path}")));
+                    }
+                }
+                value = Some(want);
+            }
+        }
+        "value_present" | "value_absent" => {
+            if let Some(want) = st(a, "value") {
+                let parts: Vec<&str> = cur
+                    .as_deref()
+                    .map(|v| v.split(delim.as_str()).collect())
+                    .unwrap_or_default();
+                let has = parts.contains(&want.as_str());
+                if state == "value_present" && !has {
+                    changed = true;
+                    if !ctx.check {
+                        let o = ctx
+                            .conn
+                            .exec(&format!("{base} {}", q(&format!("{name}+={delim}{want}"))))?;
+                        if o.stderr.contains("Permission denied") {
+                            return Ok(fail(format!("Permission denied for {path}")));
+                        }
+                    }
+                } else if state == "value_absent" && has {
+                    changed = true;
+                    if !ctx.check {
+                        let o = ctx
+                            .conn
+                            .exec(&format!("{base} {}", q(&format!("{name}-={delim}{want}"))))?;
+                        if o.stderr.contains("Permission denied") {
+                            return Ok(fail(format!("Permission denied for {path}")));
+                        }
+                    }
+                }
+                value = Some(want);
+            } else {
+                value = cur.clone();
+            }
+        }
+        other => {
+            return Ok(fail(format!(
+                "value of state must be one of: absent, present, value_present, value_absent, got: {other}"
+            )));
+        }
+    }
+    let mut r = res(changed);
+    r.insert(
+        "value".into(),
+        value.map(Value::from).unwrap_or(Value::Null),
+    );
     Ok(r)
 }
 

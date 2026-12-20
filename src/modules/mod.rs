@@ -766,6 +766,7 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "meta" | "gather_facts" | "noop" => Ok(res(false)),
         "setup" => setup(a, ctx),
         "yum" | "dnf" | "dnf5" => dnf(a, ctx),
+        "pkgng" => pkgng(a, ctx),
         "apt" | "package" | "apk" | "pacman" | "zypper" | "homebrew" | "brew" => {
             package(module, a, ctx)
         }
@@ -867,6 +868,7 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "dpkg_selections" => dpkg_selections(a, ctx),
         "subversion" => subversion(a, ctx),
         "sysvinit" => sysvinit(a, ctx),
+        "sysrc" => sysrc(a, ctx),
         "expect" => expect(a, ctx),
         "validate_argument_spec" => validate_argument_spec(a, ctx),
         m if m.starts_with("win_") => Ok(windows_unsupported(m)),

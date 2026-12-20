@@ -25,7 +25,10 @@ network/hardware/mount/device/network/capability parity, and the
 hosts (7 Linux distros + FreeBSD). Fact gathering is Python-free on targets:
 all probe/helper commands are shell/Rust, and Python is invoked only when an
 interpreter exists, for optional `ansible_python` metadata. See `COMPATIBILITY.md` "Round 7",
-`IMPROVEMENTS_ROUND7.md` for the 100-item round-7 plan, and `make lab-audit`.
+`IMPROVEMENTS_ROUND7.md` for the 100-item round-7 plan, `make lab-audit` and
+`make lab-freebsd-audit` (FreeBSD pkgng/sysrc/service/user/group/cron/mount
+module differentials), and `make lab-windows-audit` (win2025 loud-rejection
+error matrix).
 
 Workstreams are executed roughly in the order below; each one lands with its
 acceptance criteria met before the next starts.
