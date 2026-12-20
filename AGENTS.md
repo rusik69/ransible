@@ -34,6 +34,119 @@ warnings, no timing races). `tests/tools/optaudit.baseline` must stay empty-or-s
 `idemaudit.baseline` whitelist accepted drift in the differential audits (empty
 unless a divergence is known and deliberate).
 
+## Proxmox dev + OS-test lab
+
+Primary development and all OS-matrix testing happen in the Proxmox lab at
+`root@192.168.178.41` (LAN `192.168.178.0/24`), not on the laptop.
+
+### Dev container: LXC 110 `omp` (Debian 13) — `ssh root@192.168.178.210`
+
+- 4 cores / 8 GB RAM / 40 GB disk, static `192.168.178.210`, onboot.
+- Repo checkout: `/root/ransible` (cloned over SSH; `git push` works from here).
+- Toolchain: Rust 1.100.1 + `clippy`/`rustfmt` in `/root/.cargo/bin` (also
+  reachable from login shells); `ansible-core 2.22.1` in `/opt/ansible-venv`
+  (`ansible-playbook`/`ansible-doc`/`ansible-config` symlinked into
+  `/usr/local/bin`); Node.js v20.19.2 + npm 9.2.0 with jsdom installed in
+  `tests/ui/node_modules`; build/test deps (`gcc`, `clang`, `cmake`,
+  `pkg-config`, `libssl-dev`, `zip`/`unzip`, `expect`, `sshpass`, `patch`,
+  `acl`/`attr`, `rsync`, `socat`, `procps`, `lsof`, `iproute2`, `dig`).
+- `omp` 19.8.6 at `/usr/local/bin/omp`, configured for DeepSeek via
+  `/root/.omp/agent/config.yml`:
+  `modelRoles: { default: opencode-go/deepseek-v4.1-flash:high }`, with the
+  `opencode-go` credential imported from the laptop (`omp auth export | jq`
+  filtered to that provider). The Proxmox host itself has the same omp +
+  DeepSeek config.
+- The container's root key `/root/.ssh/id_ed25519` (comment `omp-proxmox-110`)
+  is authorized on the Proxmox host and on every test target below, so tests
+  can run from the container over SSH.
+- Standard flow: `ssh root@192.168.178.210`, `cd /root/ransible`, `omp`
+  (or `cargo`/`make check`). Verified green in this container: `make check`
+  (fmt + clippy + unit/integration/probe/server tests against real
+  ansible-core 2.22.1) and `make ui-smoke` (jsdom).
+
+### Linux OS targets — LXC containers (use these, not laptop podman)
+
+Create/add Linux test distros as LXC (`pct`), never as VMs. All are static IP
+on `vmbr0`, `root` SSH key auth, `python3` installed for real-Ansible targets,
+`onboot=1`, tags `test;linux`.
+
+| VMID | hostname | OS | IP |
+|---|---|---|---|
+| 120 | `test-debian13` | Debian 13 (trixie) | 192.168.178.221 |
+| 121 | `test-ubuntu2404` | Ubuntu 24.04 LTS | 192.168.178.222 |
+| 122 | `test-alpine324` | Alpine Linux 3.24 | 192.168.178.223 |
+| 123 | `test-rocky9` | Rocky Linux 9 | 192.168.178.224 |
+| 124 | `test-almalinux10` | AlmaLinux 10 | 192.168.178.225 |
+| 125 | `test-arch` | Arch Linux | 192.168.178.226 |
+| 126 | `test-opensuse16` | openSUSE Leap 16.0 | 192.168.178.227 |
+
+Templates on `local` (`pveam available --section system`): Debian 12/13,
+Ubuntu 24.04/26.04/26.10, Alpine 3.23/3.24, Rocky 9/10, AlmaLinux 9/10,
+Arch, openSUSE 15.6/16.0, Fedora 43/44, CentOS 9/10, Devuan, Gentoo.
+Example provisioning (SSH to Proxmox host):
+`pct create 127 local:vztmpl/<template>.tar.zst --hostname test-x --cores 1 --memory 512 --swap 256 --rootfs local-lvm:4 --net0 name=eth0,bridge=vmbr0,ip=192.168.178.228/24,gw=192.168.178.1,type=veth --nameserver 1.1.1.1 --unprivileged 1 --features nesting=1,keyctl=1 --onboot 1 --tags "test;linux"`,
+then `pct push <vmid> /root/.ssh/authorized_keys /root/.ssh/authorized_keys --perms 600`.
+Ensure `sshd` + `python3` are installed/enabled per distro.
+
+### BSD / Windows targets — VMs (use VMs, never Linux VMs)
+
+| VMID | name | OS | IP | notes |
+|---|---|---|---|---|
+| 230 | `freebsd15` | FreeBSD 15.0-RELEASE-p14 | 192.168.178.231 | BIOS, virtio-scsi 8G disk, 1024 MB; `root` SSH key auth; `python3` at `/usr/local/bin/python3`; console on VGA |
+| 240 | `win2025` | Windows Server 2025 Standard Evaluation (Desktop Experience) | 192.168.178.232 | machine `q35`, OVMF + Secure Boot keys (`efidisk0 ... pre-enrolled-keys=1`), vTPM 2.0, 4 cores / 6 GB, 40G SATA, `e1000`; install ISO + `windows-unattend.iso`; Administrator SSH key access + OpenSSH Server configured on first logon |
+
+- FreeBSD 15 uses `nuageinit`, which only reads **network-config v2**; Proxmox's
+  generated v1 config is silently ignored. The VM therefore boots a custom
+  cloud-init ISO `/var/lib/vz/template/iso/freebsd-ci-230.iso` (attached as
+  `ide2`) containing `meta-data`, `network-config` v2 and a `#!/bin/sh`
+  `user-data` script that enables `sshd` (`server_enable`, host keys,
+  `PermitRootLogin yes`) and writes `/root/.ssh/authorized_keys`. To change the
+  VM's cloud-init, regenerate that ISO and change the `instance-id` so
+  nuageinit runs it on the next boot. Boot takes ~1–3 minutes; console is VGA
+  (no serial getty by default).
+- Windows install media: `/var/lib/vz/template/iso/WindowsServer2025-Eval.iso`
+  (eval ISO) + `/var/lib/vz/template/iso/windows-unattend.iso` (autounattend
+  with UEFI partition layout, `/IMAGE/NAME = Windows Server 2025 Standard
+  Evaluation (Desktop Experience)`, product key `MFY9F-XBN2F-TYFMP-CCV49-RMYVH`,
+  static IP `192.168.178.232/24 gw 192.168.178.1 dns 1.1.1.1`, auto-logon and
+  FirstLogonCommands to set the static IP, install/start OpenSSH Server, open
+  firewall TCP 22 (`netsh advfirewall firewall add rule ...`) and write
+  `/ProgramData/ssh/administrators_authorized_keys` from the omp container's
+  key `/root/.ssh/id_ed25519.pub`, fixing its ACL with
+  `icacls ... /inheritance:r /grant Administrators:F /grant SYSTEM:F`). Keep
+  each `CommandLine` short (< ~2 KB UTF-16): WCM rejects longer values with
+  "Value is invalid" and setup fails at oobeSystem with "Windows could not
+  complete the installation". During install boot order is `ide0;sata0`; press
+  a key in the VNC console during "Press any key to boot from CD or DVD". If
+  the installer shows the upgrade/clean-install dialog, the GUI pointer can be
+  driven via QMP `/var/run/qemu-server/240.qmp` `input-send-event` (absolute
+  usb-tablet events; `qm sendkey` may not reach the installer UI) — clicking
+  **No** does the clean install. After install the VM has `boot: order=sata0`
+  so reboots go straight to Windows; the ISOs remain attached as `ide0`/`ide1`
+  for reinstalls (set boot order `ide0;sata0` again). Administrator password
+  is in the unattend ISO on the Proxmox host (do not commit secrets).
+  Verified from the omp container: static IP `192.168.178.232`, hostname
+  `win2025-test`, `sshd` Running, key-only SSH as `Administrator` with
+  PowerShell as default shell, survives reboot.
+- For BSD/Windows tests, reach VMs via `ssh root@192.168.178.41` -> `qm` or
+  directly via their static IPs from the `omp` container (FreeBSD: `root`;
+  Windows: `Administrator`).
+
+### Running tests against the lab
+
+- Repo inventory: `tests/proxmox/inventory.ini` (groups `linux`, `freebsd`,
+  `windows`; root user, Windows overrides to `Administrator`) is meant to be
+  used from the `omp` container.
+- From `omp`: `ansible -i tests/proxmox/inventory.ini linux:freebsd -m ping`
+  and `ransible adhoc "linux:freebsd" -i tests/proxmox/inventory.ini -m ping`
+  both work for the 8 Linux/FreeBSD targets; use `--limit`/group names for OS
+  subsets (e.g. Debian-family, RHEL-family, Alpine, Arch, SUSE).
+- Full gate: `make check` inside the `omp` container (fast/probe/differential
+  tests use locally installed ansible-core 2.22.1). The old laptop remains a
+  fallback only; do not run OS-specific module tests against macOS.
+- `tests/e2e` (podman) still exists for local container parity; on the
+  Proxmox lab prefer the LXC/VM targets above for per-distro real-OS testing.
+
 ## Conventions
 - Compatibility is measured, not assumed: any behaviour change should be justified by an e2e case or a test.
 - Modules must be idempotent, report `changed` accurately, and honour `check`/`diff`.
