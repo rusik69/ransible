@@ -21,6 +21,13 @@ pub struct Config {
     pub path: Option<PathBuf>,
     pub stdout_callback: Option<String>,
     pub callbacks_enabled: Option<String>,
+    /// fact caching (item 58): plugin name (`memory`/`jsonfile`/`yaml` supported;
+    /// `pickle`/`redis`/`memcached`/... fail loudly), connection path, prefix,
+    /// timeout in seconds. Mirrors ansible's CACHE_PLUGIN_* / FACT_CACHING_* knobs.
+    pub fact_caching: Option<String>,
+    pub fact_caching_connection: Option<String>,
+    pub fact_caching_prefix: Option<String>,
+    pub fact_caching_timeout: Option<u64>,
     /// Raw parsed ini of the config file that won, keyed (section, option) — used by
     /// `ansible-config dump` to annotate value sources like real ansible does.
     pub ini: HashMap<(String, String), String>,
@@ -167,6 +174,24 @@ pub fn load() -> Config {
     }
     if let Some(v) = env("ANSIBLE_TIMEOUT").and_then(|v| v.parse().ok()) {
         c.timeout = Some(v);
+    }
+    // fact caching (item 58): ansible.cfg [defaults] fact_caching_* and the
+    // ANSIBLE_FACT_CACHING_* / CACHE_PLUGIN_* environment overrides
+    c.fact_caching = get("defaults", "fact_caching");
+    c.fact_caching_connection = get("defaults", "fact_caching_connection");
+    c.fact_caching_prefix = get("defaults", "fact_caching_prefix");
+    c.fact_caching_timeout = get("defaults", "fact_caching_timeout").and_then(|v| v.parse().ok());
+    if let Some(v) = env("ANSIBLE_FACT_CACHING") {
+        c.fact_caching = Some(v);
+    }
+    if let Some(v) = env("ANSIBLE_FACT_CACHING_CONNECTION") {
+        c.fact_caching_connection = Some(v);
+    }
+    if let Some(v) = env("ANSIBLE_FACT_CACHING_PREFIX") {
+        c.fact_caching_prefix = Some(v);
+    }
+    if let Some(v) = env("ANSIBLE_FACT_CACHING_TIMEOUT").and_then(|v| v.parse().ok()) {
+        c.fact_caching_timeout = Some(v);
     }
     c
 }

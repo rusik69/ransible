@@ -113,6 +113,49 @@ impl Runner {
     ) -> Result<()> {
         let play = ps.play;
         if play.gather_facts {
+            // gather_facts: smart reuses cached facts for hosts that already have
+            // them (real ansible's DEFAULT_GATHERING=smart: gather only when not
+            // yet gathered for the host). With a cache configured, a hit skips the
+            // setup task entirely; a miss gathers and stores.
+            if play.gather_facts_smart
+                && let Some(cache) = &self.fact_cache
+            {
+                // pass 1: decide which active hosts hit the cache (immutable borrow)
+                let hits: Vec<(usize, Map<String, Value>)> = ps
+                    .hosts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, h)| !h.failed && !h.ended)
+                    .filter_map(|(i, h)| cache.load(&h.name).map(|f| (i, f)))
+                    .collect();
+                let all_hit = ps
+                    .hosts
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, h)| !h.failed && !h.ended)
+                    .all(|(i, _)| hits.iter().any(|(hi, _)| *hi == i));
+                // pass 2: apply the hits (mutable borrow)
+                for (i, facts) in hits {
+                    ps.hosts[i]
+                        .facts
+                        .insert("ansible_facts".into(), Value::Object(facts));
+                }
+                let gathered_is_empty = all_hit;
+                if gathered_is_empty {
+                    // every active host hit the cache — skip gathering entirely
+                    self.run_tasks(ps, batch, &play.pre_tasks, ov)?;
+                    let act = self.active(ps, batch);
+                    self.flush_handlers(ps, &act, ov)?;
+                    self.run_tasks(ps, batch, role_tasks, ov)?;
+                    self.run_tasks(ps, batch, &play.tasks, ov)?;
+                    let act = self.active(ps, batch);
+                    self.flush_handlers(ps, &act, ov)?;
+                    self.run_tasks(ps, batch, &play.post_tasks, ov)?;
+                    let act = self.active(ps, batch);
+                    self.flush_handlers(ps, &act, ov)?;
+                    return Ok(());
+                }
+            }
             // fact gathering runs with the play's privilege escalation and environment
             let mut kw = Map::new();
             for k in [
@@ -148,6 +191,14 @@ impl Runner {
             let act = self.active(ps, batch);
             if !act.is_empty() {
                 self.run_leaf(ps, &act, &t, ov, Some("Gathering Facts"))?;
+            }
+            // persist freshly gathered facts for gather_facts: smart reuse
+            if let Some(cache) = &self.fact_cache {
+                for h in ps.hosts.iter() {
+                    if let Some(Value::Object(f)) = h.facts.get("ansible_facts") {
+                        cache.store(&h.name, f);
+                    }
+                }
             }
         }
         self.run_tasks(ps, batch, &play.pre_tasks, ov)?;

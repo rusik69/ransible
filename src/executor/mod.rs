@@ -78,6 +78,9 @@ pub struct Runner {
     pub task_times: std::sync::Mutex<Vec<(String, f64)>>,
     pub cur_task: std::sync::Mutex<Option<(String, std::time::Instant)>>,
     pub t0: std::time::Instant,
+    /// fact caching (item 58): None when disabled; some(Err) is impossible because
+    /// an unsupported plugin aborts the run before the executor starts
+    pub fact_cache: Option<crate::factcache::FactCache>,
 }
 
 impl PlayState<'_> {

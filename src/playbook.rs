@@ -120,6 +120,10 @@ pub struct Play {
     pub handlers: Vec<Task>,
     pub roles: Vec<RoleRef>,
     pub gather_facts: bool,
+    /// `gather_facts: smart` — gather only when facts are not already cached for
+    /// the host (real ansible's DEFAULT_GATHERING=smart path). Distinct from
+    /// `gather_facts: true`, which always gathers.
+    pub gather_facts_smart: bool,
     pub serial: Vec<Value>,
     pub kw: Map<String, Value>,
     pub dir: PathBuf,
@@ -684,8 +688,17 @@ fn parse_play(m: &Map<String, Value>, dir: &Path) -> Result<Play> {
     p.tasks = parse_tasks(m.get("tasks").unwrap_or(&empty), dir)?;
     p.post_tasks = parse_tasks(m.get("post_tasks").unwrap_or(&empty), dir)?;
     p.handlers = parse_tasks(m.get("handlers").unwrap_or(&empty), dir)?;
-    if let Some(g) = m.get("gather_facts").and_then(loose_bool) {
-        p.gather_facts = g;
+    match m.get("gather_facts") {
+        Some(Value::String(s)) if s.eq_ignore_ascii_case("smart") => {
+            p.gather_facts = true;
+            p.gather_facts_smart = true;
+        }
+        Some(g) => {
+            if let Some(b) = loose_bool(g) {
+                p.gather_facts = b;
+            }
+        }
+        None => {}
     }
     p.vars_prompt = as_list(m.get("vars_prompt"));
     p.serial = as_list(m.get("serial"));

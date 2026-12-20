@@ -2,6 +2,7 @@ mod config;
 mod conn;
 mod events;
 mod executor;
+mod factcache;
 mod filters2;
 mod galaxy;
 mod inventory;
@@ -571,6 +572,13 @@ fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
         cur_task: Default::default(),
         t0: std::time::Instant::now(),
         abort: std::sync::atomic::AtomicBool::new(false),
+        fact_cache: match crate::factcache::FactCache::from_config() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("ERROR! {e}");
+                std::process::exit(2);
+            }
+        },
     })
 }
 
