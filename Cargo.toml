@@ -39,6 +39,7 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"], optional = true }
 tokio-stream = { version = "0.1.19", features = ["sync"], optional = true }
 fancy-regex = "0.20.2"
+unicode-normalization = "0.1.26"
 
 [features]
 default = ["server"]

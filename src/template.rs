@@ -917,6 +917,7 @@ impl Templar {
             MValue::from(t)
         });
         crate::filters2::register(&mut env);
+        crate::filters3::register(&mut env);
         Templar { env }
     }
 

@@ -4,6 +4,7 @@ mod events;
 mod executor;
 mod factcache;
 mod filters2;
+mod filters3;
 mod galaxy;
 mod inventory;
 mod lookup;

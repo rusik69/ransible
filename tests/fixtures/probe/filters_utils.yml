@@ -1,0 +1,79 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ {'a': {'b': {'c': {'d': [0, 1], 'e': [true, false]}}}} | ansible.utils.get_path('a.b.c.d[0]') | to_json }}"
+    - debug:
+        msg: "{{ {'a': 1} | ansible.utils.get_path('a', wantlist=true) | to_json }}"
+    - debug:
+        msg: "{{ {'a': 1, 'b': [1,2,3]} | ansible.utils.keep_keys(target=['a']) | to_json }}"
+    - debug:
+        msg: "{{ {'x1': 1, 'y': 2, 'x2': 3} | ansible.utils.keep_keys(target=['x'], matching_parameter='starts_with') | to_json }}"
+    - debug:
+        msg: "{{ {'a': 1, 'b': 2, 'c': 3} | ansible.utils.remove_keys(target=['b']) | to_json }}"
+    - debug:
+        msg: "{{ {'a': 1, 'b': {'x': 2, 'y': 3}} | ansible.utils.remove_keys(target=['^y$'], matching_parameter='regex') | to_json }}"
+    - debug:
+        msg: "{{ {'a': 1, 'b': 2} | ansible.utils.replace_keys(target=[{'before': 'a', 'after': 'z'}]) | to_json }}"
+    - debug:
+        msg: "{{ {'x_a': 1, 'x_b': 2} | ansible.utils.replace_keys(target=[{'before': 'x_', 'after': 'y_'}], matching_parameter='starts_with') | to_json }}"
+    - debug:
+        msg: "{{ [1, 2, 3, 4] | ansible.utils.index_of('==', 3) | to_json }}"
+    - debug:
+        msg: "{{ [1, 2, 3, 4] | ansible.utils.index_of('>', 2) | to_json }}"
+    - debug:
+        msg: "{{ [{'k': 'a', 'v': 1}, {'k': 'b', 'v': 2}] | ansible.utils.index_of('==', 2, key='v', wantlist=true) | to_json }}"
+    - debug:
+        msg: "{{ [{'k': 'a', 'v': 1}, {'k': 'b', 'v': 2}] | ansible.utils.index_of('==', 2, key='v') | to_json }}"
+    - debug:
+        msg: "{{ ['a', 'b', 'c'] | ansible.utils.index_of('in', 'b') | to_json }}"
+    - debug:
+        msg: "{{ [1, 2, 3] | ansible.utils.index_of('not in', [2, 3]) | to_json }}"
+    - debug:
+        msg: "{{ [1, 2, 3, 4] | ansible.utils.index_of('even') | to_json }}"
+    - debug:
+        msg: "{{ [1, 2, 3] | ansible.utils.index_of('==', 9) | to_json }}"
+    - debug:
+        msg: "{{ [1, 2, 3] | ansible.utils.index_of('!=', 2) | to_json }}"
+    - debug:
+        msg: "{{ '10.0.0.0/30' | ansible.utils.usable_range | to_json }}"
+    - debug:
+        msg: "{{ '10.0.0.0/31' | ansible.utils.usable_range | to_json }}"
+    - debug:
+        msg: "{{ '10.0.0.5/32' | ansible.utils.usable_range | to_json }}"
+    - debug:
+        msg: "{{ '2001:db8::/126' | ansible.utils.usable_range | to_json }}"
+    - debug:
+        msg: "{{ '10.0.0.0/29' | ansible.utils.network_in_usable('10.0.0.3') | to_json }}"
+    - debug:
+        msg: "{{ '10.0.0.0/29' | ansible.utils.network_in_usable('10.0.0.0') | to_json }}"
+    - debug:
+        msg: "{{ [{'name':'values','match_key':'name','data':[{'name':'a','v':1},{'name':'b','v':2}]},{'name':'colors','match_key':'name','data':[{'name':'a','color':'red'}]}] | ansible.utils.consolidate(fail_missing_match_value=false) | to_json }}"
+    - debug:
+        msg: "{{ 'x' | community.general.dict_kv('mykey') | to_json }}"
+    - debug:
+        msg: "{{ '[sec]\na = 1\nb = hello\n' | community.general.from_ini | to_json }}"
+    - debug:
+        msg: "{{ '[s]\nk: v\n' | community.general.from_ini(delimiters=[':']) | to_json }}"
+    - debug:
+        msg: "{{ {'sec': {'a': '1', 'b': '2'}} | community.general.to_ini | to_json }}"
+    - debug:
+        msg: "{{ {'s1': {'a': '1'}, 's2': {'b': '2'}} | community.general.to_ini(no_extra_spaces=true) | to_json }}"
+    - debug:
+        msg: "{{ '1h 30m' | community.general.to_seconds | to_json }}"
+    - debug:
+        msg: "{{ '30h 20m 10s 123ms' | community.general.to_milliseconds | to_json }}"
+    - debug:
+        msg: "{{ '1h' | community.general.to_minutes | to_json }}"
+    - debug:
+        msg: "{{ '1m' | community.general.to_seconds(year=100, month=10) | to_json }}"
+    - debug:
+        msg: "{{ '0' | community.general.to_seconds | to_json }}"
+    - debug:
+        msg: "{{ ['a','b','a'] | community.general.counter | to_json }}"
+    - debug:
+        msg: "{{ 'e8:06:88' | community.general.random_mac(seed=1) | to_json }}"
+    - debug:
+        msg: "{{ 'e8' | community.general.random_mac(seed=2) | to_json }}"
+    - debug:
+        msg: "{{ 'é' | community.general.unicode_normalize('NFD') | length | to_json }}"

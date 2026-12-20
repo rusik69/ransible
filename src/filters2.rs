@@ -838,7 +838,7 @@ impl PyRandom {
     }
 }
 
-fn seeded(seed: &MValue) -> PyRandom {
+pub(crate) fn seeded(seed: &MValue) -> PyRandom {
     match i64::try_from(seed.clone()) {
         Ok(n) if n >= 0 && seed.as_str().is_none() => PyRandom::from_int_seed(n as u64),
         _ => PyRandom::from_str_seed(
