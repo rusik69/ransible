@@ -226,10 +226,23 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
     };
     let codename = {
         let c = osv("VERSION_CODENAME");
-        if c.is_empty() {
-            osv("UBUNTU_CODENAME")
-        } else {
+        if !c.is_empty() {
             c
+        } else {
+            let u = osv("UBUNTU_CODENAME");
+            if !u.is_empty() {
+                u
+            } else {
+                // RHEL-family os-release files carry the codename in the VERSION
+                // attribute's parenthetical (e.g. Rocky's VERSION="9.9 (Blue Onyx)");
+                // the distro library real ansible consults parses it from there
+                // (distro.codename() -> _os_release VERSION). Match that.
+                let v = osv("VERSION");
+                match v.rsplit_once(" (") {
+                    Some((_, rest)) => rest.trim_end_matches(')').trim().to_string(),
+                    None => String::new(),
+                }
+            }
         }
     };
     let host = first("hostname");
