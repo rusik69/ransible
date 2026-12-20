@@ -571,6 +571,7 @@ fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
             .collect(),
         task_times: Default::default(),
         cur_task: Default::default(),
+        free_banner: Default::default(),
         t0: std::time::Instant::now(),
         abort: std::sync::atomic::AtomicBool::new(false),
         fact_cache: match crate::factcache::FactCache::from_config() {

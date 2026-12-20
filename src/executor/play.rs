@@ -353,6 +353,7 @@ impl Runner {
         if !play.vars_prompt.is_empty() {
             self.prompt_vars(play, &mut prompted_unsafe)?;
         }
+        *self.free_banner.lock().unwrap() = None;
         self.banner("PLAY", &play.name);
         if names.is_empty() {
             self.msg("skipping: no hosts matched");
@@ -486,44 +487,52 @@ impl Runner {
                     .map(|&i| Value::from(ps.hosts[i].name.clone()))
                     .collect(),
             );
-            if play.strategy_free && batch.len() > 1 {
-                // free strategy: every host runs the whole play independently, at its own pace
+            if (play.strategy_free || play.strategy_pinned) && batch.len() > 1 {
+                // free / host_pinned: every host runs the whole play independently, at its
+                // own pace. host_pinned caps the number of concurrent hosts at `forks`.
                 let play_ref: &Play = play;
-                let results: Vec<(usize, Host, Result<()>)> = std::thread::scope(|s| {
-                    let handles: Vec<_> = batch
-                        .iter()
-                        .map(|&i| {
-                            let host = ps.hosts[i].clone();
-                            let (handlers, groups, play_hosts) = (
-                                ps.handlers.clone(),
-                                ps.groups.clone(),
-                                ps.play_hosts.clone(),
-                            );
-                            let (role_tasks, ov) = (&role_tasks, &ov);
-                            s.spawn(move || {
-                                let mut mini = PlayState {
-                                    play: play_ref,
-                                    hosts: vec![host],
-                                    handlers,
-                                    groups,
-                                    play_hosts,
-                                    role_seen: HashSet::new(),
-                                    no_hosts_shown: false,
-                                    silent_abort: false,
-                                };
-                                let r = self.run_batch(&mut mini, &[0], role_tasks, ov);
-                                (i, mini.hosts.pop().unwrap(), r)
+                let chunk: usize = if play.strategy_pinned {
+                    self.opts.forks.max(1)
+                } else {
+                    batch.len()
+                };
+                for group in batch.chunks(chunk) {
+                    let results: Vec<(usize, Host, Result<()>)> = std::thread::scope(|s| {
+                        let handles: Vec<_> = group
+                            .iter()
+                            .map(|&i| {
+                                let host = ps.hosts[i].clone();
+                                let (handlers, groups, play_hosts) = (
+                                    ps.handlers.clone(),
+                                    ps.groups.clone(),
+                                    ps.play_hosts.clone(),
+                                );
+                                let (role_tasks, ov) = (&role_tasks, &ov);
+                                s.spawn(move || {
+                                    let mut mini = PlayState {
+                                        play: play_ref,
+                                        hosts: vec![host],
+                                        handlers,
+                                        groups,
+                                        play_hosts,
+                                        role_seen: HashSet::new(),
+                                        no_hosts_shown: false,
+                                        silent_abort: false,
+                                    };
+                                    let r = self.run_batch(&mut mini, &[0], role_tasks, ov);
+                                    (i, mini.hosts.pop().unwrap(), r)
+                                })
                             })
-                        })
-                        .collect();
-                    handles
-                        .into_iter()
-                        .map(|h| h.join().expect("host thread panicked"))
-                        .collect()
-                });
-                for (i, host, r) in results {
-                    ps.hosts[i] = host;
-                    r?;
+                            .collect();
+                        handles
+                            .into_iter()
+                            .map(|h| h.join().expect("host thread panicked"))
+                            .collect()
+                    });
+                    for (i, host, r) in results {
+                        ps.hosts[i] = host;
+                        r?;
+                    }
                 }
             } else {
                 self.run_batch(&mut ps, batch, &role_tasks, &ov)?;

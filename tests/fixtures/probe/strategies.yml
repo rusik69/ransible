@@ -1,0 +1,25 @@
+- hosts: localhost
+  gather_facts: false
+  strategy: linear
+  tasks:
+    - debug: msg="linear=ok"
+- hosts: localhost
+  gather_facts: false
+  strategy: free
+  tasks:
+    - debug: msg="free=ok"
+- hosts: localhost
+  gather_facts: false
+  strategy: host_pinned
+  tasks:
+    - debug: msg="host_pinned=ok"
+- hosts: localhost
+  gather_facts: false
+  strategy: debug
+  tasks:
+    - debug: msg="debug=ok"
+- hosts: localhost
+  gather_facts: false
+  strategy: ansible.builtin.free
+  tasks:
+    - debug: msg="fqcn_free=ok"

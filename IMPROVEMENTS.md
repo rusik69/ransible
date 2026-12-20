@@ -159,7 +159,12 @@ roughly the recommended execution order. Each item is one PR-sized batch.
     `tags: always/never`, `--tags untagged/tagged/all`), `import_playbook` with
     vars/tags/when, `import_role`/`include_role` `apply`/`public`/
     `handlers_from`/`allow_duplicates`.
-48. Strategy plugins: `free`, `host_pinned`, `debug` (non-interactive), `linear`
+48. ~~Strategy plugins~~ — **done**: `linear`/`free`/`host_pinned`/`debug` accepted
+    (FQCN forms too), unknown strategies rejected with real's
+    `Invalid play strategy specified: X`; host_pinned caps concurrency at `forks`;
+    free/host_pinned defer the TASK banner to the first result (single banner for
+    a shared task) like DefaultCallback. Probe `strategies`. Remaining: free/host_pinned
+    multi-host result order is completion-order (nondeterministic in real too).
     details (`serial` lists/percent) with probes; document what `host_pinned`
     means for ransible's executor.
 
@@ -227,10 +232,15 @@ roughly the recommended execution order. Each item is one PR-sized batch.
 68. `ansible.utils` filters/tests: `ipaddr` family complete, `ipv4/ipv6/ipsubnet/
     network_in_usable`, `cidr_merge`, `get_path`, `index_of`, `consolidate`,
     `keep_keys/remove_keys/replace_keys`, `validate`, `usable_range`.
+    **done** (probe `filters_utils`): all except `validate` (JSON-schema
+    filter — still open).
 69. `community.general` filters: `dict_kv`, `groupby_as_dict`, `lists_mergeby`,
     `from_csv`, `from_ini`, `to_ini`, `json_query` custom funcs, `version_sort`,
     `counter`, `unicode_normalize`, `time_to_seconds`, `to_prettytable`,
     `random_mac`, `hashids_*`.
+    **done** (probe `filters_utils`): dict_kv/from_ini/to_ini/counter/
+    unicode_normalize/to_seconds family (incl. to_time_unit year/month kwargs)/
+    random_mac (seeded via PyRandom). **open**: to_prettytable, hashids_*.
 70. `community.general` lookups: `dig`, `random_string`, `random_pet`,
     `passwordstore`, `keyring`, `filetree`, `flattened`, `merge_variables`,
     `dependent`.

@@ -77,6 +77,10 @@ pub struct Runner {
     pub callbacks: Vec<String>,
     pub task_times: std::sync::Mutex<Vec<(String, f64)>>,
     pub cur_task: std::sync::Mutex<Option<(String, std::time::Instant)>>,
+    /// free/host_pinned strategy: identity (task pointer) of the last TASK banner
+    /// emitted. DefaultCallback prints the banner lazily before the first result of
+    /// a task, and skips it when the previous banner was the same task.
+    pub free_banner: std::sync::Mutex<Option<usize>>,
     pub t0: std::time::Instant,
     /// fact caching (item 58): None when disabled; some(Err) is impossible because
     /// an unsupported plugin aborts the run before the executor starts

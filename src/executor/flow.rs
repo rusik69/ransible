@@ -183,7 +183,11 @@ impl Runner {
             Some(r) if title.is_none() => format!("{r} : {name}"),
             _ => name,
         };
-        self.banner("TASK", &name);
+        let free_mode = ps.play.strategy_free || ps.play.strategy_pinned;
+        let banner_id = t as *const Task as usize;
+        if !free_mode {
+            self.banner("TASK", &name);
+        }
         let run_once = t.kw.get("run_once").and_then(loose_bool).unwrap_or(false);
         let target: Vec<usize> = if run_once { vec![act[0]] } else { act.to_vec() };
         let env = TaskEnv {
@@ -226,12 +230,31 @@ impl Runner {
             ps.groups = self.groups_json();
         }
         let mut touched_first: Vec<String> = vec![];
-        for (n, (_, r)) in results.iter().enumerate() {
-            for ev in &r.events {
-                self.sink.emit(ev);
+        if free_mode {
+            // free/host_pinned: real's DefaultCallback prints the TASK banner lazily
+            // right before the first result of a task, keyed by task identity, so a
+            // task shared by several hosts prints its banner once.
+            let mut last = self.free_banner.lock().unwrap();
+            if *last != Some(banner_id) {
+                *last = Some(banner_id);
+                self.banner("TASK", &name);
             }
-            if n == 0 {
-                touched_first = r.touched.clone();
+            for (n, (_, r)) in results.iter().enumerate() {
+                for ev in &r.events {
+                    self.sink.emit(ev);
+                }
+                if n == 0 {
+                    touched_first = r.touched.clone();
+                }
+            }
+        } else {
+            for (n, (_, r)) in results.iter().enumerate() {
+                for ev in &r.events {
+                    self.sink.emit(ev);
+                }
+                if n == 0 {
+                    touched_first = r.touched.clone();
+                }
             }
         }
         if run_once && act.len() > 1 {
