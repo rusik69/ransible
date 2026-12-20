@@ -399,10 +399,8 @@ impl Runner {
                 }
             };
             if t.module == "setup" {
-                let stripped: Map<String, Value> = f
-                    .iter()
-                    .map(|(k, v)| (deprefix(k), v.clone()))
-                    .collect();
+                let stripped: Map<String, Value> =
+                    f.iter().map(|(k, v)| (deprefix(k), v.clone())).collect();
                 h.facts
                     .insert("ansible_facts".into(), Value::Object(stripped));
             } else if !matches!(t.module.as_str(), "set_fact" | "include_vars") {
