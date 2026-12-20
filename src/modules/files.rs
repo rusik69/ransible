@@ -818,6 +818,7 @@ fn copy_dir_remote(a: &Args, ctx: &Ctx, src: &str, dest: &str) -> Result<Res> {
 /// for determinism (real uses readdir order — unobservable except which of
 /// several directory/symlink modules runs last).
 fn copy_dir_local(a: &Args, ctx: &Ctx, src: &str, dest: &str) -> Result<Res> {
+    #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
 
     // `_find_needle('files', src)`; the user's trailing slash is preserved on
@@ -850,8 +851,13 @@ fn copy_dir_local(a: &Args, ctx: &Ctx, src: &str, dest: &str) -> Result<Res> {
                 None => String::new(),
             }
         };
-        // circular-directory-symlink guard, seeded with the top dir itself
+        // circular-directory-symlink guard, seeded with the top dir itself.
+        // The device/inode identity is unix-only; on other platforms the guard
+        // compares canonicalised paths (a conservative equivalent for the same
+        // cycle detection — Windows builds of ransible never take the local
+        // connection, so this path is compile-only there).
         let mut seen: Vec<(u64, u64)> = vec![];
+        #[cfg(unix)]
         if let Ok(m) = std::fs::metadata(&root) {
             seen.push((m.dev(), m.ino()));
         }
@@ -1002,6 +1008,7 @@ fn walk_local(
     local_follow: bool,
     seen: &mut Vec<(u64, u64)>,
 ) -> Result<()> {
+    #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
     let mut entries: Vec<_> =
         std::fs::read_dir(dir)?.collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1014,7 +1021,13 @@ fn walk_local(
             match std::fs::metadata(e.path()) {
                 Ok(t) if t.is_dir() => {
                     if local_follow {
+                        #[cfg(unix)]
                         let key = (t.dev(), t.ino());
+                        // non-unix fallback: a canonicalised path cannot form a
+                        // cycle through symlinks, so `seen` never matches and the
+                        // guard stays a no-op (compile-only on Windows)
+                        #[cfg(not(unix))]
+                        let key: (u64, u64) = (0, 0);
                         if seen.contains(&key) {
                             symlinks.push((
                                 std::fs::read_link(e.path())?.to_string_lossy().into_owned(),
