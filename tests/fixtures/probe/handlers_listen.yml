@@ -1,0 +1,17 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: /usr/bin/true
+      notify:
+        - topic1
+        - named
+  handlers:
+    - name: named
+      listen: topic1
+      debug: msg=named
+    - name: other
+      listen: topic1
+      debug: msg=other
+    - name: badcmd
+      debug: msg=badcmd
+      failed_when: false

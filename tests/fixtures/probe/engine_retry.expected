@@ -1,0 +1,70 @@
+/opt/homebrew/Cellar/ansible/15.1.0/libexec/lib/python3.15/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [retry eventually] ********************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/homebrew/bin/python3.15', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [retry fails] *************************************************************
+FAILED - RETRYING: [localhost]: retry fails (1 retries left).Result was: {
+    "attempts": 2,
+    "changed": false,
+    "msg": "x",
+    "retries": 3
+}
+FAILED - RETRYING: [localhost]: retry fails (0 retries left).Result was: {
+    "attempts": 3,
+    "changed": false,
+    "msg": "x",
+    "retries": 3
+}
+fatal: [localhost]: FAILED! => {
+    "msg": "x"
+}
+...ignoring
+
+TASK [check kw] ****************************************************************
+skipping: [localhost]
+
+TASK [no log] ******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "inblock"
+}
+
+TASK [fail] ********************************************************************
+[ERROR]: Task failed: Action failed: boom
+Origin: /Users/rusik/go/src/github.com/rusik69/ransible/tests/fixtures/probe/engine_retry.yml:26:11
+
+24       block:
+25         - debug: msg=inblock
+26         - fail: msg=boom
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "boom"}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "rescued-boom"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "always"
+}
+
+TASK [loop diff] ***************************************************************
+ok: [localhost] => (item=1) => {
+    "msg": 1
+}
+ok: [localhost] => (item=2) => {
+    "msg": 2
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=1    unreachable=0    failed=0    skipped=1    rescued=1    ignored=1   
+

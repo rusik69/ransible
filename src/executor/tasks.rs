@@ -71,17 +71,19 @@ impl Runner {
                 }
             }
         }
-        // `retries` (default 3) is the total number of attempts; without `until` the task is
-        // retried until it no longer fails
+        // ansible semantics: `retries: N` means N retries AFTER the initial run
+        // (total attempts = N + 1); `until` without `retries` defaults to 3 retries
+        // (4 attempts). The registered `attempts` on final failure is total-1.
         let retrying = t.kw.contains_key("until") || t.kw.contains_key("retries");
-        let retries =
-            t.kw.get("retries")
-                .and_then(|v| {
-                    v.as_u64()
-                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
-                })
-                .unwrap_or(3);
-        let max_tries = if retrying { retries.max(1) } else { 1 };
+        let retries_cfg = t.kw.get("retries").and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        });
+        let total_attempts: u64 = match retries_cfg {
+            Some(r) => r.saturating_add(1),
+            None if t.kw.contains_key("until") => 4,
+            None => 1,
+        };
         let delay =
             t.kw.get("delay")
                 .and_then(|v| {
@@ -89,7 +91,7 @@ impl Runner {
                         .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
                 })
                 .unwrap_or(5);
-        let mut tries = 0;
+        let mut tries = 0u64;
         loop {
             tries += 1;
             let mut out = self.run_module_once(h, t, env, &mut vars);
@@ -106,31 +108,73 @@ impl Runner {
                     }
                     None => out.kind != Kind::Failed && out.kind != Kind::Unreachable,
                 };
-                out.res.insert("attempts".into(), tries.into());
-                if !done && out.kind != Kind::Unreachable {
+                if done {
+                    out.res.insert("attempts".into(), tries.into());
+                    return out;
+                }
+                if out.kind != Kind::Unreachable && tries < total_attempts {
                     let label = match (&t.role, &t.name) {
                         (Some(r), Some(n)) => format!("{r} : {n}"),
                         (None, Some(n)) => n.clone(),
                         (_, None) => t.module.clone(),
                     };
-                    self.sink.emit(&Event::Message {
-                        text: format!(
-                            "FAILED - RETRYING: [{}]: {label} ({} retries left).",
-                            h.name,
-                            retries.saturating_sub(tries)
-                        ),
-                    });
-                    if tries < max_tries {
-                        std::thread::sleep(std::time::Duration::from_secs(delay));
-                        continue;
+                    let mut text = format!(
+                        "FAILED - RETRYING: [{}]: {label} ({} retries left).",
+                        h.name,
+                        total_attempts - (tries + 1)
+                    );
+                    // DefaultCallback.v2_runner_retry appends the result when
+                    // `_run_is_verbose(result, verbosity=2)` (verbosity > 2 or
+                    // `_ansible_verbose_always`, unless `_ansible_verbose_override`).
+                    let verbose_always = t.module == "debug"
+                        || out
+                            .res
+                            .get("_ansible_verbose_always")
+                            .map(|v| match v {
+                                Value::Bool(b) => *b,
+                                Value::Null => false,
+                                _ => true,
+                            })
+                            .unwrap_or(false);
+                    let verbose_override = out
+                        .res
+                        .get("_ansible_verbose_override")
+                        .map(|v| match v {
+                            Value::Bool(b) => *b,
+                            Value::Null => false,
+                            _ => true,
+                        })
+                        .unwrap_or(false);
+                    if self.opts.verbose > 2 || (verbose_always && !verbose_override) {
+                        let mut cb = out.res.clone();
+                        cb.insert("attempts".into(), Value::from(tries + 1));
+                        cb.insert("retries".into(), Value::from(total_attempts));
+                        for k in cb.keys().cloned().collect::<Vec<_>>() {
+                            if k.starts_with("_ansible_")
+                                || matches!(
+                                    k.as_str(),
+                                    "exception" | "warnings" | "deprecations" | "failed"
+                                )
+                                || (self.opts.verbose < 3
+                                    && matches!(k.as_str(), "invocation" | "diff"))
+                            {
+                                cb.remove(&k);
+                            }
+                        }
+                        text.push_str(&format!(
+                            "Result was: {}",
+                            crate::pyfmt::json_dumps(&Value::Object(cb), Some(4), true, false)
+                        ));
                     }
+                    self.sink.emit(&Event::Message { text });
+                    std::thread::sleep(std::time::Duration::from_secs(delay));
+                    continue;
                 }
-                if done {
-                    return out;
-                }
-                if !done && out.kind != Kind::Unreachable {
+                if out.kind != Kind::Unreachable {
                     out.kind = Kind::Failed;
                     out.res.insert("failed".into(), true.into());
+                    out.res
+                        .insert("attempts".into(), Value::from(total_attempts - 1));
                     out.res.entry("msg").or_insert("Retries exhausted".into());
                 }
             }
@@ -395,6 +439,14 @@ impl Runner {
         if let Some(reg) = t.kw.get("register").and_then(|r| r.as_str()) {
             let mut stored = agg.clone();
             stored.shift_remove("_ansible_verbose_always");
+            // ansible strips `_ansible_verbose_always` from loop item results too
+            if let Some(Value::Array(rs)) = stored.get_mut("results") {
+                for r in rs {
+                    if let Some(m) = r.as_object_mut() {
+                        m.shift_remove("_ansible_verbose_always");
+                    }
+                }
+            }
             h.dynv.insert(reg.into(), Value::Object(stored));
             h.unsafe_keys.insert(reg.into());
             run.touched.push(reg.into());

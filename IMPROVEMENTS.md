@@ -133,8 +133,14 @@ roughly the recommended execution order. Each item is one PR-sized batch.
     `max_fail_percentage`, `run_once` with `serial`, `forks` ceiling.
 35. `any_errors_fatal` at play/block/task levels, `ignore_unreachable`,
     `ignore_errors` in blocks, `rescue` counters, recap rescued/ignored accuracy.
-36. `until/retries/delay` output ("FAILED - RETRYING: … (N retries left)") and
-    result keys (`attempts`).
+36. ~~`until/retries/delay` output~~ — **done**: `retries: N` = N retries after
+    the initial run (total N+1 attempts; `until` without `retries` defaults to 4
+    attempts), retry message `(N retries left).` + `Result was: <pretty json>`
+    when verbose (`verbosity > 2` or `_ansible_verbose_always`, unless
+    `_ansible_verbose_override`), callback result carries `attempts`/`retries`,
+    registered final failure `attempts = total - 1` like real; debug results
+    carry `_ansible_verbose_always` (stripped from registered loop/top-level
+    results); probe `engine_retry`.
 37. `delegate_to`/`delegate_facts`/`connection:` per task, `local_action`,
     `run_once` + `serial`; `ansible_delegated_vars` during delegation.
 38. `no_log` per option in server job logs and `-vvv` invocation output;
@@ -160,7 +166,8 @@ roughly the recommended execution order. Each item is one PR-sized batch.
     marker, `before_header`).
 46. Handlers: `listen` topics, `notify` in blocks/roles/includes,
     `flush_handlers` in blocks, handlers in included roles, `force_handlers`,
-    run-once handler semantics with `serial`.
+    run-once handler semantics with `serial`. **verified**: `listen` topics +
+    named notify are byte-identical to real (probe `handlers_listen`).
 47. Tags/`when` inheritance matrix (roles, includes vs imports, blocks,
     `tags: always/never`, `--tags untagged/tagged/all`), `import_playbook` with
     vars/tags/when, `import_role`/`include_role` `apply`/`public`/

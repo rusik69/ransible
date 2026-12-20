@@ -46,6 +46,9 @@ pub(super) fn debug(a: &Args, ctx: &Ctx) -> Result<Res> {
                 .unwrap_or_else(|| "Hello world!".into()),
         );
     }
+    // real debug results carry `_ansible_verbose_always` (displayed expanded); stripped
+    // from registered results / callback output where real strips it
+    r.insert("_ansible_verbose_always".into(), true.into());
     Ok(r)
 }
 

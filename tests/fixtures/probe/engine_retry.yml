@@ -1,0 +1,34 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: retry eventually
+      command: /usr/bin/true
+      register: r
+      until: r.rc == 0
+      retries: 2
+      delay: 0
+    - name: retry fails
+      debug: msg=x
+      register: r2
+      until: false
+      retries: 2
+      delay: 0
+      ignore_errors: true
+    - name: check kw
+      command: echo checkmode
+      check_mode: true
+    - name: no log
+      debug: msg=secret
+      no_log: true
+    - name: block
+      block:
+        - debug: msg=inblock
+        - fail: msg=boom
+      rescue:
+        - debug: msg=rescued-{{ ansible_failed_result.msg | default('?') }}
+      always:
+        - debug: msg=always
+    - name: loop diff
+      debug: msg={{ item }}
+      loop: [1, 2]
+      diff: true

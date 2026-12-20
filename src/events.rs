@@ -460,6 +460,7 @@ impl ConsoleSink {
                         "item",
                         "ansible_loop_var",
                         "changed_when_result",
+                        "_ansible_verbose_always",
                     ] {
                         r.remove(k);
                     }
@@ -541,7 +542,33 @@ impl ConsoleSink {
                 let mut r = obj;
                 r.remove("failed");
                 // modules that always show their result (assert without `quiet`) print it expanded
-                let verbose = r.remove("_ansible_verbose_always").is_some();
+                let mut verbose = r.remove("_ansible_verbose_always").is_some();
+                // executed debug results carry `_ansible_verbose_always`; task-arg
+                // template/lookup failures happen before the action runs and stay compact
+                if module == "debug" && !no_log && verbose {
+                    verbose = true;
+                    if r.contains_key("msg") {
+                        r.retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "msg" | "exception" | "warnings" | "deprecations"
+                            ) || k.starts_with("_ansible_")
+                        });
+                    } else {
+                        for k in [
+                            "changed",
+                            "failed",
+                            "skipped",
+                            "invocation",
+                            "skip_reason",
+                            "ansible_loop_var",
+                            "ansible_index_var",
+                            "ansible_loop",
+                        ] {
+                            r.remove(k);
+                        }
+                    }
+                }
                 if let Some(l) = &item_lbl {
                     // loop item failure: `failed: [h] (item=x) => {...}`; "...ignoring" follows the last item
                     return self.paint("31", &format!("failed: [{host}] {l} => {}", compact(&r)));
@@ -675,6 +702,7 @@ impl ConsoleSink {
         for k in [
             "_ansible_delegated_to",
             "_ansible_no_log",
+            "_ansible_verbose_always",
             "ansible_loop_var",
             "failed",
             "invocation",
