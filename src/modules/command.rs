@@ -212,9 +212,31 @@ pub(super) fn command(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         );
         return Ok(r);
     }
+    // `command` runs argv directly (no shell): a shell builtin name such as `exit`
+    // is not an executable in real ansible (execvp fails -> rc 2 "Error executing
+    // command"). Since ransible always goes through `sh -c`, route builtin-named
+    // programs through `env`, which performs a PATH lookup and fails 127 when no
+    // external binary exists (and still finds external echo/true/test/...).
+    let first_word: String = if let Some(Value::Array(argv)) = a.get("argv") {
+        argv.first()
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    } else {
+        split_args(&cmdline_raw(a))
+            .first()
+            .cloned()
+            .unwrap_or_default()
+    };
+    let use_env = module == "command" && is_shell_builtin(&first_word);
+    let cmd_for_shell = if use_env {
+        format!("env {cmdline}")
+    } else {
+        cmdline.clone()
+    };
     let mut full = match st(a, "chdir") {
-        Some(d) => format!("cd {} && {cmdline}", q(&d)),
-        None => cmdline.clone(),
+        Some(d) => format!("cd {} && {cmd_for_shell}", q(&d)),
+        None => cmd_for_shell,
     };
     if module == "shell"
         && let Some(e) = st(a, "executable")
@@ -245,13 +267,78 @@ pub(super) fn command(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         r.insert("changed".into(), false.into());
         r.insert("rc".into(), 2.into());
-        // a program that cannot be started reports the command line as given
-        r.insert("cmd".into(), Value::String(cmdline_raw(a)));
         r.insert("msg".into(), "Error executing command.".into());
         r.insert("stderr".into(), "".into());
         r.insert("stderr_lines".into(), Value::Array(vec![]));
     }
     Ok(r)
+}
+
+/// POSIX/sh shell builtin names (quoted words still trigger builtins under `sh -c`,
+/// unlike real ansible's direct execvp).
+fn is_shell_builtin(w: &str) -> bool {
+    matches!(
+        w,
+        "." | ":"
+            | "["
+            | "alias"
+            | "bg"
+            | "bind"
+            | "break"
+            | "builtin"
+            | "caller"
+            | "cd"
+            | "command"
+            | "compgen"
+            | "complete"
+            | "continue"
+            | "declare"
+            | "dirs"
+            | "disown"
+            | "echo"
+            | "enable"
+            | "eval"
+            | "exec"
+            | "exit"
+            | "export"
+            | "false"
+            | "fc"
+            | "fg"
+            | "getopts"
+            | "hash"
+            | "help"
+            | "history"
+            | "jobs"
+            | "kill"
+            | "let"
+            | "local"
+            | "logout"
+            | "mapfile"
+            | "popd"
+            | "printf"
+            | "pushd"
+            | "pwd"
+            | "read"
+            | "readarray"
+            | "readonly"
+            | "return"
+            | "set"
+            | "shift"
+            | "shopt"
+            | "source"
+            | "suspend"
+            | "test"
+            | "times"
+            | "trap"
+            | "true"
+            | "type"
+            | "typeset"
+            | "ulimit"
+            | "umask"
+            | "unalias"
+            | "unset"
+            | "wait"
+    )
 }
 
 /// `os.path.expandvars` over argv using the target's environment (unknown variables stay literal).

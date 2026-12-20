@@ -49,6 +49,9 @@ pub struct Conn {
     /// transport specific settings (`kubectl_namespace`, `kubectl_container`, `kubectl_context`)
     pub opts: Vec<(String, String)>,
     pub env: Vec<(String, String)>,
+    /// connection plugin name that ransible does not implement (winrm, psrp,
+    /// paramiko_ssh, unknown plugins): exec fails loudly instead of falling back to ssh.
+    pub unsupported: Option<String>,
     pub mock: Option<Mock>,
 }
 
@@ -80,6 +83,7 @@ impl Conn {
             retries: 0,
             opts: vec![],
             env: vec![],
+            unsupported: None,
             mock: Some(Mock(Arc::new(f))),
         }
     }
@@ -240,6 +244,9 @@ impl Conn {
     }
 
     fn run(&self, cmd: &str, stdin: Option<&[u8]>, use_become: bool) -> Result<Output> {
+        if let Some(u) = &self.unsupported {
+            anyhow::bail!("{u}");
+        }
         if let Some(m) = &self.mock {
             return Ok((m.0)(cmd, stdin));
         }

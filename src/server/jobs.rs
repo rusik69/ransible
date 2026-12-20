@@ -162,7 +162,7 @@ pub fn prepare(state: &AppState, job_id: i64, params: &Map<String, Value>) -> Re
     let mut args: Vec<String> = vec![
         "playbook".into(),
         pb_path.display().to_string(),
-        "-o".into(),
+        "--output".into(),
         "json".into(),
     ];
     // inventory

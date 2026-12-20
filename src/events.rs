@@ -135,6 +135,70 @@ impl Sink for MemorySink {
     }
 }
 
+/// `tree` callback (ansible adhoc `-t DIR`): writes one JSON file per host for
+/// ok/changed/failed/unreachable results, using `_dump_results` semantics
+/// (strip `_ansible_*`/internal keys, pretty when `_ansible_verbose_always`).
+pub struct TreeSink {
+    pub dir: std::path::PathBuf,
+    pub verbose: u8,
+}
+
+impl Sink for TreeSink {
+    fn emit(&self, e: &Event) {
+        let masked = e.masked();
+        let Event::HostResult {
+            host,
+            status,
+            module,
+            result,
+            ..
+        } = &masked
+        else {
+            return;
+        };
+        if !matches!(status.as_str(), "ok" | "changed" | "failed" | "unreachable") {
+            return;
+        }
+        if std::fs::create_dir_all(&self.dir).is_err() {
+            return;
+        }
+        let obj = match result {
+            Value::Object(m) => m.clone(),
+            _ => Map::new(),
+        };
+        let indent = if module == "debug"
+            || obj
+                .get("_ansible_verbose_always")
+                .map(|v| match v {
+                    Value::Bool(b) => *b,
+                    Value::Null => false,
+                    _ => true,
+                })
+                .unwrap_or(false)
+        {
+            Some(4)
+        } else {
+            None
+        };
+        let mut cleaned = Map::new();
+        for (k, v) in &obj {
+            if k.starts_with("_ansible_")
+                || k == "ansible_parsed"
+                || matches!(k.as_str(), "exception" | "warnings" | "deprecations")
+                || (k == "failed" && *v == Value::Bool(false))
+                || (self.verbose < 3 && matches!(k.as_str(), "invocation" | "diff"))
+            {
+                continue;
+            }
+            cleaned.insert(k.clone(), v.clone());
+        }
+        // real tree writes json.dumps(result, ensure_ascii=False, sort_keys=True),
+        // without a trailing newline (indent=None is the compact one-line form)
+        let body = crate::pyfmt::json_dumps(&Value::Object(cleaned), indent, true, false);
+        let _ = std::fs::write(self.dir.join(host), body);
+    }
+}
+
 /// JSON lines.
 pub struct JsonSink<W: Write + Send>(pub Mutex<W>);
 
@@ -650,7 +714,11 @@ impl ConsoleSink {
             "unreachable" => "UNREACHABLE!",
             _ => "FAILED",
         };
-        if no_json && status != "unreachable" && obj.contains_key("rc") {
+        if no_json
+            && status != "unreachable"
+            && obj.contains_key("rc")
+            && !obj.contains_key("ansible_job_id")
+        {
             let rc = obj.get("rc").map(|v| v.to_string()).unwrap_or("-1".into());
             return if oneline {
                 let mut line = format!("{host} | {caption} | rc={rc} |");

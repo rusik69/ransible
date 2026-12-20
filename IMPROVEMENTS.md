@@ -114,6 +114,12 @@ roughly the recommended execution order. Each item is one PR-sized batch.
     `--syntax-check`, `--start-at-task`, `--step`, `-v`..`-vvvv` output vs real
     ansible, byte-identical where feasible (extends `doc_config_syntax_check_and_pull`).
 32. Ad-hoc CLI parity: `ansible` argv0 with `-m -a -b -o --one-line -B/-P -t`
+    **done**: argv0 dispatch; minimal output by default, `-o/--one-line` oneline
+    style; `--list-hosts`; `-B/--background`/`-P/--poll`; `-t/--tree` (TreeSink
+    writes per-host JSON like real `_dump_results`); `-o` no longer collides with
+    ransible's `--output json` (now long-only; server jobs updated). Verified
+    identical for debug/command/list-hosts/tree; remaining real `-o` emits
+    deprecation warnings (not replicated).
     goldens; `ansible-inventory --list/--graph/--yaml/--toml/--vars/--export`
     goldens; `ansible-vault` all subcommands + vault ids; `ansible-galaxy`
     list/install/init; `ansible-pull`; `ansible-console` basics.
@@ -255,6 +261,11 @@ roughly the recommended execution order. Each item is one PR-sized batch.
     ControlPersist tuning, `paramiko_ssh`/`psrp`/`winrm` explicit unsupported
     messages; become: `su`, `doas`, `pbrun`, `pfexec`, `dzdo`, `ksu`, `machinectl`,
     `sesu`, `sudo -E`, `become_pass` prompts.
+    **done**: connections local/ssh/smart/docker/podman/nerdctl/kubectl/lxc/lxd/
+    chroot/buildah (+FQCN stripping); any other connection plugin (winrm, psrp,
+    paramiko_ssh, unknown) now fails loudly `unsupported connection plugin 'x'`
+    instead of falling back to ssh; become methods already present. **open**:
+    `sudo -E` edge, `sesu`, become plugin config (`become_plugins` path).
 
 ## F. Callbacks, output and CLI polish — 73–80
 

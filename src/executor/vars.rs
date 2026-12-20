@@ -301,11 +301,30 @@ impl Runner {
                 .find_map(|k| vars.get(*k).filter(|v| !v.is_null()).map(vstr))
         };
         let connection = s(&["ansible_connection"]).unwrap_or_default();
+        let short_conn = connection.rsplit('.').next().unwrap_or("");
         let ah = s(&["ansible_host", "ansible_ssh_host"]);
-        let local = connection == "local"
-            || (connection.is_empty()
+        let local = short_conn == "local"
+            || ((connection.is_empty() || short_conn == "smart")
                 && ah.is_none()
                 && (host == "localhost" || host == "127.0.0.1"));
+        let unsupported = if matches!(
+            short_conn,
+            "" | "local"
+                | "smart"
+                | "ssh"
+                | "docker"
+                | "podman"
+                | "nerdctl"
+                | "kubectl"
+                | "lxc"
+                | "lxd"
+                | "chroot"
+                | "buildah"
+        ) {
+            None
+        } else {
+            Some(format!("unsupported connection plugin '{connection}'"))
+        };
         let kind = if local {
             crate::conn::Kind::Local
         } else if matches!(
@@ -357,6 +376,7 @@ impl Runner {
                 "ansible_sudo_pass",
             ]),
             mock: None,
+            unsupported,
             host: ah.unwrap_or_else(|| host.to_string()),
             port: s(&["ansible_port", "ansible_ssh_port"]).and_then(|p| p.parse().ok()),
             user: s(&["ansible_user", "ansible_ssh_user", "ansible_remote_user"]),

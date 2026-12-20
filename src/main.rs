@@ -51,9 +51,6 @@ struct Common {
     /// Extra variables: key=value, JSON or @file
     #[arg(short = 'e', long = "extra-vars")]
     extra_vars: Vec<String>,
-    /// Only run plays and tasks tagged with these values
-    #[arg(short = 't', long = "tags")]
-    tags: Vec<String>,
     #[arg(long = "skip-tags")]
     skip_tags: Vec<String>,
     /// Run without making changes
@@ -66,7 +63,7 @@ struct Common {
     #[arg(short = 'f', long = "forks")]
     forks: Option<usize>,
     /// Output format: `default` (Ansible-style text) or `json` (one event per line)
-    #[arg(short = 'o', long = "output", default_value = "default")]
+    #[arg(long = "output", default_value = "default")]
     output: String,
     /// Prompt for the SSH connection password
     #[arg(short = 'k', long = "ask-pass")]
@@ -137,6 +134,9 @@ enum Cmd {
         /// Start the playbook at the task matching this name
         #[arg(long = "start-at-task")]
         start_at_task: Option<String>,
+        /// Only run plays and tasks tagged with these values
+        #[arg(short = 't', long = "tags")]
+        tags: Vec<String>,
         /// Accepted for compatibility (no effect)
         #[arg(long = "step")]
         step: bool,
@@ -150,6 +150,21 @@ enum Cmd {
         args: String,
         #[command(flatten)]
         common: Common,
+        /// Condense output
+        #[arg(short = 'o', long = "one-line")]
+        one_line: bool,
+        /// Run the task in the background, for SECONDS
+        #[arg(short = 'B', long = "background")]
+        background: Option<u64>,
+        /// Poll interval if using -B (default=15)
+        #[arg(short = 'P', long = "poll")]
+        poll: Option<u64>,
+        /// Save host events to files in this directory
+        #[arg(short = 't', long = "tree")]
+        tree: Option<String>,
+        /// Print the matching hosts and exit
+        #[arg(long = "list-hosts")]
+        list_hosts: bool,
     },
     /// Encrypt/decrypt/view Ansible Vault data
     Vault {
@@ -417,7 +432,7 @@ fn contains_hostvars(dir: &Path, depth: usize) -> bool {
     false
 }
 
-fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
+fn build_runner(c: &Common, dir: &Path, style: Option<events::Style>) -> Result<executor::Runner> {
     let cfg = config::get();
     let default = Path::new("/etc/ansible/hosts");
     let mut inv = if !c.inventory.is_empty() {
@@ -527,7 +542,6 @@ fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
             check: c.check,
             diff: c.diff,
             verbose: c.verbose,
-            tags: split(&c.tags),
             skip_tags: split(&c.skip_tags),
             extra_vars: extra,
             limit: c.limit.as_ref().map(|l| match l.strip_prefix('@') {
@@ -562,7 +576,7 @@ fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
                     }
                 },
                 verbose: c.verbose,
-                style: events::Style::from_env(),
+                style: style.unwrap_or_else(events::Style::from_env),
                 json: Default::default(),
             })
         },
@@ -1335,6 +1349,7 @@ fn run() -> Result<i32> {
             syntax_check,
             list_tags,
             start_at_task,
+            tags,
             ..
         } => {
             if pbs.is_empty() {
@@ -1363,7 +1378,13 @@ fn run() -> Result<i32> {
                     }
                 })
                 .unwrap_or_else(|| PathBuf::from("."));
-            let mut runner = build_runner(&common, &dir)?;
+            let mut runner = build_runner(&common, &dir, None)?;
+            runner.opts.tags = tags
+                .iter()
+                .flat_map(|s| s.split(','))
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
             runner.opts.list_tasks = list_tasks;
             runner.opts.list_hosts = list_hosts;
             runner.opts.list_tags = list_tags;
@@ -1441,9 +1462,40 @@ fn run() -> Result<i32> {
             module,
             args,
             common,
+            one_line,
+            background,
+            poll,
+            tree,
+            list_hosts,
         } => {
-            let mut runner = build_runner(&common, Path::new("."))?;
+            // ansible adhoc: default stdout callback is `minimal`, `-o` switches to
+            // `oneline` (both already implemented as playbook styles); no PLAY/TASK
+            // banners or recap.
+            let style = if one_line {
+                events::Style::Oneline
+            } else {
+                events::Style::Minimal
+            };
+            let mut runner = build_runner(&common, Path::new("."), Some(style))?;
             runner.need_hostvars = false;
+            if list_hosts {
+                let inv = runner.inv.read().unwrap();
+                let hosts = inv.select(&pattern);
+                println!("  hosts ({}):", hosts.len());
+                for h in hosts {
+                    println!("    {h}");
+                }
+                return Ok(0);
+            }
+            if let Some(tdir) = &tree {
+                runner.sink = std::sync::Arc::new(events::MultiSink(vec![
+                    runner.sink.clone(),
+                    std::sync::Arc::new(events::TreeSink {
+                        dir: PathBuf::from(tdir),
+                        verbose: common.verbose,
+                    }),
+                ]));
+            }
             let m = playbook::norm_module(&module);
             let freeform = ["command", "shell", "raw", "script"].contains(&m.as_str());
             let margs = if args.is_empty() {
@@ -1455,13 +1507,18 @@ fn run() -> Result<i32> {
             } else {
                 serde_json::json!({ "_raw_params": args })
             };
-            let task = playbook::Task {
+            let mut task = playbook::Task {
                 name: Some(m.to_string()),
                 module: m,
                 args: margs,
                 dir: PathBuf::from("."),
                 ..Default::default()
             };
+            if let Some(b) = background {
+                task.kw.insert("async".into(), Value::from(b));
+                task.kw
+                    .insert("poll".into(), Value::from(poll.unwrap_or(15)));
+            }
             let mut play = playbook::Play {
                 name: pattern.clone(),
                 hosts: pattern,
@@ -1485,7 +1542,7 @@ fn run() -> Result<i32> {
             vars,
         } => {
             let _ = vars;
-            let runner = build_runner(&common, Path::new("."))?;
+            let runner = build_runner(&common, Path::new("."), None)?;
             let inv = runner.inv.read().unwrap();
             if list && yaml {
                 print!("{}", pyfmt::yaml_dump(&inv.to_yaml_tree(), 2, true));
