@@ -185,7 +185,14 @@ impl Runner {
         };
         let free_mode = ps.play.strategy_free || ps.play.strategy_pinned;
         let banner_id = t as *const Task as usize;
-        if !free_mode {
+        // Real's DefaultCallback prints the banner eagerly only when both display
+        // options are on and the strategy is linear/debug; otherwise (free/host_pinned
+        // or either display option off) it prints lazily before the first displayed
+        // result of the task, keyed by task identity.
+        let eager_banner = !free_mode
+            && crate::config::get().display_ok_hosts.unwrap_or(true)
+            && crate::config::get().display_skipped_hosts.unwrap_or(true);
+        if eager_banner {
             self.banner("TASK", &name);
         }
         let run_once = t.kw.get("run_once").and_then(loose_bool).unwrap_or(false);
@@ -230,16 +237,28 @@ impl Runner {
             ps.groups = self.groups_json();
         }
         let mut touched_first: Vec<String> = vec![];
-        if free_mode {
-            // free/host_pinned: real's DefaultCallback prints the TASK banner lazily
-            // right before the first result of a task, keyed by task identity, so a
-            // task shared by several hosts prints its banner once.
+        if free_mode || !eager_banner {
+            // lazy banner: print once per task identity, right before the first
+            // result that is actually displayed.
+            let cfg = crate::config::get();
+            let show_ok = cfg.display_ok_hosts.unwrap_or(true);
+            let show_skipped = cfg.display_skipped_hosts.unwrap_or(true);
+            let displayed = |ev: &crate::events::Event| -> bool {
+                match ev {
+                    crate::events::Event::HostResult { status, .. } => match status.as_str() {
+                        "ok" => show_ok,
+                        "skipped" => show_skipped,
+                        _ => true,
+                    },
+                    _ => true,
+                }
+            };
             let mut last = self.free_banner.lock().unwrap();
-            if *last != Some(banner_id) {
-                *last = Some(banner_id);
-                self.banner("TASK", &name);
-            }
             for (n, (_, r)) in results.iter().enumerate() {
+                if r.events.iter().any(&displayed) && *last != Some(banner_id) {
+                    *last = Some(banner_id);
+                    self.banner("TASK", &name);
+                }
                 for ev in &r.events {
                     self.sink.emit(ev);
                 }

@@ -601,7 +601,8 @@ impl Runner {
                 code = 2;
             }
         }
-        self.emit(Event::Recap { stats });
+        let custom = self.custom_stats.lock().unwrap().clone();
+        self.emit(Event::Recap { stats, custom });
         self.time_task(None);
         let has = |c: &str| self.callbacks.iter().any(|x| x == c);
         if has("profile_tasks") {

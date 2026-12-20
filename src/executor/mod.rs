@@ -81,6 +81,8 @@ pub struct Runner {
     /// emitted. DefaultCallback prints the banner lazily before the first result of
     /// a task, and skips it when the previous banner was the same task.
     pub free_banner: std::sync::Mutex<Option<usize>>,
+    /// custom stats from set_stats: host name or `_run` -> stat map
+    pub custom_stats: std::sync::Mutex<Map<String, Value>>,
     pub t0: std::time::Instant,
     /// fact caching (item 58): None when disabled; some(Err) is impossible because
     /// an unsupported plugin aborts the run before the executor starts

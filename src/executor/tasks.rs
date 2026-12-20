@@ -391,6 +391,7 @@ impl Runner {
                 _ => Map::new(),
             }
         };
+        self.record_custom_stats(&h.name, &agg);
         if let Some(reg) = t.kw.get("register").and_then(|r| r.as_str()) {
             let mut stored = agg.clone();
             stored.shift_remove("_ansible_verbose_always");
@@ -477,5 +478,108 @@ impl Runner {
             }
         }
         run
+    }
+
+    /// Collect `ansible_stats` from a `set_stats` result (single or loop items) into the
+    /// per-run / per-host custom stats map, following real AggregateStats semantics:
+    /// aggregate=true merges (dict via merge_hash, numbers/strings/lists via `+`),
+    /// mismatched types are ignored; aggregate=false overwrites.
+    fn record_custom_stats(&self, host: &str, agg: &Map<String, Value>) {
+        let mut entries: Vec<&Value> = vec![];
+        if let Some(v) = agg.get("ansible_stats") {
+            entries.push(v);
+        }
+        if let Some(Value::Array(rs)) = agg.get("results") {
+            for r in rs {
+                if let Some(v) = r.get("ansible_stats") {
+                    entries.push(v);
+                }
+            }
+        }
+        if entries.is_empty() {
+            return;
+        }
+        fn merge_hash(base: &Value, new: &Value) -> Value {
+            match (base, new) {
+                (Value::Object(a), Value::Object(b)) => {
+                    let mut out = a.clone();
+                    for (k, v) in b {
+                        let merged = match out.get(k) {
+                            Some(old) => merge_hash(old, v),
+                            None => v.clone(),
+                        };
+                        out.insert(k.clone(), merged);
+                    }
+                    Value::Object(out)
+                }
+                _ => new.clone(),
+            }
+        }
+        fn py_type(v: &Value) -> &'static str {
+            match v {
+                Value::Null => "none",
+                Value::Bool(_) => "bool",
+                Value::Number(n) if n.is_f64() => "float",
+                Value::Number(_) => "int",
+                Value::String(_) => "str",
+                Value::Array(_) => "list",
+                Value::Object(_) => "dict",
+            }
+        }
+        let mut cs = self.custom_stats.lock().unwrap();
+        for st in entries {
+            let per_host = st
+                .get("per_host")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let aggregate = st
+                .get("aggregate")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let Some(data) = st.get("data").and_then(|v| v.as_object()) else {
+                continue;
+            };
+            let target = if per_host { host } else { "_run" };
+            if !cs.contains_key(target) {
+                cs.insert(target.to_string(), Value::Object(Map::new()));
+            }
+            let entry = cs.get_mut(target).unwrap().as_object_mut().unwrap();
+            for (k, v) in data {
+                if !aggregate {
+                    entry.insert(k.clone(), v.clone());
+                    continue;
+                }
+                match entry.get(k).cloned() {
+                    None => {
+                        entry.insert(k.clone(), v.clone());
+                    }
+                    Some(old) => {
+                        if py_type(&old) != py_type(v) {
+                            continue;
+                        }
+                        let merged = match (&old, v) {
+                            (Value::Object(_), Value::Object(_)) => merge_hash(&old, v),
+                            (Value::Number(a), Value::Number(b)) => {
+                                match (a.as_i64(), b.as_i64()) {
+                                    (Some(x), Some(y)) => Value::from(x + y),
+                                    _ => Value::from(
+                                        a.as_f64().unwrap_or(0.0) + b.as_f64().unwrap_or(0.0),
+                                    ),
+                                }
+                            }
+                            (Value::String(a), Value::String(b)) => {
+                                Value::String(format!("{a}{b}"))
+                            }
+                            (Value::Array(a), Value::Array(b)) => {
+                                Value::Array(a.iter().chain(b.iter()).cloned().collect())
+                            }
+                            (Value::Bool(a), Value::Bool(b)) => Value::from(*a || *b),
+                            _ => old.clone(),
+                        };
+                        entry.insert(k.clone(), merged);
+                    }
+                }
+            }
+        }
     }
 }

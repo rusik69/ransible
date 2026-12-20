@@ -21,6 +21,13 @@ pub struct Config {
     pub path: Option<PathBuf>,
     pub stdout_callback: Option<String>,
     pub callbacks_enabled: Option<String>,
+    /// callback display options: `[defaults] display_ok_hosts` / `display_skipped_hosts`
+    /// / `result_format` / `show_custom_stats` (env ANSIBLE_DISPLAY_* /
+    /// ANSIBLE_CALLBACK_RESULT_FORMAT / ANSIBLE_SHOW_CUSTOM_STATS).
+    pub display_ok_hosts: Option<bool>,
+    pub display_skipped_hosts: Option<bool>,
+    pub result_format: Option<String>,
+    pub show_custom_stats: Option<bool>,
     /// fact caching (item 58): plugin name (`memory`/`jsonfile`/`yaml` supported;
     /// `pickle`/`redis`/`memcached`/... fail loudly), connection path, prefix,
     /// timeout in seconds. Mirrors ansible's CACHE_PLUGIN_* / FACT_CACHING_* knobs.
@@ -128,6 +135,11 @@ pub fn load() -> Config {
     c.stdout_callback = get("defaults", "stdout_callback");
     c.callbacks_enabled =
         get("defaults", "callbacks_enabled").or_else(|| get("defaults", "callback_whitelist"));
+    c.display_ok_hosts = get("defaults", "display_ok_hosts").map(|s| truthy(&s));
+    c.display_skipped_hosts = get("defaults", "display_skipped_hosts").map(|s| truthy(&s));
+    c.result_format =
+        get("defaults", "callback_result_format").or_else(|| get("defaults", "result_format"));
+    c.show_custom_stats = get("defaults", "show_custom_stats").map(|s| truthy(&s));
     // environment overrides
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     if let Some(v) = env("ANSIBLE_INVENTORY") {
@@ -168,6 +180,18 @@ pub fn load() -> Config {
     }
     if let Some(v) = env("ANSIBLE_CALLBACKS_ENABLED") {
         c.callbacks_enabled = Some(v);
+    }
+    if let Some(v) = env("ANSIBLE_DISPLAY_OK_HOSTS") {
+        c.display_ok_hosts = Some(truthy(&v));
+    }
+    if let Some(v) = env("ANSIBLE_DISPLAY_SKIPPED_HOSTS") {
+        c.display_skipped_hosts = Some(truthy(&v));
+    }
+    if let Some(v) = env("ANSIBLE_CALLBACK_RESULT_FORMAT") {
+        c.result_format = Some(v);
+    }
+    if let Some(v) = env("ANSIBLE_SHOW_CUSTOM_STATS") {
+        c.show_custom_stats = Some(truthy(&v));
     }
     if let Some(v) = env("ANSIBLE_SSH_ARGS") {
         c.ssh_args = Some(v);

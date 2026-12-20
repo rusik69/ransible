@@ -259,9 +259,15 @@ roughly the recommended execution order. Each item is one PR-sized batch.
     missing; golden terminal tests with `ANSIBLE_STDOUT_CALLBACK=dense`.
 74. Callback `unixy` + `selective` + `actionable` + `counter_enabled` completeness
     vs real; `profile_tasks`/`timer` already wired — verify their output goldens.
-75. `result_format=yaml` completeness across all callbacks; `ANSIBLE_CALLBACK_RESULT_FORMAT`.
+75. ~~`result_format=yaml`~~ — **done**: `ANSIBLE_CALLBACK_RESULT_FORMAT` + `[defaults]
+    callback_result_format` config; yaml output verified identical to real for
+    ok/changed/skipped/failed/debug results.
 76. Color/style parity: `ANSIBLE_COLOR`, per-host coloring, `display_skipped_hosts`,
     `display_ok_hosts`, `show_custom_stats`, `stdout_callback` config precedence.
+    **done**: display_skipped_hosts / display_ok_hosts (env + config; lazy banner
+    parity), show_custom_stats + set_stats collection/aggregation (per-host/_run,
+    dict merge, + for nums/str/lists, aggregate=false overwrite), stdout_callback
+    env-over-config precedence. Open: per-color ANSIBLE_COLOR_* customization.
 77. `--vault-id` forms and prompts: label selection, `prompt` type, missing-secret
     errors (partly done); goldens for each form.
 78. Shell completions: extend `clap_complete` output to cover the new flags

@@ -441,7 +441,7 @@ pub fn finish_job(state: &AppState, job_id: i64, status: &str, rc: Option<i64>) 
     .and_then(|rows| {
         rows.into_iter().find_map(|r| {
             match serde_json::from_str::<Event>(r["event"].as_str().unwrap_or("")) {
-                Ok(Event::Recap { stats }) => {
+                Ok(Event::Recap { stats, .. }) => {
                     Some(serde_json::to_string(&stats).unwrap_or_default())
                 }
                 _ => None,

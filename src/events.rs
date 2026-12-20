@@ -46,6 +46,9 @@ pub enum Event {
     },
     Recap {
         stats: Vec<HostStat>,
+        /// custom stats from `set_stats` (host name or `_run` -> stat map); omitted when empty.
+        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        custom: Map<String, Value>,
     },
     PlaybookEnd {
         rc: i32,
@@ -87,13 +90,17 @@ impl Event {
                 result: crate::secrets::mask_value(result),
             },
             Event::Message { text } => Event::Message { text: m(text) },
-            Event::Recap { stats } => Event::Recap {
+            Event::Recap { stats, custom } => Event::Recap {
                 stats: stats
                     .iter()
                     .map(|s| HostStat {
                         host: m(&s.host),
                         ..s.clone()
                     })
+                    .collect(),
+                custom: custom
+                    .iter()
+                    .map(|(k, v)| (m(k), crate::secrets::mask_value(v)))
                     .collect(),
             },
             Event::PlaybookEnd { rc } => Event::PlaybookEnd { rc: *rc },
@@ -168,7 +175,10 @@ impl Style {
             "json" => Style::Json,
             "yaml" => Style::Yaml,
             _ => {
-                let fmt = std::env::var("ANSIBLE_CALLBACK_RESULT_FORMAT").unwrap_or_default();
+                let fmt = std::env::var("ANSIBLE_CALLBACK_RESULT_FORMAT")
+                    .ok()
+                    .or_else(|| crate::config::get().result_format.clone())
+                    .unwrap_or_default();
                 if fmt == "yaml" {
                     Style::Yaml
                 } else {
@@ -267,7 +277,7 @@ impl JsonAcc {
                     t["hosts"][host.as_str()] = Value::Object(r);
                 }
             }
-            Event::Recap { stats } => {
+            Event::Recap { stats, .. } => {
                 self.flush_task();
                 if let Some(p) = self.plays.last_mut() {
                     p["play"]["duration"]["end"] = Value::String(Self::ts());
@@ -509,6 +519,14 @@ impl ConsoleSink {
                 ignored,
                 result,
             } => {
+                // callback display options: suppress ok / skipped result lines
+                let cfg = crate::config::get();
+                if status == "skipped" && !cfg.display_skipped_hosts.unwrap_or(true) {
+                    return String::new();
+                }
+                if status == "ok" && !cfg.display_ok_hosts.unwrap_or(true) {
+                    return String::new();
+                }
                 format!(
                     "{}{}\n",
                     render_diff(result),
@@ -516,7 +534,7 @@ impl ConsoleSink {
                 )
             }
             Event::Message { text } => format!("{text}\n"),
-            Event::Recap { stats } => {
+            Event::Recap { stats, custom } => {
                 let mut out = self.banner("PLAY RECAP", "", None);
                 // Ansible pads host names to 26 columns (longer names are not truncated)
                 let w = stats
@@ -546,6 +564,24 @@ impl ConsoleSink {
                     );
                 }
                 out.push('\n');
+                if !custom.is_empty() && crate::config::get().show_custom_stats.unwrap_or(false) {
+                    // real DefaultCallback: CUSTOM STATS banner, host entries sorted, then RUN
+                    out += &self.banner("CUSTOM STATS:", "", None);
+                    let dump = |v: &Value| {
+                        crate::pyfmt::json_dumps(v, Some(1), true, true).replace('\n', "")
+                    };
+                    let mut keys: Vec<&String> =
+                        custom.keys().filter(|k| k.as_str() != "_run").collect();
+                    keys.sort();
+                    for k in keys {
+                        out += &format!("\t{k}: {}\n", dump(&custom[k]));
+                    }
+                    if let Some(run) = custom.get("_run") {
+                        out += "\n";
+                        out += &format!("\tRUN: {}\n", dump(run));
+                    }
+                    out.push('\n');
+                }
                 out
             }
         }
@@ -851,6 +887,7 @@ mod tests {
                 rescued: 0,
                 ignored: 0,
             }],
+            custom: Default::default(),
         });
         let doc: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(doc["plays"][0]["tasks"][0]["task"]["name"], "t");
