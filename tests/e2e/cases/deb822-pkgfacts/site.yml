@@ -1,0 +1,42 @@
+- name: deb822_repository and package_facts parity
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    # deb822_repository: create, idempotent re-run, multi-line signed_by (inline
+    # PGP), absent. Real ansible needs python3-debian (pinned in
+    # Dockerfile.debian-full); ransible is native.
+    - deb822_repository:
+        name: ransible-test
+        uris: "http://archive.ubuntu.com/ubuntu/"
+        suites: ["noble", "noble-updates"]
+        components: ["main", "universe"]
+        signed_by: |
+          -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+          mQINBGMeLqkBEAC/GZLGUtGw5y0D3JwMi5kCxnExH0Glv+2oL+7Q6cBvK3xJqZ
+          ExampleInlineKeyForE2EOnlyDoNotUseInProduction0123456789
+          -----END PGP PUBLIC KEY BLOCK-----
+      register: r1
+    - deb822_repository:
+        name: ransible-test
+        uris: "http://archive.ubuntu.com/ubuntu/"
+        suites: ["noble", "nable-updates"]
+        components: ["main", "universe"]
+      register: r2
+    - deb822_repository:
+        name: ransible-test
+        state: absent
+      register: r3
+    - deb822_repository:
+        name: ransible-test
+        state: absent
+      register: r4
+    - debug:
+        msg: "DEB822 {{ [r1.changed, r2.changed, r3.changed, r4.changed] | join(',') }}"
+    # package_facts: apt manager, package presence check
+    - package_facts:
+        manager: apt
+      register: pf
+    - debug:
+        msg: "PKGFACTS sources={{ pf.ansible_facts.packages['bash'][0].source | default('none') }} has_bash={{ 'bash' in pf.ansible_facts.packages }}"
