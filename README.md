@@ -18,11 +18,12 @@ ransible inventory 'web:&prod' -i inventory
 - **Modules** (short or `ansible.builtin.` names, 132 native): command shell raw script copy template file lineinfile blockinfile replace stat slurp find fetch unarchive archive get_url uri apt yum dnf pacman zypper apk pip npm gem user group cron cronvar at systemd service mount lvg lvol filesystem parted acl capabilities iptables ufw firewalld selinux seboolean sefcontext git docker_container docker_image docker_network docker_volume docker_compose_v2 mysql_* postgresql_* htpasswd ssh_config nmcli patch expect and the control modules (debug set_fact assert fail meta add_host group_by …). Run `ransible doc -l` for the authoritative list.
 - **Connections**: `local`, `ssh` (system `ssh`, ControlMaster; key/agent auth, `sudo`/`su`/`doas`/`pbrun`/`dzdo`/`pfexec`/`ksu`/`machinectl` become), `docker`/`podman`/`nerdctl`, `kubectl`, `lxc`/`lxd`, `chroot`, `buildah`.
 - **Vault**: encrypted vars files, inline `!vault`, `vault` subcommand, vault ids (`--vault-id label@file|prompt`); interoperable with `ansible-vault`.
-- **Async**: `async`/`poll: 0` + `async_status`. **Strategies**: `linear`, `free`. **Callbacks**: `default`, `minimal`, `oneline`, `null`, `json`, `yaml`.
+- **Facts & interpreter discovery**: `setup` fact gathering parity across Debian/Ubuntu, Alpine, Rocky/AlmaLinux, Arch, openSUSE and FreeBSD (macOS target support tracked separately) with **no Python needed on targets** for modules or fact probes; when Python is present, `discovered_interpreter_python` is reported with real's warning wording (plus `ansible_python_interpreter` override and `auto_silent`); `gather_subset`, `ansible_local`, fact caching (`memory`/`jsonfile`/`yaml`).
+- **Async**: `async`/`poll: 0` + `async_status`. **Strategies**: `linear`, `free`, `host_pinned`, `debug`. **Callbacks**: `default`, `minimal`, `oneline`, `null`, `json`/`result_format=yaml`.
 - **Collections**: `ransible galaxy collection install ns.name[==ver]`, roles inside collections by FQCN (`ns.coll.role`).
 
 ## Not yet supported
-`winrm`/`psrp` connections and `win_*` modules (fail loudly with an accurate message), Python-based collection modules (the common collection modules are native), `ssh` pipelining (`ANSIBLE_PIPELINING` is accepted but has no effect: commands already stream over one ssh session). Everything else fails with `unsupported module 'x'`, never a silent no-op.
+Windows targets (`winrm`/`psrp` connections and `win_*` modules fail loudly with an accurate message), Python-based collection modules (the common collection modules are native), `ssh` pipelining (`ANSIBLE_PIPELINING` is accepted but has no effect: commands already stream over one ssh session). Everything else fails with `unsupported module 'x'`, never a silent no-op.
 
 ## Web UI and API (AWX-style), same binary
 ```
@@ -46,11 +47,13 @@ Open the printed URL. On first start an `admin` user is created (generated passw
 ## Platforms
 Release binaries (GitHub Releases, with SHA256SUMS and build provenance): Linux x86_64/aarch64 (glibc and static musl), macOS x86_64/aarch64, Windows x86_64/aarch64 (SSH controller; the `local` connection needs a POSIX `sh`). Targets must pass `make check-targets`.
 
+Managed targets tested in the Proxmox lab: Debian 13, Ubuntu 24.04, Alpine 3.24, Rocky Linux 9, AlmaLinux 10, Arch Linux, openSUSE Leap 16, FreeBSD 15 (facts key-set + stable-value differential is green on all of them). Windows targets (winrm/psrp/`win_*`) are not supported and fail loudly.
+
 ## Vault
 `ransible vault encrypt|decrypt|view|rekey|encrypt_string --vault-password-file pw`; encrypted vars files, `!vault` values and encrypted `copy`/`template` sources are decrypted transparently (`--vault-password-file`, `--ask-vault-pass`, `ANSIBLE_VAULT_PASSWORD_FILE`). Files interoperate with `ansible-vault`.
 
 ## Development
-`make check` (fmt, clippy, tests), `make e2e` (differential vs real ansible on podman), `make security` (cargo-audit, cargo-deny). See `AGENTS.md`, `COMPATIBILITY.md`.
+`make check` (fmt, clippy, tests), `make e2e` (differential vs real ansible on podman), `make lab-audit` / `make lab-subset-audit` / `make lab-module-audit` (differential facts, gather_subset key sets, module matrix + idempotence + check-mode + inventory across the Proxmox OS lab in `tests/proxmox/inventory.ini`: Debian 13, Ubuntu 24.04, Alpine 3.24, Rocky 9, AlmaLinux 10, Arch, openSUSE Leap 16, FreeBSD 15), `make security` (cargo-audit, cargo-deny). See `AGENTS.md`, `COMPATIBILITY.md`, `IMPROVEMENTS_ROUND7.md`.
 
 ## Testing
 `cargo test` runs fixtures in `tests/fixtures` on the local connection. Fixtures were also checked

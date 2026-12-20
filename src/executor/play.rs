@@ -389,6 +389,9 @@ impl Runner {
                 notified: BTreeSet::new(),
                 last_fail: None,
                 stats: Stats::default(),
+                python_interp: None,
+                discovered_interp: None,
+                python_probed: false,
             };
             if n == "localhost" && !inv.hosts.contains(n) {
                 h.base.insert("ansible_connection".into(), "local".into());

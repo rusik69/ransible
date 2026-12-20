@@ -116,6 +116,192 @@ impl Runner {
             }
             _ => (self.make_conn(vars, &h.name), vars.clone()),
         };
+        // Interpreter discovery (ansible.executor.interpreter_discovery): real
+        // ansible probes a fallback list of Python interpreters on the target
+        // and records `discovered_interpreter_python` in ansible_facts (with a
+        // warning) unless `ansible_python_interpreter` is set explicitly.
+        let short_mod = t.module.rsplit('.').next().unwrap_or(&t.module);
+        let module_uses_python = !matches!(
+            short_mod,
+            "debug"
+                | "set_fact"
+                | "add_host"
+                | "meta"
+                | "noop"
+                | "group_by"
+                | "include_vars"
+                | "assert"
+                | "fail"
+                | "pause"
+                | "set_stats"
+                | "validate_argument_spec"
+                | "wait_for_connection"
+                | "raw"
+                | "script"
+        );
+        let mut python_path: Option<String> = h.python_interp.clone();
+        let mut discovered_now: Option<String> = None;
+        let mut discovery_warning: Option<String> = None;
+        let check_early = match t.kw.get("check_mode").and_then(loose_bool) {
+            Some(b) => b,
+            None => self.opts.check,
+        };
+        // tasks skipped by the check-mode guard never execute a module, so real
+        // ansible never triggers interpreter discovery for them
+        let check_skipped = check_early
+            && matches!(
+                short_mod,
+                "uri"
+                    | "wait_for"
+                    | "tempfile"
+                    | "expect"
+                    | "wait_for_connection"
+                    | "raw"
+                    | "script"
+            );
+        if module_uses_python && !check_skipped {
+            let implicit_local = matches!(h.name.as_str(), "localhost" | "127.0.0.1")
+                && !self.inv.read().unwrap().hosts.contains(&h.name);
+            let explicit = vars
+                .get("ansible_python_interpreter")
+                .filter(|v| !v.is_null())
+                .map(vstr)
+                .or_else(|| crate::config::get().interpreter_python.clone())
+                .or_else(|| std::env::var("ANSIBLE_PYTHON_INTERPRETER").ok())
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if !explicit.is_empty() && explicit != "auto" && explicit != "auto_silent" {
+                python_path = Some(explicit);
+                h.python_interp = python_path.clone();
+            } else if implicit_local {
+                // implicit localhost runs with the controller interpreter; no discovery
+                python_path = Some("/usr/bin/python3".to_string());
+                h.python_interp = python_path.clone();
+            } else if let Some(cached) = self
+                .discovered_interpreters
+                .lock()
+                .unwrap()
+                .get(&h.name)
+                .cloned()
+            {
+                h.python_probed = true;
+                h.python_interp = cached.clone();
+                h.discovered_interp = cached.clone();
+                python_path = cached;
+            } else if let Some(p) = h
+                .facts
+                .get("ansible_facts")
+                .and_then(|v| v.get("discovered_interpreter_python"))
+                .and_then(|v| v.as_str())
+                .map(String::from)
+                .or_else(|| {
+                    h.facts
+                        .get("discovered_interpreter_python")
+                        .and_then(|v| v.as_str())
+                        .map(String::from)
+                })
+            {
+                // reuse a discovered fact (from cache or an earlier gather) like real
+                h.python_probed = true;
+                h.python_interp = Some(p.clone());
+                h.discovered_interp = Some(p.clone());
+                python_path = Some(p);
+            } else if h.python_probed {
+                python_path = h.discovered_interp.clone();
+            } else {
+                h.python_probed = true;
+                let silent = explicit == "auto_silent";
+                let fallback: Vec<String> = vars
+                    .get("ansible_interpreter_python_fallback")
+                    .and_then(|v| match v {
+                        Value::Array(a) => Some(a.iter().map(vstr).collect::<Vec<_>>()),
+                        Value::String(s) => Some(
+                            s.split(',')
+                                .map(|x| x.trim().to_string())
+                                .filter(|x| !x.is_empty())
+                                .collect(),
+                        ),
+                        _ => None,
+                    })
+                    .filter(|v: &Vec<String>| !v.is_empty())
+                    .unwrap_or_else(|| {
+                        [
+                            "python3.15",
+                            "python3.14",
+                            "python3.13",
+                            "python3.12",
+                            "python3.11",
+                            "python3.10",
+                            "python3.9",
+                            "/usr/bin/python3",
+                            "python3",
+                        ]
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect()
+                    });
+                let cmd = format!(
+                    "echo FOUND; {}; echo ENDFOUND",
+                    fallback
+                        .iter()
+                        .map(|p| format!("command -v '{}'", p.replace('\'', "'\\''")))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                );
+                let found = conn.exec(&cmd).ok().and_then(|o| {
+                    let mut between = false;
+                    let mut found = None;
+                    for l in o.stdout.lines() {
+                        let t = l.trim();
+                        if t == "FOUND" {
+                            between = true;
+                            continue;
+                        }
+                        if t == "ENDFOUND" {
+                            break;
+                        }
+                        if between && t.starts_with('/') {
+                            found = Some(t.to_string());
+                            break;
+                        }
+                    }
+                    found
+                });
+                // No Python on the target is fine: ransible's modules and fact
+                // probes are native/shell.  Only record discovery metadata and
+                // warn when an interpreter actually exists (or like real, warn
+                // when no candidate exists at all).
+                self.discovered_interpreters
+                    .lock()
+                    .unwrap()
+                    .insert(h.name.clone(), found.clone());
+                if let Some(path) = found {
+                    h.python_interp = Some(path.clone());
+                    h.discovered_interp = Some(path.clone());
+                    python_path = Some(path.clone());
+                    discovered_now = Some(path.clone());
+                    if !silent {
+                        let msg = format!(
+                            "Host '{}' is using the discovered Python interpreter at '{}', but future installation of another Python interpreter could cause a different interpreter to be discovered.",
+                            h.name, path
+                        );
+                        eprintln!(
+                            "[WARNING]: {} See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.",
+                            msg
+                        );
+                        discovery_warning = Some(msg);
+                    }
+                } else if !silent {
+                    let tried: Vec<String> = fallback.iter().map(|p| format!("'{p}'")).collect();
+                    eprintln!(
+                        "[WARNING]: No python interpreters found for host '{}' (tried [{}]).",
+                        h.name,
+                        tried.join(", ")
+                    );
+                }
+            }
+        }
         let truthy = |k: &str, vs: &Vars| -> Option<bool> {
             t.kw.get(k).map(|v| match v {
                 Value::String(s) if s.contains("{{") => self
@@ -195,6 +381,7 @@ impl Runner {
             diff,
             dir: &t.dir,
             play_dir: &play_dir,
+            python: python_path.as_deref(),
         };
         let result = match (async_secs, poll, t.module.as_str()) {
             (Some(secs), 0, "command" | "shell") => {
@@ -227,6 +414,34 @@ impl Runner {
                 "results_file".into(),
                 format!("{home}/.ansible_async/{jid}").into(),
             );
+        }
+        // propagate interpreter discovery like ActionBase._execute_module
+        if matches!(short_mod, "setup" | "gather_facts")
+            && let Some(p) = h.discovered_interp.clone()
+            && let Value::Object(m) = res
+                .entry("ansible_facts")
+                .or_insert_with(|| Value::Object(Map::new()))
+        {
+            m.entry("discovered_interpreter_python")
+                .or_insert_with(|| Value::from(p));
+        }
+        if let Some(path) = &discovered_now {
+            if let Value::Object(m) = res
+                .entry("ansible_facts")
+                .or_insert_with(|| Value::Object(Map::new()))
+            {
+                m.insert(
+                    "discovered_interpreter_python".into(),
+                    Value::from(path.clone()),
+                );
+            }
+            if let Some(msg) = &discovery_warning
+                && let Value::Array(a) = res
+                    .entry("warnings")
+                    .or_insert_with(|| Value::Array(vec![]))
+            {
+                a.push(Value::from(msg.clone()));
+            }
         }
         // unreachable detection
         if res.get("rc").and_then(|r| r.as_i64()) == Some(255) && !conn.local {

@@ -606,6 +606,7 @@ fn build_runner(c: &Common, dir: &Path, style: Option<events::Style>) -> Result<
                 std::process::exit(2);
             }
         },
+        discovered_interpreters: Default::default(),
     })
 }
 

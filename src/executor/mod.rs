@@ -59,6 +59,12 @@ pub struct Host {
     notified: BTreeSet<String>,
     last_fail: Option<(String, Value)>,
     pub stats: Stats,
+    /// interpreter path used for module execution (explicit var or discovered)
+    python_interp: Option<String>,
+    /// discovered_interpreter_python when discovery ran for this host
+    discovered_interp: Option<String>,
+    /// discovery probe already attempted (including "no Python installed")
+    python_probed: bool,
 }
 
 pub struct Runner {
@@ -87,6 +93,10 @@ pub struct Runner {
     /// fact caching (item 58): None when disabled; some(Err) is impossible because
     /// an unsupported plugin aborts the run before the executor starts
     pub fact_cache: Option<crate::factcache::FactCache>,
+    /// interpreter discovery results per host, persisted across plays in one run
+    /// (None = probed and no Python found)
+    pub discovered_interpreters:
+        std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
 }
 
 impl PlayState<'_> {

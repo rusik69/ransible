@@ -17,6 +17,7 @@ pub struct Config {
     pub become_method: Option<String>,
     pub become_flags: Option<String>,
     pub ssh_args: Option<String>,
+    pub interpreter_python: Option<String>,
     pub timeout: Option<u64>,
     pub path: Option<PathBuf>,
     pub stdout_callback: Option<String>,
@@ -132,6 +133,7 @@ pub fn load() -> Config {
     c.become_method = get("privilege_escalation", "become_method");
     c.become_flags = get("privilege_escalation", "become_flags");
     c.ssh_args = get("ssh_connection", "ssh_args");
+    c.interpreter_python = get("defaults", "interpreter_python");
     c.stdout_callback = get("defaults", "stdout_callback");
     c.callbacks_enabled =
         get("defaults", "callbacks_enabled").or_else(|| get("defaults", "callback_whitelist"));
@@ -198,6 +200,9 @@ pub fn load() -> Config {
     }
     if let Some(v) = env("ANSIBLE_TIMEOUT").and_then(|v| v.parse().ok()) {
         c.timeout = Some(v);
+    }
+    if let Some(v) = env("ANSIBLE_PYTHON_INTERPRETER") {
+        c.interpreter_python = Some(v);
     }
     // fact caching (item 58): ansible.cfg [defaults] fact_caching_* and the
     // ANSIBLE_FACT_CACHING_* / CACHE_PLUGIN_* environment overrides

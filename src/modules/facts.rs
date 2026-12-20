@@ -3,25 +3,25 @@
 use super::*;
 
 /// Shell that prints `@@name` section headers followed by raw text, parsed by `setup`.
-const GATHER: &str = r#"
+const GATHER: &str = r##"
 sec() { printf '@@%s\n' "$1"; }
+PYBIN=${RS_PY:-$(command -v python3 2>/dev/null || command -v python 2>/dev/null)}
 sec uname; echo "$(uname -s)|$(uname -r)|$(uname -m)|$(uname -v)|$(uname -n)"
 sec hostname; hostname -s 2>/dev/null || hostname
 sec fqdn; hostname -f 2>/dev/null || hostname
-sec id; id -un; id -u; id -g; id -gn; id -ru; id -rg; echo "$HOME"; echo "$SHELL"; getent passwd "$(id -un)" | cut -d: -f5 | cut -d, -f1
+sec id; id -un; id -u; id -g; id -gn; id -ru; id -rg; _u=$(id -un); _p=$(getent passwd "$_u" 2>/dev/null); [ -n "$_p" ] || _p=$(awk -F: -v u="$_u" '$1 == u { print }' /etc/passwd 2>/dev/null); if [ -n "$_p" ]; then printf '%s\n' "$_p" | cut -d: -f6; printf '%s\n' "$_p" | cut -d: -f7; printf '%s\n' "$_p" | cut -d: -f5 | cut -d, -f1; else echo "$HOME"; echo "$SHELL"; fi
 sec osrelease; cat /etc/os-release 2>/dev/null
+sec distfiles
+for f in /etc/altlinux-release /etc/oracle-release /etc/slackware-version /etc/centos-release /etc/redhat-release /etc/vmware-release /etc/os-release /etc/system-release /etc/alpine-release /etc/arch-release /etc/SuSE-release /etc/gentoo-release /etc/lsb-release /etc/debian_version; do
+  if [ -f "$f" ]; then printf 'FILE|%s\n' "$f"; cat "$f" 2>/dev/null; printf '\nENDFILE|%s\n' "$f"; fi
+done
 sec lsbrelease; lsb_release -a 2>/dev/null; echo ---; cat /etc/lsb-release 2>/dev/null
 sec machineid_dbus; cat /var/lib/dbus/machine-id 2>/dev/null
 sec machineid_etc; cat /etc/machine-id 2>/dev/null
 sec cmdline; cat /proc/cmdline 2>/dev/null
 sec meminfo; cat /proc/meminfo 2>/dev/null
-sec getloadavg; python3 -c '
-import os
-try:
-    print("\n".join(str(x) for x in os.getloadavg()))
-except OSError:
-    pass
-' 2>/dev/null
+sec getloadavg
+if [ -r /proc/loadavg ]; then set -- $(cat /proc/loadavg 2>/dev/null); [ -n "${1:-}" ] && printf '%s\n%s\n%s\n' "$1" "$2" "$3"; else set -- $(sysctl -n vm.loadavg 2>/dev/null); [ "${1:-}" = "{" ] && printf '%s\n%s\n%s\n' "$2" "$3" "$4"; fi
 sec uptime; cut -d' ' -f1 /proc/uptime 2>/dev/null
 sec cpuinfo; cat /proc/cpuinfo 2>/dev/null
 sec nproc; nproc 2>/dev/null
@@ -33,69 +33,108 @@ sec hostnqn; cat /etc/nvme/hostnqn 2>/dev/null
 sec iqn; grep -h '^InitiatorName=' /etc/iscsi/initiatorname.iscsi 2>/dev/null
 sec chroot; if [ "$(stat -c %d:%i / 2>/dev/null)" = "$(stat -c %d:%i /proc/1/root/. 2>/dev/null)" ]; then echo false; else echo true; fi
 sec apparmor; [ -d /sys/kernel/security/apparmor ] && echo enabled || echo disabled
-sec selinux; python3 -c '
-import ctypes
-try:
-    lib = ctypes.CDLL("libselinux.so.1", use_errno=True)
-    missing = [n for n in ("is_selinux_enabled", "is_selinux_mls_enabled", "lgetfilecon_raw", "matchpathcon", "security_policyvers", "selinux_getenforcemode", "security_getenforce", "lsetfilecon", "selinux_getpolicytype") if not hasattr(lib, n)]
-    if missing:
-        raise ImportError(missing)
-except Exception:
-    print("lib=0")
-else:
-    print("lib=1")
-    def probe(name, fmt):
-        try:
-            print(fmt % getattr(lib, name)())
-        except (AttributeError, OSError):
-            print(name + "=err")
-    probe("is_selinux_enabled", "enabled=%d")
-    probe("security_policyvers", "policyvers=%d")
-    probe("security_getenforce", "enforce=%d")
-    try:
-        mode = ctypes.c_int()
-        rc = lib.selinux_getenforcemode(ctypes.byref(mode))
-        print("configmode_rc=%d configmode=%d" % (rc, mode.value))
-    except (AttributeError, OSError):
-        print("configmode=err")
-    try:
-        con = ctypes.c_char_p()
-        rc = lib.selinux_getpolicytype(ctypes.byref(con))
-        print("policytype_rc=%d policytype=%s" % (rc, con.value.decode() if con.value else ""))
-        lib.freecon(con)
-    except (AttributeError, OSError):
-        print("policytype=err")
-' 2>/dev/null
+sec selinux
+libok=0
+if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'libselinux\.so\.1'; then libok=1; fi
+if [ "$libok" = 0 ]; then for p in /lib*/libselinux.so.1 /lib/*/libselinux.so.1 /usr/lib*/libselinux.so.1 /usr/lib/*/libselinux.so.1 /usr/local/lib*/libselinux.so.1 /usr/local/lib/*/libselinux.so.1; do [ -e "$p" ] && { libok=1; break; }; done; fi
+echo "lib=$libok"
+if [ "$libok" = 1 ]; then
+  if [ -r /sys/fs/selinux/enforce ]; then
+    echo enabled=1
+    pv=$(cat /sys/fs/selinux/policyvers 2>/dev/null); if [ -n "$pv" ]; then echo "policyvers=$pv"; else echo policyvers=err; fi
+    en=$(cat /sys/fs/selinux/enforce 2>/dev/null); case "$en" in 1) echo enforce=1;; 0) echo enforce=0;; *) echo enforce=err;; esac
+    cfg=$(sed -n 's/^SELINUX=//p' /etc/selinux/config 2>/dev/null | tr -d '"' | head -1)
+    case "$cfg" in enforcing) echo configmode_rc=0; echo configmode=1;; permissive) echo configmode_rc=0; echo configmode=0;; disabled) echo configmode_rc=0; echo configmode=-1;; *) echo configmode_rc=-1;; esac
+    pt=$(sed -n 's/^SELINUXTYPE=//p' /etc/selinux/config 2>/dev/null | tr -d '"' | head -1)
+    if [ -n "$pt" ]; then echo policytype_rc=0; echo "policytype=$pt"; else echo policytype_rc=-1; fi
+  else
+    echo enabled=0
+  fi
+fi
 sec date; date '+%Y|%m|%d|%H|%M|%S|%s|%Z|%z|%A|%u|%V|%j|%y'; date -u '+%Y%m%dT%H%M%SZ|%Y-%m-%dT%H:%M:%SZ'
 sec capsh; command -v capsh >/dev/null 2>&1 && capsh --print 2>/dev/null
 sec virt; systemd-detect-virt 2>/dev/null; systemd-detect-virt --container 2>/dev/null; systemd-detect-virt --vm 2>/dev/null; [ -f /.dockerenv ] && echo dockerenv; [ -f /run/.containerenv ] && echo containerenv; grep -qa 'container=' /proc/1/environ 2>/dev/null && tr '\0' '\n' </proc/1/environ | sed -n 's/^container=//p'
-sec pkgmgr; for m in apt-get dnf yum zypper apk pacman brew pkg; do command -v $m >/dev/null 2>&1 && { echo $m; break; }; done
-sec svcmgr; if [ -d /run/systemd/system ]; then echo systemd; elif [ -f /sbin/openrc ]; then echo openrc; else cat /proc/1/comm 2>/dev/null; fi
-sec python; PY=$(command -v python3 || command -v python); [ -n "$PY" ] && $PY -c 'import sys,ssl;print(sys.executable);print("%d.%d.%d.%s.%d"%(sys.version_info[0],sys.version_info[1],sys.version_info[2],sys.version_info[3],sys.version_info[4]));print(sys.implementation.name);print(hasattr(ssl,"SSLContext"))' 2>/dev/null
+sec bsdvirt; for k in kern.vm_guest hw.hv_vendor security.jail.jailed hw.model; do printf '%s=%s\n' "$k" "$(sysctl -n "$k" 2>/dev/null)"; done; kldstat -q -m vmm 2>/dev/null && echo vmm=1
+sec pkgmgr; for m in apt-get dnf yum zypper apk pacman brew pkg pkgng; do command -v $m >/dev/null 2>&1 && { echo $m; break; }; done
+sec svcmgr; if [ -d /run/systemd/system ]; then echo systemd; elif [ -f /sbin/openrc ]; then echo openrc; elif [ "$(uname -s)" = FreeBSD ]; then echo bsdinit; else cat /proc/1/comm 2>/dev/null; fi
+sec python; [ -n "$PYBIN" ] && $PYBIN -c 'import sys,ssl;print(sys.executable);print("%d.%d.%d.%s.%d"%(sys.version_info[0],sys.version_info[1],sys.version_info[2],sys.version_info[3],sys.version_info[4]));print(sys.implementation.name);print(hasattr(ssl,"SSLContext"))' 2>/dev/null
 sec systemd; systemctl --version 2>/dev/null | head -2
 sec sshkeys; for t in ecdsa ed25519 rsa; do f=/etc/ssh/ssh_host_${t}_key.pub; [ -r $f ] && { printf '%s ' $t; cat $f; }; done
-sec blocks; for d in /sys/block/*; do n=$(basename $d); printf '%s|%s|%s|%s|%s|%s|%s\n' "$n" "$(cat $d/size 2>/dev/null)" "$(cat $d/queue/rotational 2>/dev/null)" "$(cat $d/removable 2>/dev/null)" "$(cat $d/queue/hw_sector_size 2>/dev/null)" "$(cat $d/device/model 2>/dev/null)" "$(cat $d/device/vendor 2>/dev/null)"; for p in $d/$n*; do [ -d $p ] && printf '  %s|%s|%s\n' "$(basename $p)" "$(cat $p/size 2>/dev/null)" "$(cat $p/start 2>/dev/null)"; done; done
+sec blocks
+holders_of() { for x in "$1"/holders/*; do [ -e "$x" ] || continue; b=$(basename "$x"); case "$b" in dm-*) n=$(cat "$x/dm/name" 2>/dev/null); printf '%s,' "${n:-$b}";; esac; done; }
+for d in /sys/block/*; do
+  n=$(basename $d)
+  printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$n" "$(cat $d/size 2>/dev/null)" "$(cat $d/queue/rotational 2>/dev/null)" "$(cat $d/removable 2>/dev/null)" "$(cat $d/queue/hw_sector_size 2>/dev/null)" "$(cat $d/device/model 2>/dev/null)" "$(cat $d/device/vendor 2>/dev/null)" "$(cat $d/queue/logical_block_size 2>/dev/null)" "$(cat $d/queue/discard_granularity 2>/dev/null)" "$(cat $d/queue/discard_max_hw_bytes 2>/dev/null)" "$(cat $d/queue/scheduler 2>/dev/null)" "$(holders_of $d)" "$(ls $d/slaves 2>/dev/null | tr '\n' ',')" "$(readlink -f $d 2>/dev/null)" "$(cat $d/device/serial 2>/dev/null)"
+  for p in $d/$n*; do
+    [ -d "$p" ] || continue
+    printf '  %s|%s|%s|%s|%s|%s|%s|%s\n' "$(basename $p)" "$(cat $p/size 2>/dev/null)" "$(cat $p/start 2>/dev/null)" "$(cat $p/queue/logical_block_size 2>/dev/null)" "$(cat $p/queue/hw_sector_size 2>/dev/null)" "$(holders_of $p)" "$(ls $p/slaves 2>/dev/null | tr '\n' ',')" "$(cat $p/partition 2>/dev/null)"
+  done
+done
+sec hostvirt; for m in kvm vboxdrv; do [ -d /sys/module/$m ] && echo $m; done; [ -e /dev/kvm ] && echo kvm
+sec netdevorder; if ls -U /sys/class/net >/dev/null 2>&1; then ls -U /sys/class/net 2>/dev/null; else ip -o link show 2>/dev/null | sed -n 's/^[0-9][0-9]*: \([^:@]*\).*/\1/p'; fi
+sec lspci; command -v lspci >/dev/null 2>&1 && lspci -D 2>/dev/null
+sec devlinks; for kind in id uuid label path; do for f in /dev/disk/by-$kind/*; do [ -L "$f" ] || continue; printf '%s|%s|%s\n' "$kind" "$(basename "$(readlink "$f")")" "$(basename "$f")"; done; done
 sec mounts; awk '$3 ~ /^(ext[234]|xfs|btrfs|vfat|zfs|nfs4?|f2fs|ntfs3?|reiserfs|jfs)$/ {print $1"|"$2"|"$3"|"$4}' /proc/mounts 2>/dev/null
+sec fstab; cat /etc/fstab 2>/dev/null
+sec mountstats
+while read -r dev mnt fs opts dump passno rest; do
+  [ -n "${passno:-}" ] || continue
+  [ "$fs" = "none" ] && continue
+  case "$dev" in /*|*:/*) ;; *) continue;; esac
+  st=$(stat -f -c '%S %b %f %a %c %d' "$mnt" 2>/dev/null)
+  if [ -n "$st" ]; then
+    set -- $st
+    fr=${1:-0}; blocks=${2:-0}; bfree=${3:-0}; bavail=${4:-0}; files=${5:-0}; favail=${6:-0}
+    size_total=$((fr*blocks)); size_avail=$((fr*bavail)); used=$((blocks-bavail)); inode_used=$((files-favail))
+    printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n' "$dev" "$mnt" "$fs" "$opts" "$dump" "$passno" "$size_total" "$size_avail" "$fr" "$blocks" "$bavail" "$used" "$files" "$favail" "$inode_used"
+  else
+    printf '%s|%s|%s|%s|%s|%s|||||||||\n' "$dev" "$mnt" "$fs" "$opts" "$dump" "$passno"
+  fi
+done < /proc/mounts
+sec df_k; df -kP 2>/dev/null
+sec df_i; df -iPk 2>/dev/null
+sec dumpfs
+if command -v dumpfs >/dev/null 2>&1 && [ -r /etc/fstab ]; then
+  while read -r dev mnt fs opts rest; do
+    case "$dev" in ''|'#'*) continue;; esac
+    case "$fs" in ufs|ffs) printf '==%s\n' "$dev"; dumpfs "$dev" 2>/dev/null | awk '/^fsize / || /^bsize / {print}';; esac
+  done < /etc/fstab
+fi
+sec mountblk
+if [ -r /etc/fstab ]; then
+  while read -r dev mnt fs opts rest; do
+    case "$dev" in ''|'#'*) continue;; esac
+    printf '==%s|%s|%s\n' "$mnt" "$(stat -f '%k' "$mnt" 2>/dev/null)" "$fs"
+  done < /etc/fstab
+fi
+sec bsdmem; sysctl -n vm.stats.vm.v_page_size vm.stats.vm.v_page_count vm.stats.vm.v_free_count vm.stats.vm.v_active_count vm.stats.vm.v_inactive_count vm.stats.vm.v_wire_count hw.ncpu 2>/dev/null
+sec bsdswap; swapinfo -k 2>/dev/null
+sec bsdproc; cat /var/run/dmesg.boot 2>/dev/null || dmesg 2>/dev/null
+sec boottime; sysctl -n kern.boottime 2>/dev/null
+sec devnodes; ls -1 /dev 2>/dev/null
 sec ip; ip -4 route get 1.1.1.1 2>/dev/null | head -1
 sec ip6; ip -6 route get 2606:4700:4700::1111 2>/dev/null | head -1
 sec ipaddr; command -v ip >/dev/null 2>&1 && ip -o addr show 2>/dev/null
 sec iplink; command -v ip >/dev/null 2>&1 && ip -o link show 2>/dev/null
 sec netspeed; for n in /sys/class/net/*; do printf '%s=%s\n' "$(basename $n)" "$(cat $n/speed 2>/dev/null)"; done
-sec localroutes4; command -v ip >/dev/null 2>&1 && ip -4 route show table local type local 2>/dev/null
-sec localroutes6; command -v ip >/dev/null 2>&1 && ip -6 route show table local type local 2>/dev/null
+sec ethtool; if command -v ethtool >/dev/null 2>&1; then for n in /sys/class/net/*; do d=$(basename "$n"); [ -e "$n" ] || continue; printf '==%s\n' "$d"; ethtool -k "$d" 2>/dev/null; printf '%s\n' '--T'; ethtool -T "$d" 2>/dev/null; done; fi
+sec localroutes4; command -v ip >/dev/null 2>&1 && ip -4 route show table local 2>/dev/null
+sec localroutes6; command -v ip >/dev/null 2>&1 && ip -6 route show table local 2>/dev/null
 sec lvm; command -v vgs >/dev/null 2>&1 && echo present
 sec timezone; date +%Z
-if [ "$(uname)" = Darwin ]; then
+if [ "$(uname)" = Darwin ] || [ "$(uname)" = FreeBSD ]; then
   sec ifconfig; ifconfig -a 2>/dev/null
   sec route4; route -n get default 2>/dev/null
   sec route6; route -n get -inet6 default 2>/dev/null
+fi
+if [ "$(uname)" = Darwin ]; then
   sec darwinsysctl; for k in hw.model kern.osversion kern.osrevision hw.memsize hw.pagesize hw.ncpu hw.physicalcpu hw.logicalcpu machdep.cpu.brand_string machdep.cpu.core_count kern.boottime; do printf '%s=%s\n' "$k" "$(sysctl -n "$k" 2>/dev/null)"; done
   sec vmstat; vm_stat 2>/dev/null
   sec swvers; sw_vers -productVersion 2>/dev/null
   sec usergecos; dscacheutil -q user -a name "$(id -un)" 2>/dev/null | sed -n 's/^gecos: //p' | head -1
   sec sysprof; sysctl -n machdep.cpu.brand_string >/dev/null 2>&1 || /usr/sbin/system_profiler SPHardwareDataType 2>/dev/null
 fi
-"#;
+"##;
 
 fn sections(out: &str) -> std::collections::HashMap<String, Vec<String>> {
     let mut m: std::collections::HashMap<String, Vec<String>> = Default::default();
@@ -179,7 +218,11 @@ fn subset_of(key: &str) -> &'static str {
 }
 
 pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let o = ctx.conn.exec(GATHER)?;
+    let script = match ctx.python {
+        Some(py) if !py.is_empty() => format!("RS_PY={}\n{GATHER}", q(py)),
+        _ => GATHER.to_string(),
+    };
+    let o = ctx.conn.exec(&script)?;
     if o.rc != 0 && o.stdout.is_empty() {
         return Ok(fail(format!("fact gathering failed: {}", o.stderr.trim())));
     }
@@ -220,15 +263,17 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
     } else {
         system.as_str()
     };
-    let ver = osv("VERSION_ID");
-    let distro = match osv("NAME").as_str() {
+    let darwin = system == "Darwin";
+    let freebsd = system == "FreeBSD";
+    let mut ver = osv("VERSION_ID");
+    let mut distro = match osv("NAME").as_str() {
         "Red Hat Enterprise Linux" => "RedHat".to_string(),
         "CentOS Linux" | "CentOS Stream" => "CentOS".to_string(),
         "Rocky Linux" => "Rocky".to_string(),
         "Amazon Linux" => "Amazon".to_string(),
         d => d.split_whitespace().next().unwrap_or("").to_string(),
     };
-    let codename = {
+    let mut codename = {
         let c = osv("VERSION_CODENAME");
         if !c.is_empty() {
             c
@@ -249,11 +294,207 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             }
         }
     };
+    let mut dist_file_path: Option<String> = None;
+    let mut dist_file_variety: Option<String> = None;
+    let mut dist_file_parsed = false;
+    let mut minor_version: Option<String> = None;
+    if system == "Linux" {
+        // Real ansible's DistributionFiles scanner (ansible-core 2.22):
+        // guess from distro library data, then walk /etc release files in order.
+        let distfiles = parse_dist_files(&sec("distfiles"));
+        let getf = |p: &str| distfiles.get(p).map(|v| v.trim().to_string());
+        let id = osv("ID").to_lowercase();
+        // initial distro-library-style guess (distribution name / best version / codename)
+        distro = match id.as_str() {
+            "debian" => "Debian".to_string(),
+            "ubuntu" => "Ubuntu".to_string(),
+            "alpine" => "Alpine".to_string(),
+            "rocky" => "Rocky".to_string(),
+            "almalinux" => "AlmaLinux".to_string(),
+            "rhel" => "RedHat".to_string(),
+            "centos" => "CentOS".to_string(),
+            "amzn" => "Amazon".to_string(),
+            "arch" => "Archlinux".to_string(),
+            "opensuse-leap" | "opensuse" | "opensuse-tumbleweed" | "sles" | "sled" => {
+                "openSUSE".to_string()
+            }
+            _ => {
+                let n = osv("NAME");
+                if n.is_empty() {
+                    system.clone()
+                } else {
+                    distro_name(&n)
+                }
+            }
+        };
+        if id == "debian" {
+            if let Some(dv) = getf("/etc/debian_version")
+                && regex::Regex::new(r"\d+\.\d+").unwrap().is_match(&dv)
+            {
+                ver = dv;
+            }
+        } else if id == "alpine"
+            && let Some(av) = getf("/etc/alpine-release")
+            && !av.is_empty()
+        {
+            ver = av;
+        }
+        if codename.is_empty() {
+            codename = "NA".to_string();
+        }
+        if ver.is_empty() {
+            ver = "NA".to_string();
+        }
+        // OSDIST_LIST walk (subset relevant to standard Linux distributions)
+        let redhat = getf("/etc/redhat-release");
+        let alpine = getf("/etc/alpine-release");
+        let arch_exists = distfiles.contains_key("/etc/arch-release");
+        let osrel = getf("/etc/os-release");
+        if let Some(rel) = redhat.as_deref().filter(|c| !c.is_empty()) {
+            // SEARCH_STRING/alias path: first word unless it matches Red Hat/CentOS
+            if rel.contains("CentOS Stream") {
+                distro = "CentOS".to_string();
+            } else if rel.contains("Red Hat") {
+                distro = "RedHat".to_string();
+            } else {
+                distro = rel.split_whitespace().next().unwrap_or("").to_string();
+            }
+            dist_file_path = Some("/etc/redhat-release".into());
+            dist_file_variety = Some("RedHat".into());
+            dist_file_parsed = true;
+        } else if let Some(av) = alpine.as_deref().filter(|c| !c.is_empty()) {
+            distro = "Alpine".to_string();
+            ver = av.trim().to_string();
+            dist_file_path = Some("/etc/alpine-release".into());
+            dist_file_variety = Some("Alpine".into());
+            dist_file_parsed = true;
+            // alpine-release has a single line; no codename
+        } else if arch_exists {
+            // allowempty entry: sets distribution/path/variety and stops before parse
+            distro = "Archlinux".to_string();
+            dist_file_path = Some("/etc/arch-release".into());
+            dist_file_variety = Some("Archlinux".into());
+        } else if let Some(osrel_data) = osrel
+            .as_deref()
+            .filter(|c| c.to_lowercase().contains("suse"))
+        {
+            distro = osv("NAME");
+            ver = osv("VERSION_ID");
+            if ver.is_empty() {
+                ver = "NA".into();
+            }
+            if osrel_data.to_lowercase().contains("open") {
+                if let Some(c) = regex::Regex::new(r#"(?m)^VERSION_ID="?[0-9]+\.?([0-9]*)"?"#)
+                    .unwrap()
+                    .captures(osrel_data)
+                    .and_then(|c| c.get(1))
+                {
+                    codename = c.as_str().to_string();
+                }
+            } else if osrel_data.to_lowercase().contains("enterprise") {
+                let minor = ver.split('.').nth(1).unwrap_or("");
+                codename = if minor.is_empty() {
+                    "0".into()
+                } else {
+                    minor.to_string()
+                };
+            }
+            dist_file_path = Some("/etc/os-release".into());
+            dist_file_variety = Some("SUSE".into());
+            dist_file_parsed = true;
+        } else if let Some(osrel_data) = osrel.as_deref() {
+            if osrel_data.contains("Debian") || osrel_data.contains("Raspbian") {
+                distro = "Debian".to_string();
+                if let Some(c) = regex::Regex::new(r"PRETTY_NAME=[^(]+ \(?([^)]+?)\)")
+                    .unwrap()
+                    .captures(osrel_data)
+                    .and_then(|c| c.get(1))
+                {
+                    codename = c.as_str().to_string();
+                }
+                if let Some(dv) = getf("/etc/debian_version")
+                    && let Some(c) = regex::Regex::new(r"(\d+)\.(\d+)")
+                        .unwrap()
+                        .captures(&dv)
+                        .and_then(|c| c.get(2))
+                {
+                    minor_version = Some(c.as_str().to_string());
+                }
+                dist_file_path = Some("/etc/os-release".into());
+                dist_file_variety = Some("Debian".into());
+                dist_file_parsed = true;
+            } else if osrel_data.contains("Ubuntu") {
+                distro = "Ubuntu".to_string();
+                dist_file_path = Some("/etc/os-release".into());
+                dist_file_variety = Some("Debian".into());
+                dist_file_parsed = true;
+            } else if osrel_data.contains("SteamOS") {
+                distro = "SteamOS".to_string();
+                dist_file_path = Some("/etc/os-release".into());
+                dist_file_variety = Some("Debian".into());
+                dist_file_parsed = true;
+            } else if osrel_data.contains("Devuan") {
+                distro = "Devuan".to_string();
+                dist_file_path = Some("/etc/os-release".into());
+                dist_file_variety = Some("Debian".into());
+                dist_file_parsed = true;
+            } else if osrel_data.contains("Linux Mint") || osrel_data.contains("Mint") {
+                distro = "Linux Mint".to_string();
+                dist_file_path = Some("/etc/os-release".into());
+                dist_file_variety = Some("Debian".into());
+                dist_file_parsed = true;
+            } else {
+                // NA default parser: NAME -> distribution, VERSION -> version when guessed NA
+                let data_lines: Vec<&str> = osrel_data.lines().collect();
+                for l in data_lines {
+                    if let Some(rest) = l.strip_prefix("NAME=")
+                        && distro.is_empty()
+                    {
+                        distro = rest.trim_matches(|c| c == '\'' || c == '"').to_string();
+                    }
+                    if let Some(rest) = l.strip_prefix("VERSION=")
+                        && ver == "NA"
+                    {
+                        ver = rest.trim_matches(|c| c == '\'' || c == '"').to_string();
+                    }
+                }
+                dist_file_path = Some("/etc/os-release".into());
+                dist_file_parsed = true;
+            }
+        }
+        // stock Debian/Ubuntu without os-release still identify from lsb-release
+        if dist_file_path.is_none()
+            && let Some(lsb) = getf("/etc/lsb-release")
+            && (lsb.contains("Debian") || lsb.contains("Ubuntu"))
+        {
+            if lsb.contains("Ubuntu") {
+                distro = "Ubuntu".into();
+            } else {
+                distro = "Debian".into();
+            }
+            dist_file_path = Some("/etc/lsb-release".into());
+            dist_file_variety = Some("Debian".into());
+            dist_file_parsed = true;
+        }
+    } else if freebsd {
+        // Distribution.get_distribution_FreeBSD: platform.release() parsed for major.minor
+        let rel = ug(1);
+        distro = "FreeBSD".to_string();
+        ver = rel.clone();
+        codename = rel.clone();
+        if let Some(c) = regex::Regex::new(r"(\d+)\.(\d+)-(RELEASE|STABLE|CURRENT|RC|PRERELEASE)")
+            .unwrap()
+            .captures(&rel)
+        {
+            ver = format!("{}.{}", &c[1], &c[2]);
+        }
+    } else if darwin {
+        distro = "MacOSX".to_string();
+    }
     let host = first("hostname");
     let fqdn = first("fqdn");
     // macOS facts follow ansible's Darwin collectors (hardware/darwin.py,
     // network/darwin.py): different key set and value shapes than Linux.
-    let darwin = system == "Darwin";
     let dsk = parse_kv(&sec("darwinsysctl"));
     let sk = |k: &str| -> String {
         dsk.iter()
@@ -314,12 +555,14 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         "distribution_major_version",
         ver.split('.').next().unwrap_or("").into(),
     );
+    if let Some(m) = minor_version.clone() {
+        put("distribution_minor_version", m.into());
+    }
     put("distribution_release", codename.clone().into());
     if darwin {
         // ansible's DistributionFiles has no os-release on macOS: the Darwin branch
         // hardcodes distribution=MacOSX, version from sw_vers, release = platform.release()
         // (which is `uname -r`, the Darwin kernel version)
-        put("distribution", "MacOSX".into());
         let swv = first("swvers");
         put("distribution_version", swv.clone().into());
         put(
@@ -327,21 +570,17 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             swv.split('.').next().unwrap_or("").into(),
         );
         put("distribution_release", ug(1).into());
-    } else {
-        put("distribution_file_variety", family.into());
-        put("distribution_file_parsed", true.into());
-        put(
-            "distribution_file_path",
-            if osr.is_empty() {
-                ""
-            } else {
-                "/etc/os-release"
-            }
-            .into(),
-        );
+    } else if let Some(p) = dist_file_path {
+        put("distribution_file_path", p.into());
+        if let Some(v) = dist_file_variety {
+            put("distribution_file_variety", v.into());
+        }
+        if dist_file_parsed {
+            put("distribution_file_parsed", true.into());
+        }
     }
     put("os_family", family.into());
-    // lsb
+    // lsb: only actual `lsb_release -a` output or /etc/lsb-release content
     {
         let l = sec("lsbrelease");
         let mut lsb = Map::new();
@@ -350,36 +589,26 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                 x.strip_prefix(&format!("{k}:"))
                     .or_else(|| x.strip_prefix(&format!("{k}=")))
                     .map(|v| v.trim().trim_matches('"').to_string())
+                    .filter(|v| !v.is_empty())
             })
         };
-        let rel = get("Release")
-            .or_else(|| get("DISTRIB_RELEASE"))
-            .unwrap_or_default();
-        if !rel.is_empty() || !osr.is_empty() {
-            let id = get("Distributor ID")
-                .or_else(|| get("DISTRIB_ID"))
-                .unwrap_or_else(|| distro_name(&osv("NAME")));
-            let rel = if rel.is_empty() { ver.clone() } else { rel };
+        let id = get("Distributor ID").or_else(|| get("DISTRIB_ID"));
+        let rel = get("Release").or_else(|| get("DISTRIB_RELEASE"));
+        if let Some(id) = id {
             lsb.insert("id".into(), id.into());
+        }
+        if let Some(rel) = rel {
             lsb.insert("release".into(), rel.clone().into());
             lsb.insert(
                 "major_release".into(),
                 rel.split('.').next().unwrap_or("").into(),
             );
-            lsb.insert(
-                "codename".into(),
-                get("Codename")
-                    .or_else(|| get("DISTRIB_CODENAME"))
-                    .unwrap_or(codename.clone())
-                    .into(),
-            );
-            lsb.insert(
-                "description".into(),
-                get("Description")
-                    .or_else(|| get("DISTRIB_DESCRIPTION"))
-                    .unwrap_or_else(|| osv("PRETTY_NAME"))
-                    .into(),
-            );
+        }
+        if let Some(c) = get("Codename").or_else(|| get("DISTRIB_CODENAME")) {
+            lsb.insert("codename".into(), c.into());
+        }
+        if let Some(d) = get("Description").or_else(|| get("DISTRIB_DESCRIPTION")) {
+            lsb.insert("description".into(), d.into());
         }
         put("lsb", Value::Object(lsb));
     }
@@ -398,7 +627,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
     }
     // kernel command line
-    if !darwin {
+    if !darwin && !freebsd {
         let line = first("cmdline");
         let mut single = Map::new();
         let mut multi: Map<String, Value> = Map::new();
@@ -446,6 +675,28 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             "memfree_mb",
             (total - used_pages * pagesize / 1024 / 1024).into(),
         );
+    } else if freebsd {
+        // FreeBSDHardware.get_memory_facts: sysctl vm.stats v_page_size/count/free
+        let bm = sec("bsdmem");
+        let n = |i: usize| -> i64 {
+            bm.get(i)
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .unwrap_or(0)
+        };
+        let (pagesize, pagecount, freecount) = (n(0), n(1), n(2));
+        put("memtotal_mb", (pagesize * pagecount / 1024 / 1024).into());
+        put("memfree_mb", (pagesize * freecount / 1024 / 1024).into());
+        let sw = sec("bsdswap");
+        if let Some(last) = sw.iter().rev().find(|l| !l.trim().is_empty()) {
+            let f: Vec<&str> = last.split_whitespace().collect();
+            if f.len() >= 4
+                && f[0] != "Device"
+                && let (Ok(total), Ok(free)) = (f[1].parse::<i64>(), f[3].parse::<i64>())
+            {
+                put("swaptotal_mb", (total / 1024).into());
+                put("swapfree_mb", (free / 1024).into());
+            }
+        }
     } else {
         let mem = parse_meminfo(&sec("meminfo"));
         let g = |k: &str| mem.get(k).copied().unwrap_or(0) / 1024;
@@ -466,9 +717,9 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         );
     }
     // loadavg / uptime
-    // real's loadavg collector uses os.getloadavg() on every platform (full
-    // double precision — not the 2-decimal /proc/loadavg or sysctl view), so the
-    // GATHER script probes it via python on both platforms.
+    // loadavg comes from /proc/loadavg (Linux) or sysctl vm.loadavg (BSD/macOS)
+    // without requiring Python; real reports getloadavg() full precision, so
+    // the two-decimal shell value is a documented precision divergence.
     {
         let l: Vec<f64> = sec("getloadavg")
             .iter()
@@ -496,6 +747,25 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             .map(Value::from)
             .unwrap_or(Value::Null),
         );
+    } else if freebsd {
+        // FreeBSDHardware.get_uptime_facts: int(time.time() - kern.boottime.sec)
+        let now = first("date")
+            .split('|')
+            .nth(6)
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0)
+            });
+        let boot = first("boottime")
+            .split_once("sec = ")
+            .and_then(|(_, r)| r.split_whitespace().next())
+            .and_then(|v| v.trim_end_matches(',').parse::<i64>().ok());
+        if let Some(b) = boot {
+            put("uptime_seconds", (now - b).into());
+        }
     } else {
         put(
             "uptime_seconds",
@@ -538,6 +808,35 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             sk("hw.ncpu")
         };
         put("processor_vcpus", vcpus.into());
+    } else if freebsd {
+        // FreeBSDHardware.get_cpu_facts: dmesg.boot CPU/Logical lines + hw.ncpu
+        let dmesg = sec("bsdproc");
+        let mut procs: Vec<Value> = vec![];
+        let mut cores: Option<String> = None;
+        for l in &dmesg {
+            if l.contains("CPU:")
+                && let Some((_, rest)) = l.split_once("CPU:")
+            {
+                procs.push(Value::from(rest.trim().to_string()));
+            }
+            if l.contains("Logical CPUs per core") {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                if let Some(v) = f.get(4) {
+                    cores = Some((*v).to_string());
+                }
+            }
+        }
+        put("processor", Value::Array(procs));
+        let ncpu = sec("bsdmem")
+            .get(6)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        if !ncpu.is_empty() {
+            put("processor_count", ncpu.into());
+        }
+        if let Some(c) = cores {
+            put("processor_cores", c.into());
+        }
     } else {
         let cpu = sec("cpuinfo");
         let nproc = first("nproc").parse::<i64>().unwrap_or(1);
@@ -595,7 +894,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         let threads = if cores_per > 0 && siblings > 0 {
             (siblings / cores_per).max(1)
         } else {
-            1
+            round_div(siblings.max(1), cores)
         };
         put(
             "processor",
@@ -607,7 +906,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         put("processor_count", count.into());
         put("processor_cores", cores.into());
         put("processor_threads_per_core", threads.into());
-        put("processor_vcpus", nproc.into());
+        put("processor_vcpus", (threads * count * cores).into());
         put("processor_nproc", nproc.into());
     }
     // DMI
@@ -668,15 +967,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         put("form_factor", form.into());
         put(
             "system_vendor",
-            d("sys_vendor")
-                .map(|v| {
-                    let mut c = v.chars();
-                    c.next()
-                        .map(|f| f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase())
-                        .unwrap_or_default()
-                })
-                .unwrap_or_else(|| "NA".into())
-                .into(),
+            d("sys_vendor").unwrap_or_else(|| "NA".into()).into(),
         );
     }
     // Darwin hardware identification (DarwinHardware.get_mac_facts)
@@ -739,12 +1030,9 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
     put("apparmor", json!({"status": first("apparmor")}));
     {
         let se = sec("selinux");
-        // Mirror real's SelinuxFactCollector exactly: HAVE_SELINUX is the
-        // loadability of libselinux.so.1 *and* the presence of its full funcmap
-        // (compat/selinux.py raises ImportError otherwise). The GATHER probe
-        // calls the same C functions the collector calls and reports each result
-        // or `=err` on (AttributeError, OSError), matching the per-key
-        // try/except of the collector.
+        // Mirror real's SelinuxFactCollector without Python: HAVE_SELINUX is
+        // whether libselinux.so.1 is loadable; enabled/policyvers/mode come from
+        // selinuxfs (/sys/fs/selinux) and /etc/selinux/config.
         let find = |p: &str| se.iter().find_map(|l| l.strip_prefix(p));
         let libok = find("lib=").map(|v| v == "1").unwrap_or(false);
         let mut m = Map::new();
@@ -829,20 +1117,28 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             put("system_capabilities", "N/A".into());
             put("system_capabilities_enforced", "N/A".into());
         } else {
-            let cur = c
-                .iter()
-                .find_map(|l| l.strip_prefix("Current: "))
-                .unwrap_or("");
-            let caps: Vec<Value> = cur
-                .split('=')
-                .next()
-                .unwrap_or("")
-                .split(',')
-                .filter(|x| !x.is_empty())
-                .map(Value::from)
-                .collect();
+            let mut enforced = "NA";
+            let mut caps: Vec<Value> = vec![];
+            for l in &c {
+                if let Some(rest) = l.strip_prefix("Current:") {
+                    if rest.trim() == "=ep" {
+                        enforced = "False";
+                        caps.clear();
+                    } else {
+                        enforced = "True";
+                        if let Some((_, rhs)) = l.split_once('=') {
+                            caps = rhs
+                                .split(',')
+                                .map(|x| x.trim())
+                                .filter(|x| !x.is_empty())
+                                .map(Value::from)
+                                .collect();
+                        }
+                    }
+                }
+            }
+            put("system_capabilities_enforced", enforced.into());
             put("system_capabilities", Value::Array(caps));
-            put("system_capabilities_enforced", "True".into());
         }
     }
     // virtualization
@@ -853,11 +1149,133 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         put("virtualization_role", "".into());
         put("virtualization_tech_guest", json!([]));
         put("virtualization_tech_host", json!([]));
+    } else if freebsd {
+        // FreeBSDVirtual: sysctl kern.vm_guest / hw.hv_vendor / jail + kldstat
+        let bv = parse_kv(&sec("bsdvirt"));
+        let g = |k: &str| {
+            bv.iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.trim().to_string())
+                .unwrap_or_default()
+        };
+        let mut guest: Vec<String> = vec![];
+        let mut host: Vec<String> = vec![];
+        let mut vtype = String::new();
+        let mut role = String::new();
+        let add = |gv: &mut Vec<String>, x: &str| {
+            if !gv.iter().any(|s| s == x) {
+                gv.push(x.to_string());
+            }
+        };
+        for (key, val) in [
+            ("kern.vm_guest", g("kern.vm_guest")),
+            ("hw.hv_vendor", g("hw.hv_vendor")),
+            ("security.jail.jailed", g("security.jail.jailed")),
+            ("hw.model", g("hw.model")),
+        ] {
+            let lower = val.to_lowercase();
+            if val.is_empty() {
+                continue;
+            }
+            if lower.starts_with("kvm")
+                || lower.starts_with("bochs")
+                || lower.starts_with("smartdc")
+                || val == "QEMU"
+            {
+                add(&mut guest, "kvm");
+                if vtype.is_empty() {
+                    vtype = "kvm".into();
+                    role = "guest".into();
+                }
+            }
+            if lower.contains("vmware") {
+                add(&mut guest, "VMware");
+                if vtype.is_empty() {
+                    vtype = "VMware".into();
+                    role = "guest".into();
+                }
+            }
+            if val == "VirtualBox" {
+                add(&mut guest, "virtualbox");
+                if vtype.is_empty() {
+                    vtype = "virtualbox".into();
+                    role = "guest".into();
+                }
+            }
+            if val.starts_with("HVM domU")
+                || val.starts_with("XenPVH")
+                || val.starts_with("XenPV")
+                || val.starts_with("XenPVHVM")
+            {
+                add(&mut guest, "xen");
+                if vtype.is_empty() {
+                    vtype = "xen".into();
+                    role = "guest".into();
+                }
+            }
+            if val == "Hyper-V" {
+                add(&mut guest, "Hyper-V");
+                if vtype.is_empty() {
+                    vtype = "Hyper-V".into();
+                    role = "guest".into();
+                }
+            }
+            if val == "Parallels" {
+                add(&mut guest, "parallels");
+                if vtype.is_empty() {
+                    vtype = "parallels".into();
+                    role = "guest".into();
+                }
+            }
+            if val == "RHEV Hypervisor" {
+                add(&mut guest, "RHEV");
+                if vtype.is_empty() {
+                    vtype = "RHEV".into();
+                    role = "guest".into();
+                }
+            }
+            if val == "bhyve" {
+                add(&mut guest, "bhyve");
+                if vtype.is_empty() {
+                    vtype = "bhyve".into();
+                    role = "guest".into();
+                }
+            }
+            if key == "security.jail.jailed" && val == "1" {
+                add(&mut guest, "jails");
+                if vtype.is_empty() {
+                    vtype = "jails".into();
+                    role = "guest".into();
+                }
+            }
+            if val == "OpenBSD" {
+                add(&mut guest, "vmm");
+                if vtype.is_empty() {
+                    vtype = "vmm".into();
+                    role = "guest".into();
+                }
+            }
+        }
+        if g("vmm") == "1" {
+            add(&mut host, "bhyve");
+            vtype = "bhyve".into();
+            role = "host".into();
+        }
+        put("virtualization_type", vtype.into());
+        put("virtualization_role", role.into());
+        put(
+            "virtualization_tech_guest",
+            Value::Array(guest.into_iter().map(Value::from).collect()),
+        );
+        put(
+            "virtualization_tech_host",
+            Value::Array(host.into_iter().map(Value::from).collect()),
+        );
     } else {
         let v = sec("virt");
         let kind = v.first().cloned().unwrap_or_default();
         let cont = v.get(1).cloned().unwrap_or_default();
-        let (vtype, role, guest) = if !cont.is_empty() && cont != "none" {
+        let (vtype, role, mut guest) = if !cont.is_empty() && cont != "none" {
             (
                 cont.clone(),
                 "guest",
@@ -868,26 +1286,47 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         } else {
             (String::new(), "NA", vec![])
         };
+        if matches!(
+            vtype.as_str(),
+            "docker" | "lxc" | "podman" | "openvz" | "containerd"
+        ) && !guest.iter().any(|g| g == "container")
+        {
+            guest.insert(0, "container".to_string());
+        }
         put("virtualization_type", vtype.into());
         put("virtualization_role", role.into());
         put(
             "virtualization_tech_guest",
             Value::Array(guest.into_iter().map(Value::from).collect()),
         );
-        put("virtualization_tech_host", json!([]));
+        // real reports host virtualization tech from loaded modules (/sys/module)
+        let mut host_tech: Vec<String> = vec![];
+        for m in sec("hostvirt") {
+            let m = m.trim().to_string();
+            if !m.is_empty() && !host_tech.contains(&m) {
+                host_tech.push(m);
+            }
+        }
+        put(
+            "virtualization_tech_host",
+            Value::Array(host_tech.into_iter().map(Value::from).collect()),
+        );
     }
     put(
         "pkg_mgr",
-        match first("pkgmgr").as_str() {
-            "apt-get" => "apt".to_string(),
-            "brew" => "homebrew".to_string(),
-            x => x.to_string(),
+        match (system.as_str(), first("pkgmgr").as_str()) {
+            (_, "apt-get") => "apt".to_string(),
+            (_, "brew") => "homebrew".to_string(),
+            ("FreeBSD", _) => "pkgng".to_string(),
+            (_, x) => x.to_string(),
         }
         .into(),
     );
     // service_mgr.py maps MacOSX to launchd (macOS is always >= 10.4)
     if darwin {
         put("service_mgr", "launchd".into());
+    } else if freebsd {
+        put("service_mgr", "bsdinit".into());
     } else {
         put("service_mgr", first("svcmgr").into());
     }
@@ -945,7 +1384,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             }
         }
     }
-    if !darwin {
+    if !darwin && !freebsd {
         put(
             "lvm",
             if sec("lvm").is_empty() {
@@ -955,41 +1394,126 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             },
         );
     }
-    // block devices (simplified)
-    if !darwin {
-        let mut devs = Map::new();
-        let mut cur: Option<Dev> = None;
-        let flush = |c: Option<Dev>, devs: &mut Map<String, Value>| {
-            if let Some((n, mut d, parts)) = c {
-                d.insert("partitions".into(), Value::Object(parts));
-                devs.insert(n, Value::Object(d));
+    // block devices
+    if freebsd {
+        // FreeBSDHardware.get_device_facts: drive/slice names from /dev
+        let drive_re =
+            regex::Regex::new(r"^(ada?|da|a?cd|amrd|idad|ipsd|md|mfid|mlxd|twed|vtbd)\d+$")
+                .unwrap();
+        let slice_re = regex::Regex::new(
+            r"^((?:ada?|da|a?cd|amrd|idad|ipsd|md|mfid|mlxd|twed|vtbd)\d+)[ps]\d+\w*$",
+        )
+        .unwrap();
+        let mut names: Vec<String> = sec("devnodes")
+            .into_iter()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect();
+        names.sort();
+        let mut map: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+        for n in &names {
+            if drive_re.is_match(n) {
+                map.entry(n.clone()).or_default();
+            } else if let Some(c) = slice_re.captures(n) {
+                let base = c.get(1).unwrap().as_str().to_string();
+                map.entry(base).or_default().push(Value::from(n.clone()));
             }
-        };
-        for l in sec("blocks") {
+        }
+        let devs: Map<String, Value> = map.into_iter().map(|(k, v)| (k, Value::Array(v))).collect();
+        put("devices", Value::Object(devs));
+    } else if !darwin {
+        let lines = sec("blocks");
+        let mut raw: Vec<(String, Vec<String>, Vec<Vec<String>>)> = vec![];
+        for l in &lines {
             if let Some(p) = l.strip_prefix("  ") {
-                let f: Vec<&str> = p.split('|').collect();
-                if let Some((_, _, parts)) = &mut cur
-                    && f.len() >= 3
-                {
-                    let sectors = f[1].parse::<u64>().unwrap_or(0);
-                    parts.insert(
-                        f[0].into(),
-                        json!({
-                            "sectors": sectors.to_string(), "sectorsize": 512,
-                            "size": human_size(sectors * 512),
-                            "start": f[2], "holders": [], "uuid": null,
-                            "links": {"ids": [], "labels": [], "masters": [], "uuids": []},
-                        }),
-                    );
+                if let Some(last) = raw.last_mut() {
+                    last.2.push(p.split('|').map(String::from).collect());
                 }
-                continue;
+            } else {
+                let f: Vec<String> = l.split('|').map(String::from).collect();
+                if f.len() >= 15 {
+                    raw.push((f[0].clone(), f, vec![]));
+                }
             }
-            flush(cur.take(), &mut devs);
+        }
+        // device link maps: /dev/disk/by-* links plus the reverse slave map (masters)
+        let mut maps: std::collections::BTreeMap<
+            String,
+            std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+        > = Default::default();
+        for l in sec("devlinks") {
             let f: Vec<&str> = l.split('|').collect();
-            if f.len() < 7 {
-                continue;
+            if f.len() >= 3 {
+                maps.entry(f[0].to_string())
+                    .or_default()
+                    .entry(f[1].to_string())
+                    .or_default()
+                    .insert(f[2].to_string());
             }
-            let sectors = f[1].parse::<u64>().unwrap_or(0);
+        }
+        for (name, f, _) in &raw {
+            for slave in csv_list(f.get(12).map(String::as_str).unwrap_or("")) {
+                maps.entry("masters".to_string())
+                    .or_default()
+                    .entry(slave)
+                    .or_default()
+                    .insert(name.clone());
+            }
+        }
+        let link_list = |kind: &str, name: &str| -> Vec<Value> {
+            maps.get(kind)
+                .and_then(|m| m.get(name))
+                .map(|v| v.iter().cloned().map(Value::from).collect())
+                .unwrap_or_default()
+        };
+        let make_links = |name: &str| -> Value {
+            let mut o = Map::new();
+            for kind in ["ids", "labels", "masters", "paths", "uuids"] {
+                o.insert(kind.to_string(), Value::Array(link_list(kind, name)));
+            }
+            Value::Object(o)
+        };
+        let global = |kind: &str| -> Value {
+            let m = maps.get(kind).cloned().unwrap_or_default();
+            Value::Object(
+                m.into_iter()
+                    .map(|(k, v)| (k, Value::Array(v.into_iter().map(Value::from).collect())))
+                    .collect(),
+            )
+        };
+        put(
+            "device_links",
+            json!({
+                "ids": global("ids"),
+                "labels": global("labels"),
+                "masters": global("masters"),
+                "paths": global("paths"),
+                "uuids": global("uuids"),
+            }),
+        );
+        let mut lspci_map: std::collections::HashMap<String, String> = Default::default();
+        for l in sec("lspci") {
+            let mut it = l.splitn(2, ' ');
+            if let (Some(id), Some(desc)) = (it.next(), it.next()) {
+                lspci_map.insert(id.trim().to_string(), desc.trim().to_string());
+            }
+        }
+        let pci_re = regex::Regex::new(r"[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]").unwrap();
+        let mut devs = Map::new();
+        for (name, f, parts) in &raw {
+            let raw_size = f[1].trim().parse::<i64>().unwrap_or(0);
+            let hsector = if f[4].trim().is_empty() {
+                "512"
+            } else {
+                f[4].trim()
+            };
+            let sectorsize = if f[7].trim().is_empty() {
+                hsector
+            } else {
+                f[7].trim()
+            };
+            let ss_i = sectorsize.parse::<i64>().unwrap_or(512).max(1);
+            let sectors = raw_size * 512 / ss_i;
             let model = if f[5].trim().is_empty() {
                 Value::Null
             } else {
@@ -1000,68 +1524,257 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             } else {
                 f[6].trim().into()
             };
+            let support_discard = if f[9].trim() == "0" {
+                "0".to_string()
+            } else {
+                f[8].trim().to_string()
+            };
+            let sched = f[10].as_str();
+            let scheduler_mode = match (sched.find('['), sched.rfind(']')) {
+                (Some(a), Some(b)) if b > a => sched[a + 1..b].to_string(),
+                _ => String::new(),
+            };
+            let host_desc = pci_re
+                .find_iter(f.get(13).map(String::as_str).unwrap_or(""))
+                .last()
+                .and_then(|m| lspci_map.get(m.as_str()).cloned())
+                .unwrap_or_default();
             let mut d = Map::new();
-            d.insert("holders".into(), json!([]));
-            d.insert("host".into(), "".into());
             d.insert(
-                "links".into(),
-                json!({"ids": [], "labels": [], "masters": [], "uuids": []}),
+                "holders".into(),
+                Value::Array(
+                    csv_list(f.get(11).map(String::as_str).unwrap_or(""))
+                        .into_iter()
+                        .map(Value::from)
+                        .collect(),
+                ),
             );
+            d.insert("host".into(), host_desc.into());
+            d.insert("links".into(), make_links(name));
             d.insert("model".into(), model);
-            d.insert("removable".into(), f[3].into());
-            d.insert("rotational".into(), f[2].into());
+            let mut pmap = Map::new();
+            for p in parts {
+                if p.len() < 8 || p[0].trim().is_empty() {
+                    continue;
+                }
+                let pname = p[0].trim();
+                let praw = p[1].trim().parse::<i64>().unwrap_or(0);
+                let ph = if p[4].trim().is_empty() {
+                    "512"
+                } else {
+                    p[4].trim()
+                };
+                let pss = if p[3].trim().is_empty() {
+                    ph
+                } else {
+                    p[3].trim()
+                };
+                let pss_i = pss.parse::<i64>().unwrap_or(512).max(1);
+                let psectors = praw * 512 / pss_i;
+                let mut pm = Map::new();
+                pm.insert(
+                    "holders".into(),
+                    Value::Array(
+                        csv_list(p.get(5).map(String::as_str).unwrap_or(""))
+                            .into_iter()
+                            .map(Value::from)
+                            .collect(),
+                    ),
+                );
+                pm.insert("links".into(), make_links(pname));
+                pm.insert("sectors".into(), psectors.into());
+                pm.insert("sectorsize".into(), pss_i.into());
+                pm.insert("size".into(), human_size((psectors * pss_i) as u64).into());
+                pm.insert("start".into(), p[2].trim().into());
+                pm.insert("uuid".into(), Value::Null);
+                pmap.insert(pname.to_string(), Value::Object(pm));
+            }
+            d.insert("partitions".into(), Value::Object(pmap));
+            d.insert("removable".into(), f[3].trim().into());
+            d.insert("rotational".into(), f[2].trim().into());
             d.insert("sas_address".into(), Value::Null);
             d.insert("sas_device_handle".into(), Value::Null);
-            d.insert("sectors".into(), sectors.to_string().into());
-            d.insert("sectorsize".into(), f[4].into());
-            d.insert("size".into(), human_size(sectors * 512).into());
-            d.insert("support_discard".into(), "0".into());
+            d.insert("scheduler_mode".into(), scheduler_mode.into());
+            d.insert("sectors".into(), sectors.into());
+            d.insert("sectorsize".into(), sectorsize.into());
+            d.insert("size".into(), human_size((sectors * ss_i) as u64).into());
+            d.insert("support_discard".into(), support_discard.into());
             d.insert("vendor".into(), vendor);
             d.insert("virtual".into(), 1.into());
-            cur = Some((f[0].to_string(), d, Map::new()));
+            if let Some(serial) = f.get(14).map(|v| v.trim()).filter(|v| !v.is_empty()) {
+                d.insert("serial".into(), serial.into());
+            }
+            devs.insert(name.clone(), Value::Object(d));
         }
-        flush(cur.take(), &mut devs);
         put("devices", Value::Object(devs));
-        put(
-            "device_links",
-            json!({"ids": {}, "labels": {}, "masters": {}, "paths": {}, "uuids": {}}),
-        );
     }
     // mounts
-    if !darwin {
-        let mut ms = vec![];
-        for l in sec("mounts") {
-            let f: Vec<&str> = l.split('|').collect();
-            if f.len() == 4 {
-                ms.push(json!({"mount": f[1], "device": f[0], "fstype": f[2], "options": f[3]}));
+    if freebsd {
+        use std::collections::HashMap;
+        // df -kP: total/available 1024-byte blocks per mountpoint
+        let mut dfk: HashMap<String, (i64, i64)> = HashMap::new();
+        for l in sec("df_k").iter().skip(1) {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() >= 6 {
+                let mnt = f[f.len() - 1].to_string();
+                if let (Ok(total), Ok(avail)) = (f[1].parse::<i64>(), f[3].parse::<i64>()) {
+                    dfk.insert(mnt, (total, avail));
+                }
             }
+        }
+        // df -iPk: inode used/free per mountpoint
+        let mut dfi: HashMap<String, (i64, i64)> = HashMap::new();
+        for l in sec("df_i").iter().skip(1) {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() >= 9 {
+                let mnt = f[f.len() - 1].to_string();
+                if let (Ok(used), Ok(free)) = (f[5].parse::<i64>(), f[6].parse::<i64>()) {
+                    dfi.insert(mnt, (used, free));
+                }
+            }
+        }
+        // dumpfs (UFS) fsize/bsize per device
+        let mut dump: HashMap<String, (i64, i64)> = HashMap::new();
+        let mut cur_dev: Option<String> = None;
+        let mut cur_fsize: Option<i64> = None;
+        let mut cur_bsize: Option<i64> = None;
+        for l in sec("dumpfs") {
+            if let Some(d) = l.strip_prefix("==") {
+                if let Some(dev) = cur_dev.take()
+                    && let (Some(fs), Some(bs)) = (cur_fsize, cur_bsize)
+                {
+                    dump.insert(dev, (fs, bs));
+                }
+                cur_dev = Some(d.trim().to_string());
+                cur_fsize = None;
+                cur_bsize = None;
+            } else if l.starts_with("fsize ") {
+                cur_fsize = l
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|v| v.parse::<i64>().ok());
+            } else if l.starts_with("bsize ") {
+                cur_bsize = l
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|v| v.parse::<i64>().ok());
+            }
+        }
+        if let Some(dev) = cur_dev.take()
+            && let (Some(fs), Some(bs)) = (cur_fsize, cur_bsize)
+        {
+            dump.insert(dev, (fs, bs));
+        }
+        // fallback stat -f %k per fstab mount
+        let mut mountblk: HashMap<String, i64> = HashMap::new();
+        for l in sec("mountblk") {
+            let f: Vec<&str> = l.split('|').collect();
+            if f.len() >= 3
+                && let Some(mnt) = f[0].strip_prefix("==")
+                && let Ok(k) = f[1].trim().parse::<i64>()
+            {
+                mountblk.insert(mnt.to_string(), k);
+            }
+        }
+        let mut ms = vec![];
+        for l in sec("fstab") {
+            let t = l.trim();
+            if t.is_empty() || t.starts_with('#') {
+                continue;
+            }
+            let f: Vec<&str> = t.split_whitespace().collect();
+            if f.len() < 4 {
+                continue;
+            }
+            let (dev, mnt, fs, opts) = (f[0], f[1], f[2], f[3]);
+            let mut m = Map::new();
+            m.insert("device".into(), dev.into());
+            m.insert("mount".into(), mnt.into());
+            m.insert("fstype".into(), fs.into());
+            m.insert("options".into(), opts.into());
+            if let Some(&(total_k, avail_k)) = dfk.get(mnt) {
+                let size_total = total_k * 1024;
+                let size_avail = avail_k * 1024;
+                let (fsize, bsize) = if let Some(&(fsz, bsz)) = dump.get(dev) {
+                    (fsz, bsz)
+                } else if matches!(fs, "msdosfs" | "vfat" | "fat" | "exfat") {
+                    (512, 512)
+                } else if matches!(fs, "ufs" | "ffs") {
+                    (4096, mountblk.get(mnt).copied().unwrap_or(32768))
+                } else {
+                    let k = mountblk.get(mnt).copied().unwrap_or(4096);
+                    (k, k)
+                };
+                if fsize > 0 {
+                    let blocks = size_total / fsize;
+                    let bavail = size_avail / fsize;
+                    m.insert("size_total".into(), size_total.into());
+                    m.insert("size_available".into(), size_avail.into());
+                    m.insert("block_size".into(), bsize.into());
+                    m.insert("block_total".into(), blocks.into());
+                    m.insert("block_available".into(), bavail.into());
+                    m.insert("block_used".into(), (blocks - bavail).into());
+                }
+                if let Some(&(iused, ifree)) = dfi.get(mnt) {
+                    m.insert("inode_total".into(), (iused + ifree).into());
+                    m.insert("inode_available".into(), ifree.into());
+                    m.insert("inode_used".into(), iused.into());
+                }
+            }
+            ms.push(Value::Object(m));
+        }
+        put("mounts", Value::Array(ms));
+    } else if !darwin {
+        let mut ms = vec![];
+        for l in sec("mountstats") {
+            let f: Vec<&str> = l.split('|').collect();
+            if f.len() < 6 {
+                continue;
+            }
+            let mut m = Map::new();
+            m.insert("device".into(), f[0].into());
+            m.insert("mount".into(), f[1].into());
+            m.insert("fstype".into(), f[2].into());
+            m.insert("options".into(), f[3].into());
+            m.insert(
+                "dump".into(),
+                f[4].trim().parse::<i64>().unwrap_or(0).into(),
+            );
+            m.insert(
+                "passno".into(),
+                f[5].trim().parse::<i64>().unwrap_or(0).into(),
+            );
+            if f.len() >= 15 {
+                let labels = [
+                    "size_total",
+                    "size_available",
+                    "block_size",
+                    "block_total",
+                    "block_available",
+                    "block_used",
+                    "inode_total",
+                    "inode_available",
+                    "inode_used",
+                ];
+                for (i, label) in labels.iter().enumerate() {
+                    let v = f[6 + i].trim();
+                    if !v.is_empty() {
+                        m.insert((*label).into(), v.parse::<i64>().unwrap_or(0).into());
+                    }
+                }
+            }
+            m.insert("uuid".into(), "N/A".into());
+            ms.push(Value::Object(m));
         }
         put("mounts", Value::Array(ms));
     }
-    // network (only when a default route is known)
-    if !darwin {
-        let route = first("ip");
-        let src = route
-            .split(" src ")
-            .nth(1)
-            .and_then(|r| r.split_whitespace().next())
-            .unwrap_or("");
-        let dev = route
-            .split(" dev ")
-            .nth(1)
-            .and_then(|r| r.split_whitespace().next())
-            .unwrap_or("");
-        if !src.is_empty() {
-            put("default_ipv4", json!({"address": src, "interface": dev}));
-        }
-    }
     // network interfaces
-    if darwin {
+    if darwin || freebsd {
         // GenericBsdIfconfigNetwork: parse `ifconfig -a` output plus the default
         // routes from `route -n get [-inet6] default`
         let iflines = sec("ifconfig");
         if !iflines.is_empty() {
-            let (ifs, all4, all6) = parse_bsd_ifconfig(&iflines);
+            let (ifs, all4, all6) = parse_bsd_ifconfig(&iflines, darwin);
             let names: Vec<Value> = ifs.keys().map(|k| Value::from(k.clone())).collect();
             put("interfaces", Value::Array(names));
             put("all_ipv4_addresses", Value::Array(all4));
@@ -1083,12 +1796,16 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             // `ip -o link`: "2: eth0: <FLAGS> mtu 1500 ... link/ether aa:bb:cc:dd:ee:ff brd ..."
             let mut ifs: std::collections::BTreeMap<String, Map<String, Value>> =
                 Default::default();
+            let mut order: Vec<(i64, String)> = vec![];
             for l in &links {
                 let mut head = l.splitn(3, ':');
-                let (_, name, rest) = (head.next(), head.next(), head.next());
+                let (idx_s, name, rest) = (head.next(), head.next(), head.next());
                 let (Some(name), Some(rest)) = (name, rest) else {
                     continue;
                 };
+                let idx = idx_s
+                    .and_then(|s| s.trim().parse::<i64>().ok())
+                    .unwrap_or(0);
                 let name = name.trim().split('@').next().unwrap_or("").to_string();
                 let toks: Vec<&str> = rest.split_whitespace().collect();
                 let mtu = toks
@@ -1132,7 +1849,98 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                 {
                     m.insert("speed".into(), sp.into());
                 }
-                ifs.insert(name, m);
+                ifs.insert(name.clone(), m);
+                order.push((idx, name));
+            }
+            order.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+            // ethtool data (features/timestamping) when the tool is installed
+            {
+                let et = sec("ethtool");
+                let mut dev: Option<String> = None;
+                let mut ts = false;
+                let mut features: Map<String, Value> = Map::new();
+                let mut timestamping: Vec<Value> = vec![];
+                let mut hw_filters: Vec<Value> = vec![];
+                let mut phc: Option<i64> = None;
+                let re_sof = regex::Regex::new(r"SOF_TIMESTAMPING_(\w+)").unwrap();
+                let re_hwt = regex::Regex::new(r"HWTSTAMP_FILTER_(\w+)").unwrap();
+                let re_phc = regex::Regex::new(r"PTP Hardware Clock: (\d+)").unwrap();
+                let mut flush_dev = |dev: &Option<String>,
+                                     features: &mut Map<String, Value>,
+                                     ts: &mut bool,
+                                     timestamping: &mut Vec<Value>,
+                                     hw_filters: &mut Vec<Value>,
+                                     phc: &mut Option<i64>| {
+                    if let Some(d) = dev
+                        && let Some(m) = ifs.get_mut(d)
+                    {
+                        if !features.is_empty() {
+                            m.insert("features".into(), Value::Object(std::mem::take(features)));
+                        }
+                        if *ts {
+                            m.insert(
+                                "timestamping".into(),
+                                Value::Array(std::mem::take(timestamping)),
+                            );
+                            m.insert(
+                                "hw_timestamp_filters".into(),
+                                Value::Array(std::mem::take(hw_filters)),
+                            );
+                            if let Some(p) = phc.take() {
+                                m.insert("phc_index".into(), p.into());
+                            }
+                        }
+                    }
+                    features.clear();
+                    timestamping.clear();
+                    hw_filters.clear();
+                    *phc = None;
+                    *ts = false;
+                };
+                for l in &et {
+                    if let Some(rest) = l.strip_prefix("==") {
+                        flush_dev(
+                            &dev,
+                            &mut features,
+                            &mut ts,
+                            &mut timestamping,
+                            &mut hw_filters,
+                            &mut phc,
+                        );
+                        dev = Some(rest.trim().to_string());
+                    } else if l.trim() == "--T" {
+                        ts = true;
+                    } else if ts {
+                        if let Some(c) = re_phc.captures(l)
+                            && let Ok(v) = c[1].parse::<i64>()
+                        {
+                            phc = Some(v);
+                        }
+                        for c in re_sof.captures_iter(l) {
+                            timestamping.push(Value::from(c[1].to_lowercase()));
+                        }
+                        for c in re_hwt.captures_iter(l) {
+                            hw_filters.push(Value::from(c[1].to_lowercase()));
+                        }
+                    } else if !l.is_empty()
+                        && !l.trim_end().ends_with(':')
+                        && let Some((k, v)) = l.split_once(": ")
+                    {
+                        let k = k.trim();
+                        let v = v.trim();
+                        if !k.is_empty() && !v.is_empty() {
+                            features.insert(k.replace('-', "_"), v.into());
+                        }
+                    }
+                }
+                flush_dev(
+                    &dev,
+                    &mut features,
+                    &mut ts,
+                    &mut timestamping,
+                    &mut hw_filters,
+                    &mut phc,
+                );
             }
             let (mut all4, mut all6): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
             for l in sec("ipaddr") {
@@ -1169,7 +1977,9 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                         .map(|s| s.to_string())
                         .unwrap_or_default();
                     let nm = std::net::Ipv4Addr::from(mask).to_string();
-                    all4.push(addr.into());
+                    if !addr.starts_with("127.") {
+                        all4.push(addr.into());
+                    }
                     if !m.contains_key("ipv4") {
                         m.insert(
                             "ipv4".into(),
@@ -1191,7 +2001,9 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                             }));
                     }
                 } else if fam == "inet6" {
-                    all6.push(addr.into());
+                    if addr != "::1" {
+                        all6.push(addr.into());
+                    }
                     let scope = t
                         .iter()
                         .position(|x| *x == "scope")
@@ -1207,13 +2019,43 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                         );
                 }
             }
-            let names: Vec<Value> = ifs.keys().map(|k| Value::from(k.clone())).collect();
-            put("interfaces", Value::Array(names));
+            let names_ordered: Vec<String> = {
+                let mut out: Vec<String> = vec![];
+                // real iterates glob('/sys/class/net/*'): match its readdir order
+                for n in sec("netdevorder") {
+                    let n = n.trim().to_string();
+                    if n.is_empty() || out.contains(&n) || !ifs.contains_key(&n) {
+                        continue;
+                    }
+                    out.push(n);
+                }
+                for (_, n) in order {
+                    if !out.contains(&n) && ifs.contains_key(&n) {
+                        out.push(n);
+                    }
+                }
+                out
+            };
+            put(
+                "interfaces",
+                Value::Array(names_ordered.iter().cloned().map(Value::from).collect()),
+            );
             {
                 let route_ips = |s: Vec<String>| -> Vec<Value> {
-                    s.iter()
-                        .filter_map(|l| l.split_whitespace().nth(1).map(Value::from))
-                        .collect()
+                    let mut out: Vec<Value> = vec![];
+                    for l in &s {
+                        let mut it = l.split_whitespace();
+                        if it.next() != Some("local") {
+                            continue;
+                        }
+                        if let Some(a) = it.next() {
+                            let v = Value::from(a);
+                            if !out.contains(&v) {
+                                out.push(v);
+                            }
+                        }
+                    }
+                    out
                 };
                 put(
                     "locally_reachable_ips",
@@ -1241,12 +2083,11 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                     .nth(1)
                     .and_then(|r| r.split_whitespace().next())
                     .unwrap_or("");
-                let (fam_key, ipkey) = if key == "default_ipv4" {
-                    ("ipv4", "ipv4")
+                let fam_key = if key == "default_ipv4" {
+                    "ipv4"
                 } else {
-                    ("ipv6", "ipv6")
+                    "ipv6"
                 };
-                let _ = ipkey;
                 if let Some(m) = ifs.get(dev) {
                     let mut d = Map::new();
                     d.insert("interface".into(), dev.into());
@@ -1273,9 +2114,11 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                     put(key, Value::Object(d));
                 }
             }
-            for (n, m) in ifs {
-                let key = n.replace(['-', '.', ':'], "_");
-                put(&key, Value::Object(m));
+            for n in names_ordered {
+                if let Some(m) = ifs.get(&n) {
+                    let key = n.replace(['-', '.', ':'], "_");
+                    put(&key, Value::Object(m.clone()));
+                }
             }
         }
     }
@@ -1401,11 +2244,38 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
     Ok(r)
 }
 
-/// (name, device attributes, partitions) while parsing the block-device section.
-type Dev = (String, Map<String, Value>, Map<String, Value>);
-
 fn distro_name(n: &str) -> String {
     n.split_whitespace().next().unwrap_or("").to_string()
+}
+
+fn csv_list(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(|x| x.trim())
+        .filter(|x| !x.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+fn parse_dist_files(lines: &[String]) -> std::collections::HashMap<String, String> {
+    let mut m = std::collections::HashMap::new();
+    let mut cur: Option<String> = None;
+    let mut buf = String::new();
+    for l in lines {
+        if let Some(p) = l.strip_prefix("FILE|") {
+            cur = Some(p.to_string());
+            buf.clear();
+        } else if l.starts_with("ENDFILE|") {
+            if let Some(p) = cur.take() {
+                m.insert(p, buf.clone());
+            }
+        } else if cur.is_some() {
+            if !buf.is_empty() {
+                buf.push('\n');
+            }
+            buf.push_str(l);
+        }
+    }
+    m
 }
 
 fn parse_meminfo(lines: &[String]) -> std::collections::HashMap<String, i64> {
@@ -1419,6 +2289,14 @@ fn parse_meminfo(lines: &[String]) -> std::collections::HashMap<String, i64> {
             ))
         })
         .collect()
+}
+
+/// python's round() for positive ints (banker's rounding not needed for core counts)
+fn round_div(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        return 0;
+    }
+    ((a as f64) / (b as f64)).round() as i64
 }
 
 fn human_size(bytes: u64) -> String {
@@ -1463,7 +2341,7 @@ type BsdIfconfig = (
 /// (network/generic_bsd.py): per-interface dicts keyed by device name, plus the
 /// all_ipv4/all_ipv6 address lists in ifconfig output order. Returns the
 /// interfaces in a BTreeMap so `interfaces` comes out name-sorted like real's.
-fn parse_bsd_ifconfig(lines: &[String]) -> BsdIfconfig {
+fn parse_bsd_ifconfig(lines: &[String], darwin: bool) -> BsdIfconfig {
     let mut ifs: std::collections::BTreeMap<String, Map<String, Value>> = Default::default();
     let (mut all4, mut all6): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
     let mut current: Option<String> = None;
@@ -1518,31 +2396,48 @@ fn parse_bsd_ifconfig(lines: &[String]) -> BsdIfconfig {
             m.insert("macaddress".into(), words[1].into());
             m.insert("type".into(), "ether".into());
         } else if words[0] == "media:" {
-            // Darwin's parse_media_line override: media is always 'Unknown'
-            m.insert("media".into(), "Unknown".into());
-            if words.len() > 1 {
-                m.insert("media_select".into(), words[1].into());
-            }
-            if words.len() > 2 {
-                if words[1] == "<unknown" && words[2] == "type>" {
-                    m.insert("media_select".into(), "Unknown".into());
-                    m.insert("media_type".into(), "unknown type".into());
-                } else {
-                    // python words[2][1:-1]
-                    let chars: Vec<char> = words[2].chars().collect();
-                    let sliced: String = if chars.len() >= 2 {
-                        chars[1..chars.len() - 1].iter().collect()
-                    } else {
-                        String::new()
-                    };
-                    m.insert("media_type".into(), sliced.into());
+            if darwin {
+                // Darwin's parse_media_line override: media is always 'Unknown'
+                m.insert("media".into(), "Unknown".into());
+                if words.len() > 1 {
+                    m.insert("media_select".into(), words[1].into());
                 }
-            }
-            if words.len() > 3 {
-                m.insert(
-                    "media_options".into(),
-                    Value::Array(bsd_get_options(words[3])),
-                );
+                if words.len() > 2 {
+                    if words[1] == "<unknown" && words[2] == "type>" {
+                        m.insert("media_select".into(), "Unknown".into());
+                        m.insert("media_type".into(), "unknown type".into());
+                    } else {
+                        // python words[2][1:-1]
+                        let chars: Vec<char> = words[2].chars().collect();
+                        let sliced: String = if chars.len() >= 2 {
+                            chars[1..chars.len() - 1].iter().collect()
+                        } else {
+                            String::new()
+                        };
+                        m.insert("media_type".into(), sliced.into());
+                    }
+                }
+                if words.len() > 3 {
+                    m.insert(
+                        "media_options".into(),
+                        Value::Array(bsd_get_options(words[3])),
+                    );
+                }
+            } else {
+                // GenericBsdIfconfigNetwork.parse_media_line (e.g. FreeBSD)
+                m.insert("media".into(), words.get(1).copied().unwrap_or("").into());
+                if words.len() > 2 {
+                    m.insert("media_select".into(), words[2].into());
+                }
+                if words.len() > 3 {
+                    m.insert("media_type".into(), words[3].trim_start_matches('(').into());
+                }
+                if words.len() > 4 {
+                    m.insert(
+                        "media_options".into(),
+                        Value::Array(bsd_get_options(words[4])),
+                    );
+                }
             }
         } else if words[0] == "status:" && words.len() > 1 {
             m.insert("status".into(), words[1].into());

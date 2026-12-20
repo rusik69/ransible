@@ -614,8 +614,8 @@ caching and the remaining `gather_subset` semantics.
   `hardware`), matching real's `LoadAvgFactCollector`.
 - The `extra` subset and explicit `loadavg` subset are now honored by the
   `gather_subset` filter.
-- `discovered_interpreter_python` remains the one documented key-set divergence
-  (ansible's interpreter-discovery artifact; ransible does not implement it).
+- `discovered_interpreter_python` was the one key-set divergence in round 6b;
+  it is implemented in round 7 below.
 
 
 ## Round 6c: validation, filters, strategies, output/CLI, retries (2026-12-20)
@@ -717,3 +717,131 @@ Continuation of the round-6 plan (items 19-21, 32, 36, 42, 48, 60-61, 68-72,
 - `-o` on adhoc does not emit real's deprecation warnings; community.general
   callbacks (`unixy`/`selective`/`actionable`/`counter_enabled`) remain
   unimplemented.
+
+
+## Round 7: cross-distro fact parity and interpreter discovery (2026-12-20)
+
+Driven by the first full `setup` differential across the Proxmox lab
+(`tests/tools/lab_facts_audit.py`, `make lab-audit`): Debian 13, Ubuntu 24.04,
+Alpine 3.24, Rocky 9, AlmaLinux 10, Arch, openSUSE Leap 16 and FreeBSD 15.
+All 8 hosts now match real ansible-core 2.22.1 on the complete fact key set and
+on every stable value (volatile counters, timestamps, environment and
+holder/set ordering normalized by the audit).
+
+### Interpreter discovery (`src/executor/module_run.rs`, `src/modules/facts.rs`)
+
+- Discovers Python from `INTERPRETER_PYTHON_FALLBACK` (`python3.15` ... 3.9,
+  `/usr/bin/python3`, `python3`, overridable via
+  `ansible_interpreter_python_fallback`) on the target before the first
+  Python-using module runs; skipped for pure action plugins, check-mode-skipped
+  modules (`uri`, `wait_for`, `tempfile`, `expect`, ...) and implicit localhost.
+- Discovery is only metadata: the probe uses shell `command -v`. If no
+  interpreter is found, ransible records nothing and runs normally (modules and
+  facts are native/shell); when one exists, Python is invoked only to populate
+  `ansible_python`/`ansible_python_version` and the discovery fact/warning.
+- Emits `discovered_interpreter_python` in `ansible_facts`, records it in the
+  triggering task result (`ansible_facts` + `warnings` without the help link,
+  matching real), prints the real `[WARNING]: Host 'x' is using the discovered
+  Python interpreter at '/path', ... See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html ...`
+  line once per host.
+- Honors explicit `ansible_python_interpreter` / `ANSIBLE_PYTHON_INTERPRETER`
+  (no discovery/warning/fact) and `auto`/`auto_silent`; passes the chosen
+  interpreter to fact gathering so `ansible_python.executable` matches the
+  discovered versioned path (e.g. `/usr/bin/python3.13`) on every distro.
+
+### Linux distribution & system facts (`src/modules/facts.rs`)
+
+- Emulates ansible-core's `DistributionFiles` OSDIST_LIST scan: `/etc/redhat-release`
+  (Rocky/AlmaLinux, variety RedHat), `/etc/alpine-release` (Alpine, version from
+  the file), allow-empty `/etc/arch-release` (Archlinux, no
+  `distribution_file_parsed`), SUSE os-release (`openSUSE Leap`, release `0`),
+  Debian best-version from `/etc/debian_version` (`13.6`, minor `6`) + codename
+  from PRETTY_NAME, Ubuntu codename/version; `distribution_file_path`,
+  `distribution_file_variety` and `distribution_file_parsed` now match.
+- `lsb` only populated from actual `lsb_release -a` output or
+  `/etc/lsb-release` (empty object on minimal images).
+- `processor_vcpus` uses the cpuinfo formula (threads/core × sockets × cores);
+  `processor_nproc` stays the affinity count; `system_capabilities_enforced`
+  becomes `False` with empty capabilities for `Current: =ep`; `system_vendor`
+  is raw DMI; `user_dir`/`user_shell` come from passwd, not `$HOME`/`$SHELL`.
+- `locally_reachable_ips` parses `ip [-4|-6] route show table local` (busybox
+  compatible), keeps `local` routes only, deduped in order.
+- `all_ipv4_addresses` drops `127.*`, `all_ipv6_addresses` drops `::1`;
+  `interfaces` follows real's `/sys/class/net` readdir order; ethtool features,
+  timestamping, hw timestamp filters and `phc_index` are included when
+  `ethtool` is present.
+- Block devices: integer `sectors`/partition `sectorsize`, `scheduler_mode`,
+  `support_discard` from `discard_max_hw_bytes`/`discard_granularity`, NVMe
+  `serial`, full `links` maps and global `device_links` (ids/labels/masters/
+  paths/uuids; masters from sysfs slaves), holders from dm names, PCI host
+  description from `lspci -D`.
+- Mounts: Linux includes dump/passno, statvfs block/inode/size fields and
+  `uuid: "N/A"` with real's device/fstype filter; FreeBSD uses `/etc/fstab`
+  entries plus statvfs data (no uuid/dump/passno, swap entries without stats).
+- Virtualization host tech from `/sys/module` (`kvm`), Linux guest
+  `container` marker added for lxc/docker/podman/openvz/containerd.
+
+### FreeBSD facts (`src/modules/facts.rs`)
+
+- Complete FreeBSD fact shape: GenericBsd network parsing (`ifconfig -a`,
+  `route -n get [-inet6] default`, FreeBSD media line), memory from
+  `vm.stats.vm.*`, swap from `swapinfo -k`, CPU from `dmesg.boot` +
+  `hw.ncpu`, uptime from `kern.boottime`, fstab mounts with statvfs,
+  `/dev` drive/slice `devices`, `pkg_mgr: pkgng`, `service_mgr: bsdinit`,
+  virtualization from `kern.vm_guest`/`kldstat`, and no Linux-only keys
+  (`cmdline`, `lvm`, `memory_mb`, `device_links`, `distribution_file_*`,
+  processor extras).
+
+### Python-free fact gathering (`src/modules/facts.rs`)
+
+No target-side Python is used by the fact probes; Python is consulted only for
+the optional `ansible_python` metadata when an interpreter is present:
+
+- `loadavg`: `/proc/loadavg` on Linux, `sysctl -n vm.loadavg` on BSD/macOS
+  (two-decimal precision, versus real's `getloadavg()` full precision — a
+  documented precision divergence; value is volatile and excluded from the lab
+  audit).
+- `selinux`: library presence via `ldconfig -p`/lib paths, then
+  `selinux_python_present`; status/enabled/policyvers/mode/type from
+  `/sys/fs/selinux` and `/etc/selinux/config` instead of a Python ctypes probe.
+- Mount sizes: Linux parses `/proc/mounts` and calls `stat -f -c
+  '%S %b %f %a %c %d'` (GNU coreutils and busybox); FreeBSD parses `df -kP`,
+  `df -iPk`, `dumpfs` (UFS `fsize`/`bsize`) and `stat -f %k` (msdosfs 512-byte
+  blocks) per `/etc/fstab` entry.
+- Interface order: `ls -U /sys/class/net` (readdir order) with `ip -o link`
+  fallback for busybox (`ls -U` unsupported on Alpine).
+
+Verified by running setup on all 8 lab hosts with an explicit nonexistent
+`ansible_python_interpreter`: every non-Python fact key/value matched real
+identical to the normal run; only `ansible_python`, `ansible_python_version` and
+`discovered_interpreter_python` were absent.
+
+### Verification
+
+- New integration test `setup_facts_and_discovery_match_ansible` compares the
+  selected distro/discovery facts against real `ansible-playbook` on an
+  explicit inventory host (covers localhost discovery, not implicit).
+- `make lab-audit` / `tests/tools/lab_facts_audit.py`: 8/8 lab hosts match.
+- Lab smoke playbook (`file`/`copy`/`lineinfile`/`stat`/`slurp`/`find`/
+  `command`/`shell`/`assert`) passes on all 8 hosts with the same changed count
+  as real ansible.
+
+
+### Round 7 follow-ups (2026-12-20)
+
+- Interpreter config precedence: `ansible_python_interpreter` var >
+  `[defaults] interpreter_python` / `ANSIBLE_PYTHON_INTERPRETER` (including
+  `auto`/`auto_silent`); `ansible_interpreter_python_fallback` accepts a list or
+  comma-separated string. Discovery results are cached per host for the run and
+  reused from existing/cached facts (warning printed once; `meta: clear_facts`
+  empties facts while keeping the cached path). When no interpreter exists the
+  real `No python interpreters found for host 'x' (tried [...])` warning is
+  emitted and ransible continues Python-free.
+- Explicit nonexistent `ansible_python_interpreter` is accepted (documented
+  divergence: ransible doesn't execute Python, so there is no failure).
+- Ad-hoc terse callbacks strip `ansible_parsed` and `warnings` from the dumped
+  result like real's `CallbackBase._dump_results`; JSON events retain warnings.
+- Lab harnesses: `make lab-audit` (facts key/value), `make lab-subset-audit`
+  (`gather_subset` key sets across 6 expressions x 8 hosts), and
+  `make lab-module-audit` (module matrix summary diff + second-run idempotence +
+  check-mode state contract + inventory `--list` JSON parity) all pass 8/8 hosts.

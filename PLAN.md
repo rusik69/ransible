@@ -15,6 +15,18 @@ YAML `Origin:` error blocks, and the keyaudit/erraudit harnesses. See
 `COMPATIBILITY.md` "Round 6" and `IMPROVEMENTS.md` for the full 100-item round-6
 plan and what is blocked on per-distro containers or multi-day module work.
 
+Round 7 (2026-12-20) is the OS/distro compatibility pass driven by the full
+Proxmox lab (`tests/proxmox/inventory.ini`): interpreter discovery
+(`discovered_interpreter_python` + warning + `ansible_python_interpreter` var),
+Linux distribution facts matching ansible-core 2.22's OSDIST_LIST scan across
+Debian/Ubuntu/Alpine/Rocky/AlmaLinux/Arch/openSUSE, complete FreeBSD facts and
+network/hardware/mount/device/network/capability parity, and the
+`tests/tools/lab_facts_audit.py` differential audit now green on all 8 lab
+hosts (7 Linux distros + FreeBSD). Fact gathering is Python-free on targets:
+all probe/helper commands are shell/Rust, and Python is invoked only when an
+interpreter exists, for optional `ansible_python` metadata. See `COMPATIBILITY.md` "Round 7",
+`IMPROVEMENTS_ROUND7.md` for the 100-item round-7 plan, and `make lab-audit`.
+
 Workstreams are executed roughly in the order below; each one lands with its
 acceptance criteria met before the next starts.
 

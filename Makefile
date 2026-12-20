@@ -1,4 +1,4 @@
-.PHONY: ui-smoke check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci keyaudit erraudit checkaudit idemaudit
+.PHONY: ui-smoke check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci keyaudit erraudit checkaudit idemaudit lab-audit lab-module-audit lab-subset-audit
 CARGO ?= cargo
 all: build
 
@@ -73,6 +73,18 @@ checkaudit: build
 # Idempotence differential audit vs real ansible-playbook (needs ansible-playbook)
 idemaudit: build
 	python3 tests/tools/idemaudit.py
+
+# Differential fact audit across the Proxmox lab (see tests/proxmox/inventory.ini)
+lab-audit: build
+	python3 tests/tools/lab_facts_audit.py
+
+# Differential module-matrix + idempotence audit across the Proxmox lab
+lab-module-audit: build
+	python3 tests/tools/lab_module_audit.py
+
+# Differential gather_subset key-set audit across the Proxmox lab
+lab-subset-audit: build
+	python3 tests/tools/lab_facts_audit.py --subsets
 
 # Wall-clock comparison vs ansible-playbook (tests/bench/bench.sh HOSTS="1 50 500")
 bench: release

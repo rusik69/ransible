@@ -80,6 +80,8 @@ pub struct Ctx<'a> {
     pub diff: bool,
     pub dir: &'a Path,
     pub play_dir: &'a Path,
+    /// interpreter path chosen by interpreter discovery (None = platform default)
+    pub python: Option<&'a str>,
 }
 
 pub(crate) fn st(a: &Args, k: &str) -> Option<String> {
@@ -1048,6 +1050,7 @@ mod tests {
             diff: false,
             dir,
             play_dir: dir,
+            python: None,
         };
         let a = args.as_object().unwrap().clone();
         let r = run(module, &a, &ctx).unwrap();
@@ -1136,6 +1139,7 @@ mod tests {
             diff: false,
             dir,
             play_dir: dir,
+            python: None,
         };
         assert!(run("definitely_not_a_module", &Map::new(), &ctx).is_err());
     }

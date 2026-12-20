@@ -409,8 +409,10 @@ impl ConsoleSink {
         let no_log = obj.remove("_ansible_no_log").is_some();
         obj.remove("ansible_index_var");
         // ansible-core 2.22: `ansible_parsed` is Destination.NOT_CALLBACK — the
-        // callback never prints it (the registered variable still carries it).
+        // callback never prints it (the registered variable still carries it);
+        // warnings are printed separately by the callback, never in the dump.
         obj.remove("ansible_parsed");
+        obj.remove("warnings");
         // the callback prints diffs and tracebacks separately, never inside the result
         obj.remove("diff");
         obj.remove("exception");
@@ -704,6 +706,8 @@ impl ConsoleSink {
             "_ansible_no_log",
             "_ansible_verbose_always",
             "ansible_loop_var",
+            "ansible_parsed",
+            "warnings",
             "failed",
             "invocation",
             "exception",

@@ -1243,3 +1243,98 @@ fn flow_fixtures_match_ansible() {
         assert_eq!(norm(&stdout), want, "flow {n} differs from real Ansible");
     }
 }
+
+/// Cross-distro fact + interpreter discovery parity against real ansible on the
+/// local host (explicit inventory host, so discovery runs just like a remote
+/// target). Skips when ansible-playbook is unavailable.
+#[test]
+fn setup_facts_and_discovery_match_ansible() {
+    use std::process::Stdio;
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg("command -v ansible-playbook")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let Ok(st) = status else { return };
+    if !st.success() {
+        eprintln!("skipping setup_facts_and_discovery_match_ansible: ansible-playbook not found");
+        return;
+    }
+    let dir = format!("/tmp/ransible-it-factsparity-{}", std::process::id());
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        format!("{dir}/inv.ini"),
+        "[probe]\nlocalhost ansible_connection=local\n",
+    )
+    .unwrap();
+    std::fs::write(
+        format!("{dir}/facts.yml"),
+        r##"- name: selected facts
+  hosts: all
+  gather_facts: true
+  tasks:
+    - copy:
+        dest: "{{ out }}"
+        content: "{{ {
+          'discovered': ansible_facts.discovered_interpreter_python | default('__NA__'),
+          'python_executable': ansible_facts.python.executable | default('__NA__'),
+          'distribution': ansible_facts.distribution | default('__NA__'),
+          'distribution_version': ansible_facts.distribution_version | default('__NA__'),
+          'distribution_major_version': ansible_facts.distribution_major_version | default('__NA__'),
+          'distribution_release': ansible_facts.distribution_release | default('__NA__'),
+          'distribution_file_path': ansible_facts.distribution_file_path | default('__NA__'),
+          'distribution_file_variety': ansible_facts.distribution_file_variety | default('__NA__'),
+          'os_family': ansible_facts.os_family | default('__NA__'),
+          'pkg_mgr': ansible_facts.pkg_mgr | default('__NA__'),
+          'service_mgr': ansible_facts.service_mgr | default('__NA__'),
+          'lsb': ansible_facts.lsb | default('__NA__'),
+          'virtualization_type': ansible_facts.virtualization_type | default('__NA__'),
+          'processor_vcpus': ansible_facts.processor_vcpus | default('__NA__'),
+          'processor_nproc': ansible_facts.processor_nproc | default('__NA__'),
+          'system_capabilities_enforced': ansible_facts.system_capabilities_enforced | default('__NA__'),
+          'interfaces': ansible_facts.interfaces | default([]) | sort,
+          'all_ipv4_addresses': ansible_facts.all_ipv4_addresses | default([]) | sort
+        } | to_json }}"
+"##,
+    )
+    .unwrap();
+    let real_out = format!("{dir}/real.json");
+    let st = std::process::Command::new("ansible-playbook")
+        .args([
+            &format!("{dir}/facts.yml"),
+            "-i",
+            &format!("{dir}/inv.ini"),
+            "-e",
+            &format!("out={real_out}"),
+        ])
+        .env("ANSIBLE_NOCOLOR", "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(st.success(), "real ansible-playbook failed on facts.yml");
+    let rb_out = format!("{dir}/rb.json");
+    let (stdout, rc) = run(
+        &[
+            "playbook",
+            &format!("{dir}/facts.yml"),
+            "-i",
+            &format!("{dir}/inv.ini"),
+            "-e",
+            &format!("out={rb_out}"),
+        ],
+        &format!("{dir}/work"),
+    );
+    assert_eq!(rc, 0, "ransible failed: {stdout}");
+    let real: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&real_out).unwrap()).unwrap();
+    let mine: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&rb_out).unwrap()).unwrap();
+    assert_eq!(
+        mine, real,
+        "selected facts/discovery differ from real ansible"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
