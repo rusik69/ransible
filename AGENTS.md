@@ -21,7 +21,8 @@ automation runner in Rust. Goal: run existing Ansible inventories/playbooks/role
 - `make e2e` / `make e2e-case CASE=nginx` run ransible and `ansible-playbook` on fresh
   podman containers and compare recap, remote state and idempotence. Needs `podman` and `ansible-playbook`.
 - `make ui-smoke` jsdom smoke test of the embedded UI (needs node; `npm install` in `tests/ui`).
-- `make keyaudit` / `make erraudit` differential audits vs real Ansible (return-key sets; error wording). Need `ansible-playbook`.
+- `make keyaudit` / `make erraudit` / `make checkaudit` / `make idemaudit` differential audits vs real Ansible
+  (return-key sets; error wording; check-mode shapes; second-run idempotence). Need `ansible-playbook`.
 - `make security` cargo-audit + cargo-deny.
 
 ## Probe fixtures (differential tests without containers)
@@ -29,8 +30,9 @@ automation runner in Rust. Goal: run existing Ansible inventories/playbooks/role
 by `tests/tools/freeze.sh NAME` which writes `NAME.expected`; `probe_fixtures_match_ansible` replays them with ransible and
 compares every printed `"..."` result line. Keep probes deterministic (no absolute host paths, no interpreter-discovery
 warnings, no timing races). `tests/tools/optaudit.baseline` must stay empty-or-shrinking (see `documented_options_*` test).
-`tests/tools/keyaudit.baseline` / `erraudit.baseline` whitelist accepted drift in the
-differential audits (empty unless a divergence is known and deliberate).
+`tests/tools/keyaudit.baseline` / `erraudit.baseline` / `checkaudit.baseline` /
+`idemaudit.baseline` whitelist accepted drift in the differential audits (empty
+unless a divergence is known and deliberate).
 
 ## Conventions
 - Compatibility is measured, not assumed: any behaviour change should be justified by an e2e case or a test.

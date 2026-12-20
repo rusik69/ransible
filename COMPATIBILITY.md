@@ -528,6 +528,38 @@ the audit tooling that finds future drift. Measured against ansible-core 2.22.1
   `erraudit.cases` and compares the failure `msg` verbatim, normalising the two
   known non-deterministic/action-plugin-only classes. 20 cases, clean. CI job +
   `make erraudit`.
+- **`checkaudit.py`** (check-mode differential): runs every case in
+  `checkaudit.cases` with `--check` and diffs the result shape (`changed`,
+  `skipped`, sorted key set). 32 cases, clean. CI job + `make checkaudit`.
+- **`idemaudit.py`** (idempotence differential): runs every case in
+  `idemaudit.cases` twice and diffs the second run's shape — a second identical
+  run must report `changed: false` on both engines. 23 cases, clean. CI job +
+  `make idemaudit`.
+
+Fixes the check-mode/idempotence audits surfaced (all verified against real
+ansible-core 2.22.1):
+
+- `file`: check mode reports the on-disk facts (gid/group/mode/owner/size/state/
+  uid) only for an existing path; a path check mode would create returns
+  `changed` + `path`/`dest` only (and `state: absent` for the absent no-op).
+- `git`: check mode on a not-yet-cloned dest still runs `git ls-remote` against
+  the repo (mirroring `get_remote_head()`), so an unreachable repo/ref fails the
+  task instead of silently predicting `changed: true`.
+- `sysctl`: `state=absent` on a key missing from the file is a no-op —
+  `changed: false`, and the file is not created (real sysctl.py never sets
+  `write_file` there).
+- `known_hosts`: the result always carries a `diff` dict (compute_diff's
+  before/after with `/dev/null` header when the file is missing), and echoes the
+  supplied params (`name`, `key`, `path`, `hash_host` — with the documented
+  defaults), matching real's `results = copy.copy(module.params)`.
+- `git_config`: the `msg` contract — `"setting changed"` on change, `""` on
+  no-op, `"no setting to unset"` for an absent no-op.
+
+Platform-availability divergences (`service`/`apt`/`package`/`seboolean`/
+`htpasswd` cannot run under real ansible on the macOS audit host) are out of the
+localhost audit contract and belong to the container e2e suite; the cases files
+document this.
+
 - **Fuzz**: the Jinja/template evaluator joined the inventory/playbook/vault
   never-panic mutation fuzzers (`src/template.rs` `fuzz_tests`).
 
