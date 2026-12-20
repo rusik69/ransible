@@ -25,6 +25,19 @@ automation runner in Rust. Goal: run existing Ansible inventories/playbooks/role
   (return-key sets; error wording; check-mode shapes; second-run idempotence). Need `ansible-playbook`.
 - `make security` cargo-audit + cargo-deny.
 
+## Releases
+- A release is triggered by pushing an annotated `v*` tag; `.github/workflows/release.yml`
+  builds Linux (glibc/musl, x86_64/aarch64), macOS (x86_64/aarch64), Windows (x86_64/aarch64),
+  writes `SHA256SUMS` + build provenance and publishes the GitHub Release.
+- From the `omp` container (SSH key already authorized for `git@github.com:rusik69/ransible.git`):
+  1. `git pull --ff-only`; bump `version` in `Cargo.toml` (and `Cargo.lock` if needed),
+     update `COMPATIBILITY.md`/release notes.
+  2. `make check` (and `make check-targets`); optionally `make release`.
+  3. `git commit -am "Release vX.Y.Z"`; `git tag -a vX.Y.Z -m "Release vX.Y.Z"`;
+     `git push origin main vX.Y.Z`.
+- No `gh` CLI or GitHub token is needed for container releases; SSH push access + tag push
+  suffices. When bumping the version, keep the Dockerfile/CI version references in sync if any.
+
 ## Probe fixtures (differential tests without containers)
 `tests/fixtures/probe/NAME.yml` (+ optional `NAME.args`, e.g. `--check`) are run through real `ansible-playbook`
 by `tests/tools/freeze.sh NAME` which writes `NAME.expected`; `probe_fixtures_match_ansible` replays them with ransible and
