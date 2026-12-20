@@ -345,6 +345,9 @@ roughly the recommended execution order. Each item is one PR-sized batch.
     at 1/50/500 hosts.
 93. Benchmark harness in CI: `tests/bench/bench.sh` extended to 1/50/500 hosts
     with a regression guard (fail when ransible slows >X% vs the recorded baseline).
+    **done**: multi-host arg (`"1 50 500"`), tasks-file arg,
+    `BENCH_RANSIBLE_ONLY`, `BENCH_BASELINE` file + `BENCH_MAX_REGRESSION_PCT`
+    guard (records missing entries, exits 1 on >PCT slowdown), `make bench`.
 94. Fact-gathering parallelism: `gather_facts.parallel` is a documented no-op;
     implement bounded parallel fact collection per host and measure.
 95. Memory/profile audit: `cargo flamegraph`/`dhat` on a 500-host play; find the

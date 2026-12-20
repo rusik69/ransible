@@ -74,6 +74,10 @@ checkaudit: build
 idemaudit: build
 	python3 tests/tools/idemaudit.py
 
+# Wall-clock comparison vs ansible-playbook (tests/bench/bench.sh HOSTS="1 50 500")
+bench: release
+	tests/bench/bench.sh target/release/ransible $${HOSTS:-1}
+
 # Smoke-test the embedded web UI in jsdom (needs node + `npm install` in tests/ui)
 ui-smoke: build
 	@d=$$(mktemp -d); mkdir -p $$d/proj; printf -- '- hosts: all\n  gather_facts: no\n  tasks:\n    - debug: msg=hi\n' > $$d/proj/site.yml; echo smoke-pass-123 > $$d/pw; \

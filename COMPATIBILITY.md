@@ -616,3 +616,104 @@ caching and the remaining `gather_subset` semantics.
   `gather_subset` filter.
 - `discovered_interpreter_python` remains the one documented key-set divergence
   (ansible's interpreter-discovery artifact; ransible does not implement it).
+
+
+## Round 6c: validation, filters, strategies, output/CLI, retries (2026-12-20)
+
+Continuation of the round-6 plan (items 19-21, 32, 36, 42, 48, 60-61, 68-72,
+75-76, 80, 93).
+
+### Argument validation (`src/modules/mod.rs`, `tests/tools/genspec.py`)
+
+- Validation order matches real: required arguments -> choices/types -> unsupported
+  parameters (previously unsupported-params was reported first).
+- Runtime `argument_spec` reconciliation: canonical option names/aliases come from
+  each module's runtime spec (`apt` reports `package` with aliases `pkg`/`name`),
+  and internal args (`_diff_peek`, `_original_basename`) are per-module instead of
+  the previous "has a mode option" heuristic.
+- `uri`/`assemble` failures use the `ansible.legacy.` action label like real.
+- `copy`/`template`/`unarchive` action-plugin pre-checks run before module arg
+  validation (`src (or content) is required`, `src and dest are required`, `src and
+  content are mutually exclusive`, `can not use content with a dir as dest`).
+- Bool/int/float type validation with Ansible's wording (the bool message's valid
+  list order is nondeterministic in real Python, so that tail is canonicalised).
+
+### Filters and lookups (`src/filters3.rs`, `src/lookup.rs`, probe `filters_utils`)
+
+- `ansible.utils`: `get_path`, `index_of`, `keep_keys`, `remove_keys`,
+  `replace_keys`, `consolidate`, `usable_range`, `network_in_usable`.
+- `community.general`: `dict_kv`, `from_ini`, `to_ini`, `counter`,
+  `unicode_normalize` (unicode-normalization crate), `to_time_unit` and the
+  `to_seconds`/`to_milliseconds`/`to_minutes`/`to_hours`/`to_days`/`to_weeks`/
+  `to_months`/`to_years` family, `random_mac` (seeded via `PyRandom`).
+- Lookup `community.general.filetree` (walk, `exclude` regex, symlinks, state/src,
+  mode/owner/group/size/mtime/ctime) — probe `filetree`.
+- Open: `ansible.utils.validate`, `to_prettytable`, `hashids_*`;
+  `dig`/`random_pet`/`passwordstore`/`keyring`/`merge_variables`/`dependent`.
+
+### Engine / strategies / retries
+
+- Strategy plugins: `linear`, `free`, `host_pinned` (forks-bounded), `debug`
+  (non-interactive = linear); unknown strategy errors `Invalid play strategy
+  specified: X` at play start (exit 1, after the PLAY banner). free/host_pinned
+  defer the TASK banner to the first displayed result (single banner for a task
+  shared by hosts) — probe `strategies`.
+- `retries`/`until`: `retries: N` is N retries after the initial run (total N+1
+  attempts); `until` without `retries` defaults to 4 attempts; retry line
+  `FAILED - RETRYING: [host]: task (N retries left).` plus
+  `Result was: <pretty json>` when verbose (`verbosity > 2` or
+  `_ansible_verbose_always`, unless `_ansible_verbose_override`); callback result
+  gains `attempts`/`retries`; final failed registered result has
+  `attempts = total - 1` like real.
+- `debug` results carry `_ansible_verbose_always` (stripped from registered
+  top-level/loop results and callback JSON where real strips it); debug failures
+  print cleaned pretty results, while task-args template/lookup failures stay
+  compact.
+- `command`: shell-builtin names are executed through `env` so `command: exit 3`
+  fails with real's "Error executing command" rc=2 instead of running the shell
+  builtin; rc-127 failures keep the argv `cmd` list.
+- Handlers: `listen` topics + named notify verified identical (probe
+  `handlers_listen`).
+
+### Output, CLI and exit codes
+
+- `display_ok_hosts` / `display_skipped_hosts` (`[defaults]` + env) suppress ok or
+  skipped result lines and make the TASK banner lazy exactly like real's
+  `_task_start`; `[defaults] callback_result_format` + `ANSIBLE_CALLBACK_RESULT_FORMAT`
+  select yaml output; unknown `stdout_callback` errors `Could not load 'x' callback
+  plugin.` (exit 1).
+- `show_custom_stats` + `set_stats`: per-host (`_run` vs host) aggregation, deep
+  dict merge, `+` for numbers/strings/lists, `aggregate: false` overwrite,
+  mismatch ignored; `CUSTOM STATS:` block rendered like real's
+  `v2_playbook_on_stats`.
+- Exit codes: 1 generic error (missing playbook/invalid strategy), 2 host
+  failures, 4 YAML/play-structure/unknown-module parser errors; top-level errors
+  use `[ERROR]:` like ansible-core 2.22. Missing/failed inventory warns
+  (`Unable to parse ...`, `No inventory was parsed ...`, `provided hosts list is
+  empty ...`) and continues with implicit localhost, which no longer matches
+  `all`. Integration test `playbook_exit_codes_and_parse_errors`.
+- Ad-hoc CLI (`ansible` argv0): default `minimal` output, `-o/--one-line` ->
+  `oneline`, `--list-hosts`, `-B/--background` + `-P/--poll`, `-t/--tree` (TreeSink
+  writes per-host JSON via `_dump_results` rules), ransible's own `--output json`
+  is long-only now (server job runner updated).
+- Connections: any connection plugin outside
+  local/ssh/smart/docker/podman/nerdctl/kubectl/lxc/lxd/chroot/buildah (including
+  `winrm`, `psrp`, `paramiko_ssh`, unknown names) fails loudly
+  `unsupported connection plugin 'x'` instead of falling back to ssh.
+
+### Benchmarks
+
+- `tests/bench/bench.sh` accepts a host list (e.g. `"1 50 500"`), a tasks file,
+  `BENCH_RANSIBLE_ONLY`, and `BENCH_BASELINE` + `BENCH_MAX_REGRESSION_PCT` for a
+  regression guard; `make bench` wraps it.
+
+### Documented divergences (not chased)
+
+- Real 2.22 prints `[ERROR]: Task failed: ...` + `Origin:` source excerpts for
+  every failed task; ransible does not track per-node YAML positions for task
+  failures, so those blocks are absent.
+- `command`/`shell` result `start`/`end` timestamps are UTC in ransible (real uses
+  local time).
+- `-o` on adhoc does not emit real's deprecation warnings; community.general
+  callbacks (`unixy`/`selective`/`actionable`/`counter_enabled`) remain
+  unimplemented.
