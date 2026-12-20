@@ -280,6 +280,10 @@ roughly the recommended execution order. Each item is one PR-sized batch.
     missing; golden terminal tests with `ANSIBLE_STDOUT_CALLBACK=dense`.
 74. Callback `unixy` + `selective` + `actionable` + `counter_enabled` completeness
     vs real; `profile_tasks`/`timer` already wired — verify their output goldens.
+    **done**: unknown `ANSIBLE_STDOUT_CALLBACK` / `stdout_callback` errors
+    `Could not load 'x' callback plugin.` (exit 1) instead of silently falling
+    back to default; known styles default/minimal/oneline/null/json/yaml.
+    **open**: community.general unixy/selective/actionable/counter_enabled.
 75. ~~`result_format=yaml`~~ — **done**: `ANSIBLE_CALLBACK_RESULT_FORMAT` + `[defaults]
     callback_result_format` config; yaml output verified identical to real for
     ok/changed/skipped/failed/debug results.

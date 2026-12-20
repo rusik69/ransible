@@ -1378,6 +1378,22 @@ fn run() -> Result<i32> {
                     }
                 })
                 .unwrap_or_else(|| PathBuf::from("."));
+            // unknown ANSIBLE_STDOUT_CALLBACK / stdout_callback: real errors
+            // `Could not load 'x' callback plugin.` (exit 1) instead of falling back
+            let cb = std::env::var("ANSIBLE_STDOUT_CALLBACK")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .or_else(|| config::get().stdout_callback.clone())
+                .unwrap_or_default();
+            if !cb.is_empty() {
+                let short = cb.rsplit('.').next().unwrap_or("");
+                if !matches!(
+                    short,
+                    "default" | "minimal" | "oneline" | "null" | "json" | "yaml"
+                ) {
+                    return Err(anyhow!("Could not load '{cb}' callback plugin."));
+                }
+            }
             let mut runner = build_runner(&common, &dir, None)?;
             runner.opts.tags = tags
                 .iter()
