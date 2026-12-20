@@ -1,0 +1,10 @@
+- name: SELinux fact parity
+  hosts: all
+  gather_facts: true
+  tasks:
+    - copy:
+        dest: /tmp/selinux-facts
+        content: |
+          selinux={{ ansible_facts.selinux | default('ABSENT') | to_json }}
+          selinux_python_present={{ ansible_facts.selinux_python_present | default('ABSENT') }}
+          apparmor={{ ansible_facts.apparmor | default('ABSENT') | to_json }}
