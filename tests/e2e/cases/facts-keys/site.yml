@@ -26,3 +26,19 @@
           virtualization_type={{ ansible_facts.virtualization_type | default('n/a') }}
           virtualization_role={{ ansible_facts.virtualization_role | default('n/a') }}
           env_keys={{ (ansible_facts.env | default({})).keys() | sort | join(',') }}
+          # hardware fact value parity (items 50-51): stable shapes only — device
+          # and mount names/counts, memory and processor totals. Volatile values
+          # (UUIDs, addresses, per-run sizes) are excluded. Network fact parity is
+          # covered by the net-facts case (which installs iproute2 itself).
+          devices_count={{ ansible_facts.devices | length }}
+          devices_keys={{ ansible_facts.devices.keys() | sort | join(',') }}
+          mounts_count={{ ansible_facts.mounts | length }}
+          mounts_fstypes={{ ansible_facts.mounts | map(attribute='fstype') | sort | unique | join(',') }}
+          memory_total_gt_0={{ ansible_facts.memory_mb.real.total > 0 }}
+          memory_nocache_keys={{ ansible_facts.memory_mb.nocache.keys() | sort | join(',') }}
+          memory_swap_keys={{ ansible_facts.memory_mb.swap.keys() | sort | join(',') }}
+          processor_count_gt_0={{ ansible_facts.processor_count > 0 }}
+          processor_cores_gt_0={{ ansible_facts.processor_cores > 0 }}
+          processor_vcpus_eq_nproc={{ ansible_facts.processor_vcpus == ansible_facts.processor_nproc }}
+          lvm_defined={{ ansible_facts.lvm is defined }}
+          dmi_product_name_defined={{ ansible_facts.product_name is defined }}
