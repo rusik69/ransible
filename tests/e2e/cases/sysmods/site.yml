@@ -1,0 +1,77 @@
+- name: crypttab, rhel_facts and pids parity
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    # real ansible's pids module requires psutil on the target (pinned in
+    # Dockerfile.debian-full); ransible is native
+    - apt: {name: [python3-psutil], state: present, update_cache: true}
+      ignore_errors: true
+
+    # --- crypttab (community.general) ---
+    - community.general.crypttab: {name: probe1, backing_device: /dev/sdb1, password: /root/key, opts: "discard,foo=bar", path: /tmp/sysmods-crypttab, state: present}
+      register: ct1
+    - community.general.crypttab: {name: probe1, backing_device: /dev/sdb1, password: /root/key, opts: "discard,foo=bar", path: /tmp/sysmods-crypttab, state: present}
+      register: ct2
+    - community.general.crypttab: {name: probe1, state: opts_present, opts: "discard,bar=baz", path: /tmp/sysmods-crypttab}
+      register: ct3
+    - community.general.crypttab: {name: probe1, state: opts_absent, opts: "foo", path: /tmp/sysmods-crypttab}
+      register: ct4
+    - community.general.crypttab: {name: "/dev/mapper/probe2", backing_device: UUID=abc, password: "-", opts: "luks", path: /tmp/sysmods-crypttab, state: present}
+      register: ct5
+    - community.general.crypttab: {name: probe1, state: absent, path: /tmp/sysmods-crypttab}
+      register: ct6
+    - community.general.crypttab: {name: probe1, state: absent, path: /tmp/sysmods-crypttab}
+      register: ct7
+    - community.general.crypttab: {name: probe1, path: /tmp/sysmods-cterr, state: present}
+      ignore_errors: true
+      register: cte
+
+    # --- rhel_facts (ansible.posix) ---
+    - copy: {content: "", dest: /run/ostree-booted}
+    - ansible.posix.rhel_facts:
+      register: rf1
+    - file: {path: /run/ostree-booted, state: absent}
+    - ansible.posix.rhel_facts:
+      register: rf2
+
+    # --- pids (community.general) ---
+    - shell: "nohup sleep 300 >/dev/null 2>&1 &"
+    - community.general.pids: {name: sleep}
+      register: p1
+    - community.general.pids: {name: SLEEP}
+      register: p2
+    - community.general.pids: {pattern: "sleep 300"}
+      register: p3
+    - community.general.pids: {pattern: "sleep 300", ignore_case: true}
+      register: p4
+    - community.general.pids: {pattern: "no-such-process-xyz"}
+      register: p5
+    - community.general.pids: {}
+      ignore_errors: true
+      register: pe1
+    - community.general.pids: {name: x, pattern: y}
+      ignore_errors: true
+      register: pe2
+
+    - copy:
+        dest: /tmp/sysmods-results
+        content: |
+          ct1={{ ct1.changed }}/{{ ct1.msg }}
+          ct2={{ ct2.changed }}/{{ ct2.msg }}
+          ct3={{ ct3.changed }}/{{ ct3.msg }}
+          ct4={{ ct4.changed }}/{{ ct4.msg }}
+          ct5={{ ct5.changed }}/{{ ct5.msg }}
+          ct6={{ ct6.changed }}/{{ ct6.msg }}
+          ct7={{ ct7.changed }}/{{ ct7.msg }}
+          cte={{ cte.changed }}/{{ cte.msg }}
+          rf1={{ rf1.changed }}/{{ rf1.ansible_facts.pkg_mgr | default('none') }}
+          rf2={{ rf2.changed }}/{{ rf2.ansible_facts.pkg_mgr | default('none') }}
+          p1={{ p1.pids | length > 0 }}/{{ p1.changed }}
+          p2={{ p2.pids | length > 0 }}
+          p3={{ p3.pids | length > 0 }}
+          p4={{ p4.pids | length > 0 }}
+          p5={{ p5.pids | length }}
+          pe1={{ pe1.msg }}
+          pe2={{ pe2.msg }}
+    - shell: "pkill -f 'sleep 300' || true"

@@ -41,6 +41,9 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "modprobe" => modprobe(a, ctx),
         "selinux" => selinux(a, ctx),
         "git_config" => git_config(a, ctx),
+        "crypttab" => crypttab(a, ctx),
+        "pids" => pids(a, ctx),
+        "rhel_facts" => rhel_facts(a, ctx),
         other => Err(anyhow!("unsupported module '{other}'")),
     }
 }
@@ -62,17 +65,23 @@ fn ok_or_fail(o: crate::conn::Output, what: &str) -> Option<Res> {
 }
 
 mod archive;
+mod crypttab;
 mod ini;
 mod langpkg;
+mod pids;
 mod sysmisc;
 mod system;
 
 #[allow(unused_imports)]
 use archive::*;
 #[allow(unused_imports)]
+use crypttab::*;
+#[allow(unused_imports)]
 use ini::*;
 #[allow(unused_imports)]
 use langpkg::*;
+#[allow(unused_imports)]
+use pids::*;
 #[allow(unused_imports)]
 use sysmisc::*;
 #[allow(unused_imports)]

@@ -23,6 +23,7 @@ pub const SUPPORTED: &[&str] = &[
     "copy",
     "cron",
     "cronvar",
+    "crypttab",
     "deb822_repository",
     "debconf",
     "debug",
@@ -82,6 +83,7 @@ pub const SUPPORTED: &[&str] = &[
     "pacman",
     "parted",
     "patch",
+    "pids",
     "dpkg_selections",
     "subversion",
     "sysvinit",
@@ -96,6 +98,7 @@ pub const SUPPORTED: &[&str] = &[
     "raw",
     "reboot",
     "replace",
+    "rhel_facts",
     "rpm_key",
     "script",
     "seboolean",
@@ -177,6 +180,7 @@ pub const DOCS: &[(&str, &str)] = &[
     ("copy", "Copy files to remote locations"),
     ("cron", "Manage cron.d and crontab entries"),
     ("cronvar", "Manage variables in crontabs"),
+    ("crypttab", "Encrypted Linux block devices"),
     (
         "deb822_repository",
         "Add and remove deb822 formatted repositories",
@@ -256,6 +260,10 @@ pub const DOCS: &[(&str, &str)] = &[
     ("pacman", "Manage packages with pacman"),
     ("parted", "Configure block device partitions"),
     ("patch", "Apply patch files using the GNU patch tool"),
+    (
+        "pids",
+        "Retrieves process IDs list if the process is running otherwise return empty list",
+    ),
     ("dpkg_selections", "Dpkg package selection selections"),
     ("subversion", "Deploy a subversion repository"),
     ("sysvinit", "Manage SysV services"),
@@ -287,6 +295,10 @@ pub const DOCS: &[(&str, &str)] = &[
     (
         "replace",
         "Replace all instances of a particular string in a file using a back-referenced regular expression",
+    ),
+    (
+        "rhel_facts",
+        "Facts module to set or override RHEL specific facts",
     ),
     ("rpm_key", "Adds or removes a gpg key from the rpm db"),
     (

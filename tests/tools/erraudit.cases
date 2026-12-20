@@ -24,3 +24,7 @@ apt	{name: foo, state: weird}
 apt	{name: foo, bogus: 1}
 git	{repo: "http://x", dest: /x, bogus: 1}
 unarchive	{src: /etc/hosts, dest: /tmp/ransible-erraudit-un, bogus: 1}
+community.general.crypttab	{name: probe1, state: present, path: /tmp/ransible-erraudit-ct}
+community.general.crypttab	{name: probe1, state: bogus, path: /tmp/ransible-erraudit-ct}
+community.general.crypttab	{path: /tmp/ransible-erraudit-ct}
+community.general.crypttab	{name: "bad name", backing_device: /dev/x, state: present, path: /tmp/ransible-erraudit-ct}

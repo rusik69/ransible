@@ -20,3 +20,5 @@ copy	{content: hi, dest: /tmp/ransible-keyaudit-copy}
 lineinfile	{path: /tmp/ransible-keyaudit-line, line: hello, regex: "^hello$", create: true}
 blockinfile	{path: /tmp/ransible-keyaudit-block, block: hi, create: true}
 replace	{path: /etc/hosts, regexp: "^__ransible_nomatch__$", replace: x, backup: false}
+community.general.crypttab	{name: auditct, backing_device: /dev/sda1, path: /tmp/ransible-keyaudit-crypttab, state: present}
+ansible.posix.rhel_facts	

@@ -580,3 +580,17 @@ pub(super) fn git_config(a: &Args, ctx: &Ctx) -> Result<Res> {
     r.insert("msg".into(), "setting changed".into());
     Ok(r)
 }
+
+// ---------- rhel_facts (ansible.posix) ----------
+
+pub(super) fn rhel_facts(_a: &Args, ctx: &Ctx) -> Result<Res> {
+    // ansible.posix.rhel_facts: on rpm-ostree based systems, point the package
+    // module at ansible.posix.rhel_rpm_ostree; otherwise report no facts.
+    let mut f = serde_json::Map::new();
+    if ctx.conn.exec("test -e /run/ostree-booted")?.rc == 0 {
+        f.insert("pkg_mgr".into(), "ansible.posix.rhel_rpm_ostree".into());
+    }
+    let mut r = res(false);
+    r.insert("ansible_facts".into(), Value::Object(f));
+    Ok(r)
+}
