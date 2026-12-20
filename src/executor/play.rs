@@ -355,6 +355,12 @@ impl Runner {
         }
         *self.free_banner.lock().unwrap() = None;
         self.banner("PLAY", &play.name);
+        if let Some(strategy) = &play.strategy_raw {
+            let short = strategy.rsplit('.').next().unwrap_or(strategy);
+            if !matches!(short, "linear" | "free" | "host_pinned" | "debug") {
+                anyhow::bail!("Invalid play strategy specified: {strategy}");
+            }
+        }
         if names.is_empty() {
             self.msg("skipping: no hosts matched");
             return Ok(true);

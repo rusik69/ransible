@@ -426,9 +426,19 @@ fn build_runner(c: &Common, dir: &Path) -> Result<executor::Runner> {
         match cfg.inventory.as_ref() {
             Some(i) => inventory::Inventory::load(i)?,
             None if default.exists() => inventory::Inventory::load("/etc/ansible/hosts")?,
-            None => inventory::Inventory::empty_localhost(),
+            None => {
+                eprintln!(
+                    "[WARNING]: No inventory was parsed, only implicit localhost is available"
+                );
+                inventory::Inventory::empty_localhost()
+            }
         }
     };
+    if inv.hosts.is_empty() {
+        eprintln!(
+            "[WARNING]: provided hosts list is empty, only localhost is available. Note that the implicit localhost does not match 'all'"
+        );
+    }
     // CLI connection overrides go into "all" group vars (lowest) -> use extra to keep simple
     let abs = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     if abs(dir) != abs(&inv.base_dir) {
@@ -1330,6 +1340,19 @@ fn run() -> Result<i32> {
             if pbs.is_empty() {
                 return Err(anyhow!("no playbook given"));
             }
+            // real ansible checks that every playbook exists/is a file before
+            // building the inventory or loading it
+            for pb in &pbs {
+                if !pb.exists() {
+                    return Err(anyhow!("the playbook: {} could not be found", pb.display()));
+                }
+                if !pb.is_file() && !is_fifo(pb) {
+                    return Err(anyhow!(
+                        "the playbook: {} does not appear to be a file",
+                        pb.display()
+                    ));
+                }
+            }
             let dir = pbs[0]
                 .parent()
                 .map(|p| {
@@ -1347,12 +1370,19 @@ fn run() -> Result<i32> {
             runner.opts.start_at_task = start_at_task;
             let mut plays = vec![];
             for pb in &pbs {
-                plays.extend(playbook::load_playbook(pb)?);
+                match playbook::load_playbook(pb) {
+                    Ok(p) => plays.extend(p),
+                    Err(e) => {
+                        // parser errors exit 4, like ansible (AnsibleParserError)
+                        eprintln!("[ERROR]: {e:#}");
+                        return Ok(4);
+                    }
+                }
             }
             if syntax_check {
                 let errs = playbook::syntax_errors(&plays);
                 if let Some(e) = errs.first() {
-                    eprintln!("ERROR! {e}");
+                    eprintln!("[ERROR]: {e}");
                     return Ok(4);
                 }
                 println!("\nplaybook: {}", pbs[0].display());
@@ -1360,10 +1390,13 @@ fn run() -> Result<i32> {
             }
             // like Ansible, a task naming a module that cannot exist in ansible.builtin aborts
             // before anything runs (other collections may be provided by the user's environment)
-            if let Some(e) = playbook::syntax_errors(&plays)
-                .into_iter()
-                .find(|e| e.contains("'ansible.builtin.") || e.contains("'ansible.legacy."))
-            {
+            if let Some(e) = playbook::syntax_errors(&plays).into_iter().find(|e| {
+                e.contains("'ansible.")
+                    || e.split('\'')
+                        .nth(1)
+                        .map(|n| !n.contains('.'))
+                        .unwrap_or(false)
+            }) {
                 eprintln!("[ERROR]: {e}");
                 return Ok(4);
             }
@@ -1557,11 +1590,27 @@ fn dispatch_args() -> Vec<String> {
     args
 }
 
+/// playbook may be a FIFO (ansible-playbook accepts named pipes)
+fn is_fifo(p: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::metadata(p)
+            .map(|m| m.file_type().is_fifo())
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = p;
+        false
+    }
+}
+
 fn main() {
     match run() {
         Ok(code) => std::process::exit(code),
         Err(e) => {
-            eprintln!("ERROR! {e:#}");
+            eprintln!("[ERROR]: {e:#}");
             std::process::exit(1);
         }
     }

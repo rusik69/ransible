@@ -818,6 +818,81 @@ fn galaxy_scaffold_list_remove_and_collection_build() {
 }
 
 #[test]
+fn playbook_exit_codes_and_parse_errors() {
+    let dir = std::env::temp_dir().join(format!("ransible-exit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let inv = dir.join("inv.ini");
+    std::fs::write(&inv, "[all]\nlocalhost ansible_connection=local\n").unwrap();
+    let inv = inv.to_str().unwrap().to_string();
+    let write = |name: &str, body: &str| -> String {
+        let p = dir.join(name);
+        std::fs::write(&p, body).unwrap();
+        p.to_str().unwrap().to_string()
+    };
+    let run2 = |args: &[&str]| -> (String, i32) {
+        let o = Command::new(env!("CARGO_BIN_EXE_ransible"))
+            .args(args)
+            .env("NO_COLOR", "1")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .output()
+            .unwrap();
+        let mut s = String::from_utf8_lossy(&o.stdout).into_owned();
+        s.push_str(&String::from_utf8_lossy(&o.stderr));
+        (s, o.status.code().unwrap_or(-1))
+    };
+
+    // missing playbook -> 1 (generic error, not a parser error)
+    let (_, rc) = run2(&["playbook", dir.join("missing.yml").to_str().unwrap()]);
+    assert_eq!(rc, 1);
+
+    // YAML syntax error and non-list playbook -> 4 (AnsibleParserError)
+    let bad = write("bad.yml", "not: [valid");
+    let (o, rc) = run2(&["playbook", "-i", &inv, &bad]);
+    assert_eq!(rc, 4, "{o}");
+    let notplays = write("notplays.yml", "foo: bar\n");
+    let (_, rc) = run2(&["playbook", "-i", &inv, &notplays]);
+    assert_eq!(rc, 4);
+
+    // unknown module aborts before any host runs -> 4
+    let bogus = write(
+        "bogus.yml",
+        "- hosts: localhost\n  gather_facts: false\n  tasks:\n    - nosuchmod:\n",
+    );
+    let (o, rc) = run2(&["playbook", "-i", &inv, &bogus]);
+    assert_eq!(rc, 4, "{o}");
+    assert!(
+        o.contains("couldn't resolve module/action 'nosuchmod'"),
+        "{o}"
+    );
+
+    // invalid strategy is an AnsibleError at play start -> 1
+    let strat = write(
+        "strat.yml",
+        "- hosts: localhost\n  gather_facts: false\n  strategy: bogus\n  tasks:\n    - debug: msg=x\n",
+    );
+    let (o, rc) = run2(&["playbook", "-i", &inv, &strat]);
+    assert_eq!(rc, 1, "{o}");
+    assert!(o.contains("Invalid play strategy specified: bogus"), "{o}");
+
+    // missing inventory warns and falls back to implicit localhost -> 0
+    let ok = write(
+        "ok.yml",
+        "- hosts: localhost\n  gather_facts: false\n  tasks:\n    - debug: msg=hi\n",
+    );
+    let (o, rc) = run2(&[
+        "playbook",
+        "-i",
+        dir.join("noinv.ini").to_str().unwrap(),
+        &ok,
+    ]);
+    assert_eq!(rc, 0, "{o}");
+    assert!(
+        o.contains("Unable to parse") && o.contains("implicit localhost"),
+        "{o}"
+    );
+}
+
+#[test]
 fn doc_config_syntax_check_and_pull() {
     let (out, rc) = run(&["doc", "-l"], "/tmp/ransible-it-doc");
     assert_eq!(rc, 0);

@@ -130,6 +130,9 @@ pub struct Play {
     pub strategy_free: bool,
     /// `strategy: host_pinned` — like free, but at most `forks` hosts run at once.
     pub strategy_pinned: bool,
+    /// raw `strategy:` value (validated when the play starts, like real ansible's
+    /// `Invalid play strategy specified` AnsibleError -> exit 1)
+    pub strategy_raw: Option<String>,
     /// play-level `vars_prompt` entries (list of maps with name/prompt/private/
     /// confirm/encrypt/salt_size/salt/default/unsafe keys)
     pub vars_prompt: Vec<Value>,
@@ -707,13 +710,10 @@ fn parse_play(m: &Map<String, Value>, dir: &Path) -> Result<Play> {
     p.strategy_free = m.get("strategy").and_then(|s| s.as_str()) == Some("free");
     if let Some(strategy) = m.get("strategy").and_then(|s| s.as_str()) {
         let short = strategy.rsplit('.').next().unwrap_or(strategy);
-        match short {
-            "linear" | "free" | "host_pinned" | "debug" => {}
-            _ => anyhow::bail!("Invalid play strategy specified: {strategy}"),
-        }
         if short == "host_pinned" {
             p.strategy_pinned = true;
         }
+        p.strategy_raw = Some(strategy.to_string());
     }
     for r in as_list(m.get("roles")) {
         let mut rr = RoleRef::default();

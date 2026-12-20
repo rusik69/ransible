@@ -624,8 +624,212 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
             crate::secrets::register_secret(&pw);
             Ok(vec![Value::String(pw)])
         }
+        "filetree" => filetree_lookup(args, kw, cx),
         other => Err(format!("unsupported lookup plugin '{other}'")),
     }
+}
+
+/// `community.general.filetree`: recursively list files/directories under each term path,
+/// with an item dict per entry (root, path, state, src for files/links, mode, owner, ...).
+fn filetree_lookup(args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Result<Terms, String> {
+    let exclude = match kw.get("exclude").map(vstr) {
+        Some(pat) if !pat.is_empty() => Some(
+            regex::Regex::new(&pat)
+                .map_err(|e| format!("Invalid exclude regular expression {pat:?}: {e}"))?,
+        ),
+        _ => None,
+    };
+    struct Ctx2 {
+        exclude: Option<regex::Regex>,
+        owner_cache: std::collections::HashMap<u32, Value>,
+        group_cache: std::collections::HashMap<u32, Value>,
+        ret: Vec<Value>,
+    }
+    fn id_name(cmd: &str, id: u32) -> Option<String> {
+        let out = std::process::Command::new("id")
+            .arg(cmd)
+            .arg(id.to_string())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!s.is_empty()).then_some(s)
+    }
+    fn owner_of(st: &mut Ctx2, id: u32) -> Value {
+        if let Some(v) = st.owner_cache.get(&id) {
+            return v.clone();
+        }
+        let v = id_name("-nu", id)
+            .map(Value::String)
+            .unwrap_or_else(|| Value::from(id));
+        st.owner_cache.insert(id, v.clone());
+        v
+    }
+    fn group_of(st: &mut Ctx2, id: u32) -> Value {
+        if let Some(v) = st.group_cache.get(&id) {
+            return v.clone();
+        }
+        let v = id_name("-ng", id)
+            .map(Value::String)
+            .unwrap_or_else(|| Value::from(id));
+        st.group_cache.insert(id, v.clone());
+        v
+    }
+    fn props(st: &mut Ctx2, root: &Path, relpath: &str) -> Option<Value> {
+        let abspath = root.join(relpath);
+        let meta = std::fs::symlink_metadata(&abspath).ok()?;
+        let ft = meta.file_type();
+        let mut m = Map::new();
+        m.insert(
+            "root".into(),
+            Value::String(root.to_string_lossy().into_owned()),
+        );
+        m.insert("path".into(), Value::String(relpath.to_string()));
+        if ft.is_symlink() {
+            m.insert("state".into(), Value::String("link".into()));
+            let target = std::fs::read_link(&abspath).ok()?;
+            m.insert(
+                "src".into(),
+                Value::String(target.to_string_lossy().into_owned()),
+            );
+        } else if ft.is_dir() {
+            m.insert("state".into(), Value::String("directory".into()));
+        } else if ft.is_file() {
+            m.insert("state".into(), Value::String("file".into()));
+            m.insert(
+                "src".into(),
+                Value::String(abspath.to_string_lossy().into_owned()),
+            );
+        } else {
+            return None;
+        }
+        #[cfg(unix)]
+        let (uid, gid, mode, size, mtime, ctime) = {
+            use std::os::unix::fs::MetadataExt;
+            (
+                meta.uid(),
+                meta.gid(),
+                meta.mode() & 0o7777,
+                meta.size(),
+                meta.mtime() as f64 + meta.mtime_nsec() as f64 / 1e9,
+                meta.ctime() as f64 + meta.ctime_nsec() as f64 / 1e9,
+            )
+        };
+        #[cfg(not(unix))]
+        let (uid, gid, mode, size, mtime, ctime) = (0u32, 0u32, 0o644u32, meta.len(), 0f64, 0f64);
+        m.insert("uid".into(), Value::from(uid));
+        m.insert("gid".into(), Value::from(gid));
+        m.insert("owner".into(), owner_of(st, uid));
+        m.insert("group".into(), group_of(st, gid));
+        m.insert("mode".into(), Value::String(format!("0{mode:03o}")));
+        m.insert("size".into(), Value::from(size));
+        m.insert("mtime".into(), Value::from(mtime));
+        m.insert("ctime".into(), Value::from(ctime));
+        Some(Value::Object(m))
+    }
+    fn walk(st: &mut Ctx2, base: &Path, cur: &Path) {
+        let Ok(rd) = std::fs::read_dir(cur) else {
+            return;
+        };
+        let mut dirs: Vec<(String, bool)> = vec![];
+        let mut files: Vec<String> = vec![];
+        // readdir order (matching Python's os.walk / os.scandir)
+        for ent in rd.flatten() {
+            let name = ent.file_name().to_string_lossy().into_owned();
+            if let Some(re) = &st.exclude
+                && re.find(&name).map(|m| m.start() == 0).unwrap_or(false)
+            {
+                continue;
+            }
+            let Ok(ft) = ent.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                // follow to classify (os.walk lists symlinked dirs in dirs but does not descend)
+                if ent.metadata().map(|m| m.is_dir()).unwrap_or(false) {
+                    dirs.push((name, true));
+                } else {
+                    files.push(name);
+                }
+            } else if ft.is_dir() {
+                dirs.push((name, false));
+            } else {
+                files.push(name);
+            }
+        }
+        for (name, _) in &dirs {
+            let rel = cur.join(name);
+            let relpath = rel
+                .strip_prefix(base)
+                .map(|p| p.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
+                .unwrap_or_else(|_| name.clone());
+            if !st
+                .ret
+                .iter()
+                .any(|e| e.get("path") == Some(&Value::String(relpath.clone())))
+                && let Some(p) = props(st, base, &relpath)
+            {
+                st.ret.push(p);
+            }
+        }
+        for name in &files {
+            let rel = cur.join(name);
+            let relpath = rel
+                .strip_prefix(base)
+                .map(|p| p.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"))
+                .unwrap_or_else(|_| name.clone());
+            if !st
+                .ret
+                .iter()
+                .any(|e| e.get("path") == Some(&Value::String(relpath.clone())))
+                && let Some(p) = props(st, base, &relpath)
+            {
+                st.ret.push(p);
+            }
+        }
+        for (name, is_link) in &dirs {
+            if *is_link {
+                continue;
+            }
+            walk(st, base, &cur.join(name));
+        }
+    }
+    let mut st = Ctx2 {
+        exclude,
+        owner_cache: Default::default(),
+        group_cache: Default::default(),
+        ret: vec![],
+    };
+    for term in args {
+        if matches!(term, Value::Array(_) | Value::Object(_) | Value::Null) {
+            return Err(format!(
+                "Lookup plugin filetree expects string terms, got {}",
+                term
+            ));
+        }
+        let raw = vstr(term);
+        let trimmed = raw.trim_end_matches('/');
+        let root: PathBuf = if Path::new(trimmed).is_absolute() || trimmed.starts_with("~/") {
+            match (trimmed.strip_prefix("~/"), std::env::var("HOME")) {
+                (Some(rest), Ok(h)) => Path::new(&h).join(rest),
+                _ => PathBuf::from(trimmed),
+            }
+        } else {
+            let mut found = None;
+            for base in search_dirs(cx.vars, &["files"]) {
+                let c = base.join(trimmed);
+                if c.exists() {
+                    found = Some(c);
+                    break;
+                }
+            }
+            found.unwrap_or_else(|| PathBuf::from(trimmed))
+        };
+        walk(&mut st, &root, &root);
+    }
+    Ok(st.ret)
 }
 
 /// `lookup()` semantics: list of terms; strings are comma-joined unless `wantlist`, otherwise a list.

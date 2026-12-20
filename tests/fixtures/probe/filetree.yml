@@ -1,0 +1,13 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "{{ query('community.general.filetree', 'ftree') | map(attribute='path') | list | sort | to_json }}"
+    - debug:
+        msg: "{{ query('community.general.filetree', 'ftree') | map(attribute='state') | list | sort | to_json }}"
+    - debug:
+        msg: "{{ query('community.general.filetree', 'ftree') | selectattr('state', 'equalto', 'file') | map(attribute='mode') | list | to_json }}"
+    - debug:
+        msg: "{{ query('community.general.filetree', 'ftree', exclude='^skip') | map(attribute='path') | list | sort | to_json }}"
+    - debug:
+        msg: "{{ query('community.general.filetree', 'ftree/sub') | map(attribute='path') | list | sort | to_json }}"

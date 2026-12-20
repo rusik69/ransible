@@ -199,7 +199,10 @@ impl Inventory {
                 inv.add_host(h, "ungrouped");
             }
         } else {
-            return Err(anyhow!("inventory '{path}' not found"));
+            // real ansible warns and continues with implicit localhost when an
+            // inventory path cannot be parsed (it does not abort the run)
+            eprintln!("[WARNING]: Unable to parse {path} as an inventory source");
+            eprintln!("[WARNING]: No inventory was parsed, only implicit localhost is available");
         }
         Ok(())
     }
@@ -351,14 +354,11 @@ impl Inventory {
     }
 
     pub fn empty_localhost() -> Inventory {
+        // No parsed inventory: implicit `localhost` is resolved by host-pattern
+        // matching (and does NOT match `all`, like real ansible).
         let mut inv = Inventory::default();
         inv.groups.insert("all".into(), Group::default());
         inv.groups.insert("ungrouped".into(), Group::default());
-        inv.add_host("localhost", "ungrouped");
-        inv.host_vars
-            .entry("localhost".into())
-            .or_default()
-            .insert("ansible_connection".into(), "local".into());
         inv.finalize();
         inv
     }

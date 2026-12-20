@@ -243,6 +243,9 @@ roughly the recommended execution order. Each item is one PR-sized batch.
     random_mac (seeded via PyRandom). **open**: to_prettytable, hashids_*.
 70. `community.general` lookups: `dig`, `random_string`, `random_pet`,
     `passwordstore`, `keyring`, `filetree`, `flattened`, `merge_variables`,
+    `dependent`. **done**: `random_string`, `flattened`, `filetree` (probe
+    `filetree`: walk/exclude/subdir/state/mode). **open**: `dig`, `random_pet`
+    (needs petname lib), `passwordstore`, `keyring`, `merge_variables`,
     `dependent`.
 71. Inventory plugins: `aws_ec2`, `gcp_compute`, `azure_rm`, `docker_containers`,
     `vmware_vm_inventory`, `constructed`/`generator`, `script` (JSON),
@@ -278,6 +281,12 @@ roughly the recommended execution order. Each item is one PR-sized batch.
 80. Exit codes and signal handling: `--step` interrupts, Ctrl-C during a play
     (handler flush semantics), SIGTERM in server jobs, exit code matrix
     (0 ok, 1 failures, 2 parser errors, 3 unreachable, 4 …) vs real.
+    **done**: exit-code matrix verified vs real (0 ok, 1 generic error incl.
+    missing playbook/invalid strategy, 2 host failures, 4 YAML/play-structure/
+    unknown-module parser errors; `[ERROR]:` prefix); missing/failed inventory
+    warns and falls back to implicit localhost (not matching `all`); integration
+    test `playbook_exit_codes_and_parse_errors`. **open**: `--step`, Ctrl-C 99 +
+    handler flush, SIGTERM in server jobs.
 
 ## G. Server / UI (AWX-style) — 81–90
 
