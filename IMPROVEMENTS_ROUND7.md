@@ -351,7 +351,16 @@ means landed earlier and re-verified here.
 88. ~~Shell completions updated for new flags (vault-id forms, server flags).~~
     **done**: clap_complete output includes vault-id / become-flags / server flags.
 89. Callback `dense` and community.general unixy/selective/actionable.
-90. Config dump plugin sections (round 6 item 5) + CLI source annotations (item 6).
+90. ~~Config dump plugin sections (round 6 item 5) + CLI source annotations (item 6).~~
+    **done (baseline)**: `ransible config dump` now renders plugin sections
+    (`BECOME`, `CACHE`, `CALLBACK`, `CLICONF`, `CONNECTION`, `HTTPAPI`,
+    `INVENTORY`, `LOOKUP`, `NETCONF`, `SHELL`, `VARS`) from embedded ansible-core
+    2.22 defaults, supports `-t/--type` (`all`/`base`/plugin type), specific
+    plugin-name filtering, and `--only-changed`. Every printed line matches real
+    `ansible-config dump` for each type (`base`, `become`, `cache`, `callback`,
+    `connection`, `inventory`, `lookup`, `shell`, `vars`); base value-source
+    annotations `(default)` / `(env: ...)` / config path unchanged. Collection
+    plugins installed only at runtime are not dynamically enumerated.
 
 ## H. Modules, server, performance, docs — 91–100
 

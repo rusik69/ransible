@@ -1,4 +1,5 @@
 mod config;
+mod config_plugins;
 mod conn;
 mod events;
 mod executor;
@@ -257,6 +258,14 @@ enum Cmd {
         /// list | dump | view
         #[arg(default_value = "view")]
         action: String,
+        /// Filter dump by plugin type (`all`, `base`, `become`, `cache`, ...)
+        #[arg(short = 't', long = "type", default_value = "all")]
+        ptype: String,
+        /// Only show configurations changed from their defaults
+        #[arg(long = "only-changed", alias = "changed-only")]
+        only_changed: bool,
+        /// Optional specific plugin name to filter
+        args: Vec<String>,
     },
     /// Fetch a playbook repository with git and run it against localhost (`ansible-pull`)
     Pull {
@@ -861,7 +870,12 @@ fn run() -> Result<i32> {
             }
             Ok(rc)
         }
-        Cmd::Config { action } => {
+        Cmd::Config {
+            action,
+            ptype,
+            only_changed,
+            args,
+        } => {
             let cfg = config::get();
             // Value-source annotation parity with `ansible-config dump`: `(default)`,
             // `(env: ANSIBLE_X)` or the config file path when set via ansible.cfg.
@@ -1066,13 +1080,64 @@ fn run() -> Result<i32> {
                     }
                 }
                 "dump" => {
-                    for (n, s, v) in &entries {
-                        if s.is_empty() {
-                            println!("{n} = {v}");
-                        } else {
-                            println!("{n}({s}) = {v}");
+                    let want_plugin_type = !matches!(ptype.as_str(), "all" | "base");
+                    if !want_plugin_type {
+                        for (n, s, v) in &entries {
+                            if only_changed && s == "default" {
+                                continue;
+                            }
+                            if s.is_empty() {
+                                println!("{n} = {v}");
+                            } else {
+                                println!("{n}({s}) = {v}");
+                            }
                         }
                     }
+                    let section_types: Vec<&str> = if ptype == "all" {
+                        vec![]
+                    } else {
+                        vec![ptype.as_str()]
+                    };
+                    let mut any_plugin = false;
+                    for sec in config_plugins::SECTIONS {
+                        if !section_types.is_empty() && !section_types.contains(&sec.cli) {
+                            continue;
+                        }
+                        // GALAXY_SERVERS and empty plugin types print a bare blank section
+                        if sec.plugins.is_empty() {
+                            if ptype == "all" && args.is_empty() {
+                                println!("\n{}:", sec.title);
+                            }
+                            continue;
+                        }
+                        let mut printed_heading = false;
+                        for p in sec.plugins {
+                            if !args.is_empty() && !args.iter().any(|a| a == p.name) {
+                                continue;
+                            }
+                            let opts: Vec<_> = p
+                                .options
+                                .iter()
+                                .filter(|o| !only_changed || o.origin != "default")
+                                .collect();
+                            if only_changed && opts.is_empty() {
+                                continue;
+                            }
+                            if !printed_heading {
+                                if ptype == "all" {
+                                    println!("\n{}:\n{}", sec.title, "=".repeat(sec.title.len()));
+                                }
+                                printed_heading = true;
+                            }
+                            any_plugin = true;
+                            println!("{}:\n{}", p.name, "_".repeat(p.name.len()));
+                            for o in opts {
+                                println!("{}({}) = {}", o.name, o.origin, o.display);
+                            }
+                            println!();
+                        }
+                    }
+                    let _ = any_plugin;
                 }
                 other => {
                     return Err(anyhow!(
