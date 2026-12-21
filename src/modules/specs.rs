@@ -5915,3 +5915,16 @@ pub static SPECS: &[Spec] = &[
         ],
     },
 ];
+
+/// Module options whose runtime argument_spec sets `no_log=True`;
+/// their values are registered as display secrets like ansible-core 2.22.
+pub static NO_LOG_OPTS: &[(&str, &str)] = &[
+    ("copy", "content"),
+    ("get_url", "url_password"),
+    ("subversion", "password"),
+    ("uri", "url_password"),
+    ("user", "password"),
+    ("user", "ssh_key_passphrase"),
+    ("yum_repository", "password"),
+    ("yum_repository", "proxy_password"),
+];

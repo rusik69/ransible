@@ -954,6 +954,522 @@ fn unicode_normalize_str(data: &str, form: &str) -> Result<String, String> {
     }
 }
 
+// ------------------------------------------------------------ hashids
+
+const HASHIDS_ALPHABET: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890";
+const HASHIDS_SEPARATORS: &str = "cfhistuCFHISTU";
+
+struct Hashids {
+    salt: Vec<char>,
+    min_length: usize,
+    alphabet: Vec<char>,
+    separators: Vec<char>,
+    guards: Vec<char>,
+}
+
+fn hashids_reorder(s: &[char], salt: &[char]) -> Vec<char> {
+    let mut out = s.to_vec();
+    if salt.is_empty() {
+        return out;
+    }
+    let mut index = 0usize;
+    let mut integer_sum = 0u32;
+    for i in (1..out.len()).rev() {
+        let integer = salt[index] as u32;
+        integer_sum += integer;
+        let j = ((integer + index as u32 + integer_sum) as usize) % i;
+        out.swap(i, j);
+        index = (index + 1) % salt.len();
+    }
+    out
+}
+
+impl Hashids {
+    fn new(salt: &str, min_length: usize, alphabet: &str) -> Result<Self, String> {
+        let salt: Vec<char> = salt.chars().collect();
+        let seps: Vec<char> = HASHIDS_SEPARATORS
+            .chars()
+            .filter(|c| alphabet.contains(*c))
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut alpha: Vec<char> = Vec::new();
+        for c in alphabet.chars() {
+            if !seps.contains(&c) && seen.insert(c) {
+                alpha.push(c);
+            }
+        }
+        if alpha.len() + seps.len() < 16 {
+            return Err("Alphabet must contain at least 16 unique characters.".into());
+        }
+        let mut separators = hashids_reorder(&seps, &salt);
+        let min_separators = (alpha.len() as f64 / 3.5).ceil() as usize;
+        if min_separators > separators.len() {
+            let missing = min_separators - separators.len();
+            for c in alpha.iter().take(missing) {
+                separators.push(*c);
+            }
+            alpha.drain(..missing.min(alpha.len()));
+        }
+        let mut alphabet = hashids_reorder(&alpha, &salt);
+        let num_guards = (alphabet.len() as f64 / 12.0).ceil() as usize;
+        let guards: Vec<char>;
+        if alphabet.len() < 3 {
+            guards = separators.iter().take(num_guards).copied().collect();
+            separators.drain(..num_guards.min(separators.len()));
+        } else {
+            guards = alphabet.iter().take(num_guards).copied().collect();
+            alphabet.drain(..num_guards.min(alphabet.len()));
+        }
+        Ok(Hashids {
+            salt,
+            min_length,
+            alphabet,
+            separators,
+            guards,
+        })
+    }
+
+    fn hash_number(mut number: u64, alphabet: &[char]) -> String {
+        if alphabet.is_empty() {
+            return String::new();
+        }
+        let mut out: Vec<char> = vec![];
+        loop {
+            out.push(alphabet[(number % alphabet.len() as u64) as usize]);
+            number /= alphabet.len() as u64;
+            if number == 0 {
+                break;
+            }
+        }
+        out.reverse();
+        out.into_iter().collect()
+    }
+
+    fn unhash(hashed: &[char], alphabet: &[char]) -> Option<u64> {
+        let mut number: u128 = 0;
+        for c in hashed {
+            let pos = alphabet.iter().position(|x| x == c)? as u128;
+            number = number * alphabet.len() as u128 + pos;
+            if number > u64::MAX as u128 {
+                return None;
+            }
+        }
+        Some(number as u64)
+    }
+
+    fn ensure_length(
+        &self,
+        mut encoded: Vec<char>,
+        mut alphabet: Vec<char>,
+        values_hash: u64,
+    ) -> Vec<char> {
+        if self.guards.is_empty() {
+            return encoded;
+        }
+        let values_hash = values_hash as usize;
+        let guard_index = (values_hash + encoded[0] as usize) % self.guards.len();
+        encoded.insert(0, self.guards[guard_index]);
+        if encoded.len() < self.min_length {
+            let guard_index = (values_hash + encoded[2] as usize) % self.guards.len();
+            encoded.push(self.guards[guard_index]);
+        }
+        let split_at = alphabet.len() / 2;
+        while encoded.len() < self.min_length {
+            alphabet = hashids_reorder(&alphabet, &alphabet);
+            let mut next: Vec<char> = Vec::new();
+            next.extend_from_slice(&alphabet[split_at..]);
+            next.extend_from_slice(&encoded);
+            next.extend_from_slice(&alphabet[..split_at]);
+            encoded = next;
+            let excess = encoded.len().saturating_sub(self.min_length);
+            if excess > 0 {
+                let from = excess / 2;
+                encoded = encoded[from..from + self.min_length].to_vec();
+            }
+        }
+        encoded
+    }
+
+    fn encode(&self, values: &[u64]) -> String {
+        if values.is_empty() {
+            return String::new();
+        }
+        let mut alphabet = self.alphabet.clone();
+        if alphabet.is_empty() || self.separators.is_empty() {
+            return String::new();
+        }
+        let len_alphabet = alphabet.len();
+        let values_hash: u64 = values
+            .iter()
+            .enumerate()
+            .map(|(i, v)| v % (i as u64 + 100))
+            .sum();
+        let lottery = alphabet[(values_hash as usize) % alphabet.len()];
+        let mut encoded: Vec<char> = vec![lottery];
+        for (i, original) in values.iter().enumerate() {
+            let mut salt_part: Vec<char> = vec![lottery];
+            salt_part.extend(&self.salt);
+            salt_part.extend(&alphabet);
+            salt_part.truncate(len_alphabet);
+            alphabet = hashids_reorder(&alphabet, &salt_part);
+            let last = Self::hash_number(*original, &alphabet);
+            let last_chars: Vec<char> = last.chars().collect();
+            encoded.extend(&last_chars);
+            let mut v = *original;
+            v %= (last_chars[0] as u64) + i as u64;
+            encoded.push(self.separators[(v as usize) % self.separators.len()]);
+        }
+        encoded.pop();
+        if encoded.len() < self.min_length {
+            encoded = self.ensure_length(encoded, alphabet, values_hash);
+        }
+        encoded.into_iter().collect()
+    }
+
+    fn split_including_empty(s: &[char], splitters: &[char]) -> Vec<Vec<char>> {
+        let mut parts = vec![vec![]];
+        for c in s {
+            if splitters.contains(c) {
+                parts.push(vec![]);
+            } else {
+                parts.last_mut().unwrap().push(*c);
+            }
+        }
+        parts
+    }
+
+    fn decode(&self, hashid: &str) -> Vec<u64> {
+        if hashid.is_empty() {
+            return vec![];
+        }
+        let chars: Vec<char> = hashid.chars().collect();
+        let parts = Self::split_including_empty(&chars, &self.guards);
+        let core: Vec<char> = if (2..=3).contains(&parts.len()) {
+            parts[1].clone()
+        } else {
+            parts[0].clone()
+        };
+        if core.is_empty() {
+            return vec![];
+        }
+        let lottery = core[0];
+        let rest = &core[1..];
+        let alphabet = self.alphabet.clone();
+        let len_alphabet = alphabet.len();
+        let mut alphabet = alphabet;
+        let mut nums = vec![];
+        for part in Self::split_including_empty(rest, &self.separators) {
+            if part.is_empty() {
+                // A trailing/leading separator is not produced by encode(); reject it
+                // through the round-trip check.
+            }
+            let mut salt_part = vec![lottery];
+            salt_part.extend(&self.salt);
+            salt_part.extend(&alphabet);
+            salt_part.truncate(len_alphabet);
+            alphabet = hashids_reorder(&alphabet, &salt_part);
+            match Self::unhash(&part, &alphabet) {
+                Some(n) => nums.push(n),
+                None => return vec![],
+            }
+        }
+        if self.encode(&nums) == hashid {
+            nums
+        } else {
+            vec![]
+        }
+    }
+}
+
+fn hashids_from_kw(args: &[MValue], kw: &Kwargs, allow_positional: bool) -> Result<Hashids, Error> {
+    let opt_str = |i: usize, name: &str| -> Option<String> {
+        kw.get::<MValue>(name)
+            .ok()
+            .or_else(|| allow_positional.then(|| args.get(i).cloned()).flatten())
+            .and_then(|v| {
+                let j = tj(&v);
+                if j.is_null() {
+                    None
+                } else {
+                    Some(vstr_json(&j))
+                }
+            })
+    };
+    let salt = opt_str(0, "salt").unwrap_or_default();
+    let alphabet = opt_str(1, "alphabet")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| HASHIDS_ALPHABET.into());
+    let min_length = kw
+        .get::<MValue>("min_length")
+        .ok()
+        .or_else(|| args.get(2).cloned())
+        .and_then(|v| tj(&v).as_i64())
+        .unwrap_or(0)
+        .max(0) as usize;
+    Hashids::new(&salt, min_length, &alphabet).map_err(err)
+}
+
+fn vstr_json(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "None".into(),
+        Value::Bool(b) => (if *b { "True" } else { "False" }).into(),
+        o => o.to_string(),
+    }
+}
+
+// ------------------------------------------------------------ prettytable
+
+fn prettytable_render(
+    data: &[Value],
+    column_order: Option<&[String]>,
+    header_names: Option<&[String]>,
+    alignments: &RateAlignments,
+) -> Result<String, Error> {
+    let sample = data.first().and_then(|v| v.as_object());
+    let max_fields = sample.map(|m| m.len()).unwrap_or(0);
+    if let Some(order) = column_order
+        && data.len() + 1 > 0
+        && order.len() > max_fields
+        && max_fields > 0
+    {
+        return Err(err(format!(
+            "'column_order' has more elements ({}) than available fields in data ({max_fields})",
+            order.len()
+        )));
+    }
+    if let Some(headers) = header_names {
+        if data.len() + 1 > 0 && max_fields > 0 && headers.len() > max_fields {
+            return Err(err(format!(
+                "'header_names' has more elements ({}) than available fields in data ({max_fields})",
+                headers.len()
+            )));
+        }
+        if let Some(order) = column_order
+            && order.len() != headers.len()
+        {
+            return Err(err(format!(
+                "'column_order' and 'header_names' must have the same number of elements. Got {} columns and {} headers.",
+                order.len(),
+                headers.len()
+            )));
+        }
+    }
+    let field_names: Vec<String> = match column_order {
+        Some(o) => o.to_vec(),
+        None => sample
+            .map(|m| m.keys().cloned().collect())
+            .unwrap_or_default(),
+    };
+    if data.is_empty()
+        && column_order.is_none()
+        && header_names.is_none()
+        && alignments.0.is_empty()
+    {
+        return Ok("++\n++".into());
+    }
+    let display_names: Vec<String> = header_names
+        .map(|h| h.to_vec())
+        .unwrap_or_else(|| field_names.clone());
+    if data.len() + 1 > 0 && max_fields > 0 && alignments.0.len() > max_fields {
+        return Err(err(format!(
+            "'column_alignments' has more elements ({}) than available fields in data ({max_fields})",
+            alignments.0.len()
+        )));
+    }
+    let mut align: Vec<char> = vec!['c'; display_names.len()];
+    for (i, name) in display_names.iter().enumerate() {
+        if let Some(a) = alignments.0.get(name) {
+            align[i] = *a;
+        }
+    }
+    // key maps from the first dictionary (only when column_order was not used)
+    let mut key_map: std::collections::HashMap<String, String> = Default::default();
+    let mut reverse_key_map: std::collections::HashMap<String, String> = Default::default();
+    if let Some(s) = sample {
+        for k in s.keys() {
+            key_map.insert(k.clone(), k.clone());
+            reverse_key_map.insert(k.to_lowercase(), k.clone());
+        }
+    }
+    let lookup = |item: &Map<String, Value>, col: &str| -> String {
+        if let Some(k) = key_map.get(col) {
+            return item.get(k).map(pt_cell).unwrap_or_default();
+        }
+        if let Some(v) = item.get(col) {
+            return pt_cell(v);
+        }
+        if let Some(k) = item.keys().find(|k| k.as_str() == col) {
+            return pt_cell(&item[k]);
+        }
+        let lower = col.to_lowercase();
+        if let Some(k) = reverse_key_map.get(&lower) {
+            return item.get(k).map(pt_cell).unwrap_or_default();
+        }
+        // _match_key bool/numeric conversion
+        if col.eq_ignore_ascii_case("true")
+            && let Some(v) = item.get("true").or_else(|| item.get("True"))
+        {
+            return pt_cell(v);
+        }
+        if col.eq_ignore_ascii_case("false")
+            && let Some(v) = item.get("false").or_else(|| item.get("False"))
+        {
+            return pt_cell(v);
+        }
+        if col.chars().all(|c| c.is_ascii_digit())
+            && let Some(v) = item.get(col)
+        {
+            return pt_cell(v);
+        }
+        String::new()
+    };
+    let mut rows: Vec<Vec<String>> = vec![];
+    for item in data {
+        let obj = item.as_object().ok_or_else(|| {
+            err(format!(
+                "Expected all items in the list to be dictionaries, got a {}",
+                py_type_name(item)
+            ))
+        })?;
+        rows.push(field_names.iter().map(|c| lookup(obj, c)).collect());
+    }
+    let widths: Vec<usize> = (0..display_names.len())
+        .map(|i| {
+            let mut w = display_names[i].chars().count();
+            for r in &rows {
+                w = w.max(r.get(i).map(|s| s.chars().count()).unwrap_or(0));
+            }
+            w
+        })
+        .collect();
+    let border: String = format!(
+        "+{}+",
+        widths
+            .iter()
+            .map(|w| "-".repeat(w + 2))
+            .collect::<Vec<_>>()
+            .join("+")
+    );
+    let center = |s: &str, w: usize, a: char| -> String {
+        let len = s.chars().count();
+        let pad = w.saturating_sub(len);
+        match a {
+            'l' => format!("{s}{}", " ".repeat(pad)),
+            'r' => format!("{}{s}", " ".repeat(pad)),
+            _ => {
+                let left = pad - pad / 2;
+                format!("{}{s}{}", " ".repeat(left), " ".repeat(pad - left))
+            }
+        }
+    };
+    let mut out = String::new();
+    out.push_str(&border);
+    out.push('\n');
+    if !display_names.is_empty() {
+        out.push('|');
+        for (i, name) in display_names.iter().enumerate() {
+            out.push(' ');
+            out.push_str(&center(name, widths[i], align[i]));
+            out.push_str(" |");
+        }
+        out.push('\n');
+        out.push_str(&border);
+        out.push('\n');
+    }
+    for row in &rows {
+        out.push('|');
+        for (i, cell) in row.iter().enumerate() {
+            out.push(' ');
+            out.push_str(&center(cell, widths[i], align[i]));
+            out.push_str(" |");
+        }
+        out.push('\n');
+    }
+    if !display_names.is_empty() {
+        out.push_str(&border);
+    }
+    Ok(out)
+}
+
+fn pt_cell(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => (if *b { "True" } else { "False" }).into(),
+        Value::Number(n) => n.to_string(),
+        o => crate::pyfmt::py_repr(o),
+    }
+}
+
+struct RateAlignments(std::collections::HashMap<String, char>);
+
+fn parse_kw_string_list(kw: &Kwargs, name: &str) -> Result<Option<Vec<String>>, Error> {
+    let Ok(v) = kw.get::<MValue>(name) else {
+        return Ok(None);
+    };
+    let j = tj(&v);
+    let Value::Array(a) = j else {
+        let desc = if name == "column_order" {
+            "a list of column names"
+        } else {
+            "a list of header names"
+        };
+        return Err(err(format!("Expected {desc}, got a {}", py_type_name(&j))));
+    };
+    let mut out = Vec::with_capacity(a.len());
+    for item in a {
+        if !item.is_string() {
+            let elem = if name == "column_order" {
+                "a string for column name"
+            } else {
+                "a string for header name"
+            };
+            return Err(err(format!(
+                "Expected {elem}, got a {}",
+                py_type_name(&item)
+            )));
+        }
+        out.push(item.as_str().unwrap().to_string());
+    }
+    Ok(Some(out))
+}
+
+fn parse_alignments(kw: &Kwargs) -> Result<RateAlignments, Error> {
+    let mut map = std::collections::HashMap::new();
+    let Ok(v) = kw.get::<MValue>("column_alignments") else {
+        return Ok(RateAlignments(map));
+    };
+    let j = tj(&v);
+    let Value::Object(obj) = j else {
+        return Err(err(format!(
+            "Expected a dictionary for column_alignments, got a {}",
+            py_type_name(&j)
+        )));
+    };
+    for (k, v) in obj {
+        let Value::String(a) = v else {
+            return Err(err(format!(
+                "Expected a string for column_alignments value, got a {}",
+                py_type_name(&v)
+            )));
+        };
+        let low = a.to_lowercase();
+        let ch = match low.as_str() {
+            "left" | "l" => 'l',
+            "center" | "c" => 'c',
+            "right" | "r" => 'r',
+            _ => {
+                return Err(err(format!(
+                    "Invalid alignment '{a}' in 'column_alignments'. Valid alignments are: c, center, l, left, r, right"
+                )));
+            }
+        };
+        map.insert(k, ch);
+    }
+    Ok(RateAlignments(map))
+}
+
 // ------------------------------------------------------------ register
 
 pub fn register(env: &mut Environment<'static>) {
@@ -1541,6 +2057,97 @@ pub fn register(env: &mut Environment<'static>) {
         },
     );
 
+    env.add_filter(
+        "hashids_encode",
+        |nums: MValue, args: Rest<MValue>, kw: Kwargs| -> Result<String, Error> {
+            let h = hashids_from_kw(&args, &kw, true)?;
+            let j = tj(&nums);
+            let vals: Vec<Value> = match j {
+                Value::Array(a) => a,
+                Value::Null => vec![],
+                o => vec![o],
+            };
+            let mut nums_u: Vec<u64> = vec![];
+            for v in vals {
+                match v.as_i64() {
+                    Some(n) if n >= 0 => nums_u.push(n as u64),
+                    Some(_) => return Ok(String::new()),
+                    None => return Ok(String::new()),
+                }
+            }
+            Ok(h.encode(&nums_u))
+        },
+    );
+    env.add_filter(
+        "hashids_decode",
+        |hashid: MValue, args: Rest<MValue>, kw: Kwargs| -> Result<MValue, Error> {
+            let h = hashids_from_kw(&args, &kw, true)?;
+            let j = tj(&hashid);
+            let Value::String(s) = j else {
+                return Ok(MValue::from(Vec::<u64>::new()));
+            };
+            let nums = h.decode(&s);
+            Ok(fj(&Value::Array(
+                nums.into_iter().map(Value::from).collect(),
+            )))
+        },
+    );
+    env.add_filter(
+        "to_prettytable",
+        |data: MValue, args: Rest<MValue>, kw: Kwargs| -> Result<String, Error> {
+            let j = tj(&data);
+            let items = match &j {
+                Value::Array(a) => a.clone(),
+                _ => {
+                    return Err(err(format!(
+                        "Expected a list of dictionaries, got a {}",
+                        py_type_name(&j)
+                    )));
+                }
+            };
+            for item in &items {
+                if !item.is_object() {
+                    return Err(err(format!(
+                        "Expected all items in the list to be dictionaries, got a {}",
+                        py_type_name(item)
+                    )));
+                }
+            }
+            let kw_order = parse_kw_string_list(&kw, "column_order")?;
+            if !args.is_empty() && kw_order.is_some() {
+                return Err(err(
+                    "Cannot use both positional arguments and the 'column_order' keyword argument",
+                ));
+            }
+            let order = if !args.is_empty() {
+                let mut v = Vec::with_capacity(args.len());
+                for a in args.iter() {
+                    let j = tj(a);
+                    if let Value::String(s) = j {
+                        v.push(s);
+                    } else {
+                        return Err(err(format!(
+                            "Expected a string for column name, got a {}",
+                            py_type_name(&j)
+                        )));
+                    }
+                }
+                Some(v)
+            } else {
+                kw_order
+            };
+            let headers = parse_kw_string_list(&kw, "header_names")?;
+            let aligns = parse_alignments(&kw)?;
+            for k in kw.args() {
+                if !matches!(k, "column_order" | "header_names" | "column_alignments") {
+                    return Err(err(format!(
+                        "Unknown parameter(s) for to_prettytable filter: {k}"
+                    )));
+                }
+            }
+            prettytable_render(&items, order.as_deref(), headers.as_deref(), &aligns)
+        },
+    );
     env.add_filter(
         "unicode_normalize",
         |data: MValue, rest: Rest<MValue>, kw: Kwargs| -> Result<String, Error> {

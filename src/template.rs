@@ -861,6 +861,16 @@ impl Templar {
                         .render_str(text, MValue::from(minijinja::value::Serde(vars)))
                         .map_err(|e| e.to_string())
                 };
+                let eval = |expr: &str, vars: &Vars| -> Result<Value, String> {
+                    let compiled = state
+                        .env()
+                        .compile_expression_owned(expr.to_string())
+                        .map_err(|e| e.to_string())?;
+                    compiled
+                        .eval(MValue::from(minijinja::value::Serde(vars)))
+                        .map(|v| to_json_val(&v))
+                        .map_err(|e| e.to_string())
+                };
                 crate::lookup::run(
                     kind,
                     &json_args,
@@ -868,6 +878,7 @@ impl Templar {
                     &crate::lookup::Ctx {
                         vars,
                         render: &render,
+                        eval: &eval,
                     },
                 )
                 .map_err(err)

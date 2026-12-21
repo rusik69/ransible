@@ -313,8 +313,22 @@ means landed earlier and re-verified here.
     (implemented earlier, probe `vars_prompt`).
 85. ~~`_SECRETS_INPUT_FILES` config support.~~ **done** (`src/secrets.rs`,
     `_ANSIBLE_SECRETS_INPUT_FILES`, config dump line).
-86. `no_log` option values real-value retention on privilege-capable module.
-87. `ansible-playbook --help` / `ransible man` text parity for shared flags.
+86. ~~`no_log` option values real-value retention on privilege-capable module.~~
+    **done**: generated `specs::NO_LOG_OPTS` from runtime argument specs
+    (`copy.content`, `get_url`/`uri.url_password`, `subversion.password`,
+    `user.password`/`ssh_key_passphrase`, `yum_repository.password`/
+    `proxy_password`); module option values register as display secrets while
+    results keep real values. Verified against real: later debug output masks
+    the `uri.url_password` value as `$REDACTED$`; check-mode-skipped uri and
+    action-stripped `copy.content` do not register (matching real).
+87. ~~`ansible-playbook --help` / `ransible man` text parity for shared flags.~~
+    **done (shared flag parity)**: added `--inventory-file` alias,
+    `--connection-password-file`/`--conn-pass-file` and
+    `--become-password-file`/`--become-pass-file` (with mutually-exclusive
+    `-k`/`-K`, file/env password loading), `--sftp-extra-args` /
+    `--scp-extra-args` (accepted; transfers use ssh streams), `-J` ask-vault,
+    and `propagate_version` for subcommands. Help layout remains clap's own
+    (not argparse byte-for-byte).
 88. ~~Shell completions updated for new flags (vault-id forms, server flags).~~
     **done**: clap_complete output includes vault-id / become-flags / server flags.
 89. Callback `dense` and community.general unixy/selective/actionable.
@@ -325,9 +339,15 @@ means landed earlier and re-verified here.
 91. `community.general` open modules: `xml`, `json_query`, `sysrc`, `zfs`,
     `zpool`, `sysupgrade`, `pkgng`, `opkg`, `portage`, `slackpkg`, `xbps`.
 92. `ansible.utils.validate` JSON-schema filter.
-93. `community.general` lookups: `dig`, `random_pet`, `passwordstore`,
-    `keyring`, `merge_variables`, `dependent`; filters `to_prettytable`,
-    `hashids_*`.
+93. **done (subset)**: `merge_variables` (regex/prefix/suffix, initial value,
+    override error/warn/ignore, deep/shallow/replace/keep dict merge,
+    append/prepend/merge/replace/keep list merge, flatten/dedup
+    transformations, groups mode), `dependent` (nested list/dict/expression
+    evaluation with `item` context), and filters `to_prettytable` (matching
+    prettytable rendering/alignment/errors) and `hashids_encode`/
+    `hashids_decode` match real ansible/community.general on a new
+    `extra_lookups`/`extra_filters` probe pair. Remaining from this item:
+    `dig`, `random_pet`, `passwordstore`, `keyring`.
 94. Kubernetes/docker/podman plugin matrix completion (podman_pod/play, k8s
     wait/diff).
 95. Server: OIDC/LDAP end-to-end CI containers, RBAC/audit polish.

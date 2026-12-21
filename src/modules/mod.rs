@@ -396,6 +396,57 @@ fn py_repr(v: &Value) -> String {
     }
 }
 
+/// Register module `no_log` option values as display secrets (ansible-core
+/// 2.22 raises them as secrets via `_ansible_new_secrets`; the result keeps the
+/// real values while callbacks display `$REDACTED$`).
+fn register_no_log_secrets(module: &str, a: &Args) {
+    let short = module.rsplit('.').next().unwrap_or(module);
+    // The copy action plugin strips `content` before invoking the module, so
+    // real Ansible never registers it as a module no_log value.
+    if short == "copy" {
+        return;
+    }
+    let Some(spec) = specs::SPECS.iter().find(|s| s.module == short) else {
+        return;
+    };
+    for &(m, opt_name) in specs::NO_LOG_OPTS {
+        if m != short {
+            continue;
+        }
+        let Some(opt) = spec.opts.iter().find(|o| o.n == opt_name) else {
+            continue;
+        };
+        for key in std::iter::once(opt.n).chain(opt.aliases.iter().copied()) {
+            let key = key.replace('-', "_");
+            if let Some(v) = a.get(&key) {
+                let mut values = Vec::new();
+                collect_secret_values(v, &mut values);
+                for s in values {
+                    crate::secrets::register_secret(&s);
+                }
+            }
+        }
+    }
+}
+
+fn collect_secret_values(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) if !s.is_empty() => out.push(s.clone()),
+        Value::Array(items) => {
+            for item in items {
+                collect_secret_values(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values() {
+                collect_secret_values(item, out);
+            }
+        }
+        Value::Number(n) => out.push(n.to_string()),
+        _ => {}
+    }
+}
+
 /// Ansible-style argument validation (unknown options, required options, choices).
 /// Returns the failure message, or None when the arguments are fine.
 pub fn validate_args(module: &str, a: &Args) -> Option<String> {
@@ -627,6 +678,18 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         let mut r = fail(format!("dest '{dest}' must be an existing dir"));
         r.insert(NO_PARSED_MARKER.into(), true.into());
         return Ok(r);
+    }
+    // Real modules validate their args inside the module process, registering
+    // no_log option values as secrets before returning (even on validation
+    // errors). Check-mode-skipped action plugins never run the module at all,
+    // so their secrets are not registered.
+    let check_skips_module = ctx.check
+        && (matches!(
+            short0,
+            "uri" | "wait_for" | "tempfile" | "expect" | "wait_for_connection" | "raw"
+        ) || (short0 == "script" && a.get("creates").is_none() && a.get("removes").is_none()));
+    if !check_skips_module {
+        register_no_log_secrets(short0, a);
     }
     if let Some(m) = validate_args(module, a) {
         return Ok(fail(m));

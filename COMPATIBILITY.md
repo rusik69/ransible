@@ -961,3 +961,17 @@ identical to the normal run; only `ansible_python`, `ansible_python_version` and
   - `make lab-all` and `.github/workflows/lab-nightly.yml` (nightly 02:30 UTC)
     run every lab audit; `tests/proxmox/rebuild_lab.sh` re-provisions the Linux
     LXC lab.
+- Secrets/no_log: module `no_log` option values are registered as display
+  secrets from generated `NO_LOG_OPTS` (runtime argument specs); results keep
+  the real values and later output masks them (`uri.url_password` verified
+  against real), while check-mode-skipped modules and action-stripped
+  `copy.content` do not register.
+- CLI: shared ansible-playbook flags/aliases now include
+  `--inventory-file`, `--connection-password-file`/`--conn-pass-file`,
+  `--become-password-file`/`--become-pass-file`, `--sftp-extra-args`,
+  `--scp-extra-args`, `-J` ask-vault-password and propagated `--version` on
+  subcommands; password file env vars (`ANSIBLE_CONNECTION_PASSWORD_FILE`,
+  `ANSIBLE_BECOME_PASSWORD_FILE`) are honoured.
+- Collection filters/lookups: native `community.general.merge_variables`,
+  `dependent`, `to_prettytable`, `hashids_encode`/`hashids_decode`, verified
+  against real with the new `extra_lookups`/`extra_filters` probe fixtures.

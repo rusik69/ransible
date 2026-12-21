@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 #[command(
     name = "ransible",
     version,
+    propagate_version = true,
     about = "Ansible-compatible automation runner written in Rust"
 )]
 struct Cli {
@@ -43,7 +44,12 @@ struct Cli {
 #[derive(Args, Clone)]
 struct Common {
     /// Inventory file, directory or comma separated host list
-    #[arg(short = 'i', long = "inventory", action = clap::ArgAction::Append)]
+    #[arg(
+        short = 'i',
+        long = "inventory",
+        visible_alias = "inventory-file",
+        action = clap::ArgAction::Append
+    )]
     inventory: Vec<String>,
     /// Further limit selected hosts to a pattern
     #[arg(short = 'l', long = "limit")]
@@ -66,11 +72,33 @@ struct Common {
     #[arg(long = "output", default_value = "default")]
     output: String,
     /// Prompt for the SSH connection password
-    #[arg(short = 'k', long = "ask-pass")]
+    #[arg(
+        short = 'k',
+        long = "ask-pass",
+        conflicts_with = "connection_password_file"
+    )]
     ask_pass: bool,
+    /// Connection password file
+    #[arg(
+        long = "connection-password-file",
+        visible_alias = "conn-pass-file",
+        value_name = "CONNECTION_PASSWORD_FILE"
+    )]
+    connection_password_file: Option<String>,
     /// Prompt for the privilege escalation password
-    #[arg(short = 'K', long = "ask-become-pass")]
+    #[arg(
+        short = 'K',
+        long = "ask-become-pass",
+        conflicts_with = "become_password_file"
+    )]
     ask_become_pass: bool,
+    /// Become password file
+    #[arg(
+        long = "become-password-file",
+        visible_alias = "become-pass-file",
+        value_name = "BECOME_PASSWORD_FILE"
+    )]
+    become_password_file: Option<String>,
     #[arg(long = "become-method")]
     become_method: Option<String>,
     /// Privilege escalation command flags (e.g. `-H -S -n`)
@@ -83,6 +111,12 @@ struct Common {
     ssh_common_args: Option<String>,
     #[arg(long = "ssh-extra-args")]
     ssh_extra_args: Option<String>,
+    /// Extra arguments for sftp only (accepted; transfers use ssh streams)
+    #[arg(long = "sftp-extra-args")]
+    sftp_extra_args: Option<String>,
+    /// Extra arguments for scp only (accepted; transfers use ssh streams)
+    #[arg(long = "scp-extra-args")]
+    scp_extra_args: Option<String>,
     /// Accepted for compatibility (no effect)
     #[arg(long = "force-handlers")]
     force_handlers: bool,
@@ -109,7 +143,11 @@ struct Common {
     #[arg(long = "vault-password-file", visible_alias = "vault-pass-file")]
     vault_password_file: Option<String>,
     /// Prompt for the vault password
-    #[arg(long = "ask-vault-pass", visible_alias = "ask-vault-password")]
+    #[arg(
+        short = 'J',
+        long = "ask-vault-pass",
+        visible_alias = "ask-vault-password"
+    )]
     ask_vault_pass: bool,
     /// Vault identity: `label@file`, `label@prompt`, `file` or `prompt` (repeatable)
     #[arg(long = "vault-id")]
@@ -432,6 +470,12 @@ fn contains_hostvars(dir: &Path, depth: usize) -> bool {
     false
 }
 
+fn read_password_file(path: &str) -> Result<String> {
+    std::fs::read_to_string(path)
+        .map(|s| s.trim_end_matches(['\r', '\n']).to_string())
+        .map_err(|e| anyhow!("unable to read password file '{path}': {e}"))
+}
+
 fn build_runner(c: &Common, dir: &Path, style: Option<events::Style>) -> Result<executor::Runner> {
     let cfg = config::get();
     let default = Path::new("/etc/ansible/hosts");
@@ -482,12 +526,28 @@ fn build_runner(c: &Common, dir: &Path, style: Option<events::Style>) -> Result<
         if c.ask_pass {
             let pw = rpassword::prompt_password("SSH password: ")?;
             all.vars.insert("ansible_password".into(), pw.into());
+        } else if let Some(f) = c.connection_password_file.clone().or_else(|| {
+            std::env::var("ANSIBLE_CONNECTION_PASSWORD_FILE")
+                .ok()
+                .filter(|s| !s.is_empty())
+        }) {
+            let pw = read_password_file(&f)?;
+            all.vars.insert("ansible_password".into(), pw.into());
         }
         if c.ask_become_pass {
             let pw = rpassword::prompt_password("BECOME password: ")?;
             all.vars.insert("ansible_become_password".into(), pw.into());
             all.vars.insert("ansible_become".into(), true.into());
+        } else if let Some(f) = c.become_password_file.clone().or_else(|| {
+            std::env::var("ANSIBLE_BECOME_PASSWORD_FILE")
+                .ok()
+                .filter(|s| !s.is_empty())
+        }) {
+            let pw = read_password_file(&f)?;
+            all.vars.insert("ansible_become_password".into(), pw.into());
+            all.vars.insert("ansible_become".into(), true.into());
         }
+        let _ = (&c.sftp_extra_args, &c.scp_extra_args);
         let mut sargs = vec![];
         for a in [&c.ssh_common_args, &c.ssh_extra_args]
             .into_iter()

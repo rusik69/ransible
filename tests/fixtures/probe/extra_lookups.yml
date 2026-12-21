@@ -1,0 +1,27 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    a__test_dict:
+      x: 1
+      nested: {a: 1}
+      list: [1, 2]
+    b__test_dict:
+      y: 2
+      nested: {b: 2}
+      list: [2, 3]
+    test_prefix_a: [1, 2]
+    test_prefix_b: [2, 3]
+    admins:
+      alice: {active: true}
+      bob: {active: false}
+    keys:
+      alice: [{k: a1}, {k: a2}]
+      bob: [{k: b1}]
+  tasks:
+    - debug:
+        msg:
+          - "{{ lookup('community.general.merge_variables', '^.+__test_dict$', override='ignore', dict_merge='deep') }}"
+          - "{{ lookup('community.general.merge_variables', '^.+__test_dict$', override='ignore', dict_merge='shallow') }}"
+          - "{{ lookup('community.general.merge_variables', 'test_prefix_', pattern_type='prefix', list_merge='prepend') }}"
+          - "{{ lookup('community.general.merge_variables', 'test_prefix_', pattern_type='prefix', initial_value=[0]) }}"
+          - "{{ query('community.general.dependent', {'admin': 'admins'}, {'key': 'keys[item.admin.key]'}) }}"

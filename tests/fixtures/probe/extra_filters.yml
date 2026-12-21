@@ -1,0 +1,15 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg:
+          - "{{ 12345 | community.general.hashids_encode }}"
+          - "{{ [1,2,3] | community.general.hashids_encode(salt='this is my salt') }}"
+          - "{{ 'laHquq' | community.general.hashids_decode(salt='this is my salt') }}"
+          - "{{ [1,2,3] | community.general.hashids_encode(salt='x', alphabet='abcdefghijklmnop', min_length=10) }}"
+          - "{{ [1,23,456] | community.general.hashids_encode(salt='arbitrary salt', min_length=16, alphabet='abcdefghijkl0123456') }}"
+          - "{{ '1d6216i30h53elk3' | community.general.hashids_decode(salt='arbitrary salt', alphabet='abcdefghijkl0123456') }}"
+          - "{{ [{'name':'Alice','age':25,'role':'admin'},{'name':'Bob','age':30,'role':'user'}] | community.general.to_prettytable }}"
+          - "{{ [{'name':'Alice','age':25,'role':'admin'},{'name':'Bob','age':30,'role':'user'}] | community.general.to_prettytable(column_order=['role','name','age'], header_names=['Pos','Full Name','Age'], column_alignments={'name':'center','age':'right','role':'left'}) }}"
+          - "{{ [] | community.general.to_prettytable }}"
+          - "{{ [] | community.general.to_prettytable(column_order=['a','b']) }}"

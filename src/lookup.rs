@@ -66,6 +66,8 @@ pub struct Ctx<'a> {
     pub vars: &'a Vars,
     /// render a template string with the current variables (for the `template` lookup)
     pub render: &'a dyn Fn(&str) -> Result<String, String>,
+    /// evaluate a Jinja expression to a native JSON value (for `dependent`/`merge_variables`)
+    pub eval: &'a dyn Fn(&str, &Vars) -> Result<Value, String>,
 }
 
 pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Result<Terms, String> {
@@ -625,8 +627,544 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
             Ok(vec![Value::String(pw)])
         }
         "filetree" => filetree_lookup(args, kw, cx),
+        "dependent" => dependent_lookup(args, cx),
+        "merge_variables" => merge_variables_lookup(args, kw, cx),
         other => Err(format!("unsupported lookup plugin '{other}'")),
     }
+}
+
+/// Recursively template a value with the current variable context.
+fn template_value(v: &Value, cx: &Ctx, vars: &Vars) -> Result<Value, String> {
+    match v {
+        Value::String(s) => {
+            if !s.contains("{{") && !s.contains("{%") && !s.contains("{#") {
+                return Ok(v.clone());
+            }
+            let t = s.trim();
+            if t.starts_with("{{") && t.ends_with("}}") && t[2..t.len() - 2].find("}}").is_none() {
+                let expr = &t[2..t.len() - 2];
+                (cx.eval)(expr, vars)
+            } else {
+                (cx.render)(s).map(Value::String)
+            }
+        }
+        Value::Array(a) => a
+            .iter()
+            .map(|x| template_value(x, cx, vars))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Value::Array),
+        Value::Object(m) => {
+            let mut out = Map::new();
+            for (k, val) in m {
+                out.insert(k.clone(), template_value(val, cx, vars)?);
+            }
+            Ok(Value::Object(out))
+        }
+        o => Ok(o.clone()),
+    }
+}
+
+fn py_type(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "NoneType",
+        Value::Bool(_) => "bool",
+        Value::Number(n) if n.is_i64() || n.is_u64() => "int",
+        Value::Number(_) => "float",
+        Value::String(_) => "str",
+        Value::Array(_) => "list",
+        Value::Object(_) => "dict",
+    }
+}
+
+/// `community.general.dependent`: compose a list of nested elements where later
+/// expressions see `item` containing earlier chosen elements.
+fn dependent_lookup(args: &[Value], cx: &Ctx) -> Result<Terms, String> {
+    enum Spec {
+        Expr(String),
+        Raw(Value),
+    }
+    let mut specs: Vec<(String, Spec)> = vec![];
+    let mut seen = std::collections::HashSet::new();
+    for (index, term) in args.iter().enumerate() {
+        let Some(obj) = term.as_object() else {
+            return Err(format!(
+                "Parameter {index} must be a dictionary, got {}",
+                py_type(term)
+            ));
+        };
+        if obj.len() != 1 {
+            return Err(format!(
+                "Parameter {index} must be a one-element dictionary, got {} elements",
+                obj.len()
+            ));
+        }
+        let (k, v) = obj.iter().next().unwrap();
+        if !seen.insert(k.clone()) {
+            return Err(format!("The variable {k:?} appears more than once"));
+        }
+        match v {
+            Value::String(s) => specs.push((k.clone(), Spec::Expr(s.clone()))),
+            Value::Array(_) | Value::Object(_) => specs.push((k.clone(), Spec::Raw(v.clone()))),
+            other => {
+                return Err(format!(
+                    "Parameter {k:?} (index {index}) must have a value of type string, dictionary or list, got type {}",
+                    py_type(other)
+                ));
+            }
+        }
+    }
+    fn process(
+        specs: &[(String, Spec)],
+        index: usize,
+        current: &mut Map<String, Value>,
+        cx: &Ctx,
+        out: &mut Vec<Value>,
+    ) -> Result<(), String> {
+        if index == specs.len() {
+            out.push(Value::Object(current.clone()));
+            return Ok(());
+        }
+        let (key, spec) = &specs[index];
+        let values = match spec {
+            Spec::Expr(expr) => {
+                let mut vars = cx.vars.clone();
+                vars.insert("item".into(), Value::Object(current.clone()));
+                match (cx.eval)(expr, &vars) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return Err(format!(
+                            "Caught \"{e}\" while evaluating {key:?} with item == {}",
+                            crate::pyfmt::py_repr(&Value::Object(current.clone()))
+                        ));
+                    }
+                }
+            }
+            Spec::Raw(v) => v.clone(),
+        };
+        match values {
+            Value::Object(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                for k in keys {
+                    let val = map[k].clone();
+                    current.insert(key.clone(), serde_json::json!({"key": k, "value": val}));
+                    process(specs, index + 1, current, cx, out)?;
+                    current.remove(key);
+                }
+            }
+            Value::Array(list) => {
+                for elt in list {
+                    current.insert(key.clone(), elt);
+                    process(specs, index + 1, current, cx, out)?;
+                    current.remove(key);
+                }
+            }
+            other => {
+                return Err(format!(
+                    "Did not obtain dictionary or list while evaluating {key:?} with item == {}, but {}",
+                    crate::pyfmt::py_repr(&Value::Object(current.clone())),
+                    py_type(&other)
+                ));
+            }
+        }
+        Ok(())
+    }
+    let mut out = vec![];
+    let mut current = Map::new();
+    process(&specs, 0, &mut current, cx, &mut out)?;
+    Ok(out)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum MergeStrategy {
+    Replace,
+    Keep,
+    Append,
+    Prepend,
+    MergeIndex,
+}
+
+struct MergeVars {
+    dict_merge: String,
+    list_merge: MergeStrategy,
+    type_conflict: MergeStrategy,
+    default_merge: MergeStrategy,
+    override_behavior: String,
+    transformations: Vec<(String, String)>,
+}
+
+impl MergeVars {
+    fn transform(&self, value: Value) -> Value {
+        let mut value = value;
+        for (name, keep) in &self.transformations {
+            if let Value::Array(list) = value {
+                value = match name.as_str() {
+                    "flatten" => {
+                        fn fl(v: &Value, out: &mut Vec<Value>) {
+                            if let Value::Array(a) = v {
+                                for x in a {
+                                    fl(x, out);
+                                }
+                            } else {
+                                out.push(v.clone());
+                            }
+                        }
+                        let mut out = vec![];
+                        fl(&Value::Array(list), &mut out);
+                        Value::Array(out)
+                    }
+                    "dedup" => {
+                        let mut out: Vec<Value> = vec![];
+                        if keep == "last" {
+                            for item in list.into_iter().rev() {
+                                if !out.contains(&item) {
+                                    out.push(item);
+                                }
+                            }
+                            out.reverse();
+                        } else {
+                            for item in list {
+                                if !out.contains(&item) {
+                                    out.push(item);
+                                }
+                            }
+                        }
+                        Value::Array(out)
+                    }
+                    _ => Value::Array(list),
+                };
+            }
+        }
+        value
+    }
+
+    fn before_override(&self, path: &[String], old: &Value, new: &Value) -> Result<(), String> {
+        let py_same_type = |a: &Value, b: &Value| -> bool {
+            matches!(
+                (a, b),
+                (Value::Array(_), Value::Array(_))
+                    | (Value::Object(_), Value::Object(_))
+                    | (Value::String(_), Value::String(_))
+                    | (Value::Bool(_), Value::Bool(_))
+                    | (Value::Null, Value::Null)
+            ) || (a.is_number() && b.is_number())
+        };
+        let trigger =
+            !py_same_type(old, new) || (!new.is_object() && !new.is_array() && old != new);
+        if trigger {
+            let py_str = |v: &Value| -> String {
+                match v {
+                    Value::String(s) => s.clone(),
+                    Value::Bool(b) => (if *b { "True" } else { "False" }).into(),
+                    Value::Null => "None".into(),
+                    Value::Number(n) => n.to_string(),
+                    o => crate::pyfmt::py_repr(o),
+                }
+            };
+            let msg = format!(
+                "The key '{}' with value '{}' will be overwritten with value '{}' from '{}'",
+                path.last().cloned().unwrap_or_default(),
+                py_str(old),
+                py_str(new),
+                path.join(".")
+            );
+            match self.override_behavior.as_str() {
+                "error" => return Err(msg),
+                "warn" => eprintln!("[WARNING]: {msg}"),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn merge(
+        &mut self,
+        left: Value,
+        right: Value,
+        path: &mut Vec<String>,
+        root: bool,
+    ) -> Result<Value, String> {
+        let mut merged = match (&left, &right) {
+            (Value::Object(l), Value::Object(r)) => {
+                let deep = self.dict_merge == "deep" || (self.dict_merge == "shallow" && root);
+                if self.dict_merge == "shallow" && root || deep {
+                    let mut out = l.clone();
+                    for (k, rv) in r {
+                        if let Some(old) = out.get(k).cloned() {
+                            path.push(k.clone());
+                            let nm = self.merge(old.clone(), rv.clone(), path, false)?;
+                            self.before_override(path, &old, &nm)?;
+                            path.pop();
+                            out.insert(k.clone(), nm);
+                        } else {
+                            out.insert(k.clone(), rv.clone());
+                        }
+                    }
+                    Value::Object(out)
+                } else if self.dict_merge == "keep" {
+                    left.clone()
+                } else {
+                    right.clone()
+                }
+            }
+            (Value::Array(l), Value::Array(r)) => match self.list_merge {
+                MergeStrategy::Replace => right.clone(),
+                MergeStrategy::Keep => left.clone(),
+                MergeStrategy::Append => {
+                    let mut out = l.clone();
+                    out.extend(r.iter().cloned());
+                    Value::Array(out)
+                }
+                MergeStrategy::Prepend => {
+                    let mut out = r.clone();
+                    out.extend(l.iter().cloned());
+                    Value::Array(out)
+                }
+                MergeStrategy::MergeIndex => {
+                    let mut out = l.clone();
+                    for (i, rv) in r.iter().enumerate() {
+                        if i >= out.len() {
+                            out.extend(r[i..].iter().cloned());
+                            break;
+                        }
+                        path.push(i.to_string());
+                        let old = out[i].clone();
+                        let nm = self.merge(old.clone(), rv.clone(), path, false)?;
+                        self.before_override(path, &old, &nm)?;
+                        path.pop();
+                        out[i] = nm;
+                    }
+                    Value::Array(out)
+                }
+            },
+            (l, r) if (l.is_object() && r.is_object()) || (l.is_array() && r.is_array()) => {
+                right.clone()
+            }
+            (l, r) => {
+                let same_type = match (l, r) {
+                    (Value::String(_), Value::String(_))
+                    | (Value::Bool(_), Value::Bool(_))
+                    | (Value::Null, Value::Null) => true,
+                    (a, b) => a.is_number() && b.is_number(),
+                };
+                if same_type {
+                    match self.default_merge {
+                        MergeStrategy::Keep => left.clone(),
+                        _ => right.clone(),
+                    }
+                } else {
+                    match self.type_conflict {
+                        MergeStrategy::Keep => left.clone(),
+                        _ => right.clone(),
+                    }
+                }
+            }
+        };
+        merged = self.transform(merged);
+        Ok(merged)
+    }
+}
+
+/// `community.general.merge_variables`: merge variables whose names match a pattern.
+fn merge_variables_lookup(
+    args: &[Value],
+    kw: &Map<String, Value>,
+    cx: &Ctx,
+) -> Result<Terms, String> {
+    let opt_str = |name: &str, env: &str, default: &str| -> String {
+        kw.get(name)
+            .filter(|v| !v.is_null())
+            .map(vstr)
+            .or_else(|| std::env::var(env).ok().filter(|s| !s.is_empty()))
+            .unwrap_or_else(|| default.into())
+    };
+    let pattern_type = opt_str(
+        "pattern_type",
+        "ANSIBLE_MERGE_VARIABLES_PATTERN_TYPE",
+        "regex",
+    );
+    let override_behavior = opt_str("override", "ANSIBLE_MERGE_VARIABLES_OVERRIDE", "error");
+    if !matches!(pattern_type.as_str(), "prefix" | "suffix" | "regex") {
+        return Err(format!(
+            "value of pattern_type must be one of: prefix, suffix, regex, got: {pattern_type}"
+        ));
+    }
+    if !matches!(override_behavior.as_str(), "error" | "warn" | "ignore") {
+        return Err(format!(
+            "value of override must be one of: error, warn, ignore, got: {override_behavior}"
+        ));
+    }
+    let dict_merge = opt_str("dict_merge", "", "deep");
+    let list_merge_name = opt_str("list_merge", "", "append");
+    let list_merge = match list_merge_name.as_str() {
+        "append" => MergeStrategy::Append,
+        "prepend" => MergeStrategy::Prepend,
+        "merge" => MergeStrategy::MergeIndex,
+        "replace" => MergeStrategy::Replace,
+        "keep" => MergeStrategy::Keep,
+        _ => return Err(format!("Unknown merge strategy '{list_merge_name}'")),
+    };
+    let parse_keep_replace = |name: &str, v: &str| -> Result<MergeStrategy, String> {
+        match v {
+            "replace" => Ok(MergeStrategy::Replace),
+            "keep" => Ok(MergeStrategy::Keep),
+            _ => Err(format!(
+                "value of {name} must be one of: keep, replace, got: {v}"
+            )),
+        }
+    };
+    let type_conflict = parse_keep_replace(
+        "type_conflict_merge",
+        &opt_str("type_conflict_merge", "", "replace"),
+    )?;
+    let default_merge =
+        parse_keep_replace("default_merge", &opt_str("default_merge", "", "replace"))?;
+    let mut transformations: Vec<(String, String)> = vec![];
+    if let Some(Value::Array(items)) = kw.get("list_transformations") {
+        for item in items {
+            match item {
+                Value::String(s) => {
+                    if !matches!(s.as_str(), "dedup" | "flatten") {
+                        return Err(format!("Unknown transformation '{s}'"));
+                    }
+                    transformations.push((s.clone(), "first".into()));
+                }
+                Value::Object(o) => {
+                    let name = o.get("name").map(vstr).unwrap_or_default();
+                    if !matches!(name.as_str(), "dedup" | "flatten") {
+                        return Err(format!("Unknown transformation '{name}'"));
+                    }
+                    let keep = o
+                        .get("options")
+                        .and_then(|v| v.get("keep"))
+                        .map(vstr)
+                        .unwrap_or_else(|| "first".into());
+                    if !matches!(keep.as_str(), "first" | "last") {
+                        return Err(format!(
+                            "Unsupported 'keep' value for deduplication transformation. Given was '{keep}', but must be either 'first' or 'last'"
+                        ));
+                    }
+                    transformations.push((name, keep));
+                }
+                other => {
+                    return Err(format!(
+                        "Transformations must be specified through values of type 'str' or 'dict', but a value of type '{}' was given",
+                        py_type(other)
+                    ));
+                }
+            }
+        }
+    }
+    let initial_value = kw.get("initial_value").cloned();
+    let groups = kw.get("groups").and_then(|v| match v {
+        Value::Array(a) => Some(a.iter().map(vstr).collect::<Vec<_>>()),
+        Value::String(s) => Some(s.split(',').map(|x| x.trim().to_string()).collect()),
+        Value::Null => None,
+        o => Some(vec![vstr(o)]),
+    });
+    let mut merger = MergeVars {
+        dict_merge: dict_merge.clone(),
+        list_merge,
+        type_conflict,
+        default_merge,
+        override_behavior: override_behavior.clone(),
+        transformations,
+    };
+    let merge_one = |pattern: &str,
+                     initial: Option<Value>,
+                     vars: &Vars,
+                     merger: &mut MergeVars|
+     -> Result<Value, String> {
+        let re = if pattern_type == "regex" {
+            Some(regex::Regex::new(pattern).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        let matches = |key: &str| match pattern_type.as_str() {
+            "prefix" => key.starts_with(pattern),
+            "suffix" => key.ends_with(pattern),
+            _ => re.as_ref().is_some_and(|r| r.is_match(key)),
+        };
+        let mut names: Vec<&String> = vars.keys().filter(|k| matches(k)).collect();
+        names.sort();
+        let mut result = initial;
+        let mut prev_type: Option<&'static str> = result.as_ref().map(|v| py_type(v));
+        for name in names {
+            let val = template_value(&vars[name], cx, vars)?;
+            let vt = py_type(&val);
+            if !matches!(val, Value::Array(_) | Value::Object(_)) {
+                return Err(format!(
+                    "Not supported type detected, variable must be a list or a dict: '{}'",
+                    vstr(&val)
+                ));
+            }
+            if let Some(pt) = prev_type {
+                if pt != vt {
+                    return Err("Unable to merge, not all variables are of the same type".into());
+                }
+            } else {
+                prev_type = Some(vt);
+            }
+            if result.is_none() {
+                result = Some(val);
+                continue;
+            }
+            let mut path = vec![name.clone()];
+            result = Some(merger.merge(result.unwrap(), val, &mut path, true)?);
+        }
+        Ok(result.unwrap_or(Value::Null))
+    };
+    let mut ret = vec![];
+    for term in args {
+        if !term.is_string() {
+            return Err(format!(
+                "Non-string type '<class '{}'>' passed, only 'str' types are allowed!",
+                py_type(term)
+            ));
+        }
+        let pattern = vstr(term);
+        if let Some(gs) = &groups {
+            let hostvars = cx
+                .vars
+                .get("hostvars")
+                .and_then(|v| v.as_object())
+                .ok_or_else(|| {
+                    "merge_variables: hostvars not available for groups merge".to_string()
+                })?;
+            let mut result = initial_value.clone();
+            for (host, hv) in hostvars {
+                let in_group = gs.iter().any(|g| g == "all")
+                    || hv
+                        .get("group_names")
+                        .and_then(|v| v.as_array())
+                        .is_some_and(|a| {
+                            gs.iter()
+                                .any(|g| a.iter().any(|x| x.as_str() == Some(g.as_str())))
+                        });
+                if !in_group {
+                    continue;
+                }
+                let mut hmap = hv.as_object().cloned().unwrap_or_default();
+                hmap.insert("hostvars".into(), Value::Object(hostvars.clone()));
+                let _ = host;
+                result = Some(merge_one(
+                    &pattern,
+                    result,
+                    &hmap.into_iter().collect(),
+                    &mut merger,
+                )?);
+            }
+            ret.push(result.unwrap_or(Value::Null));
+        } else {
+            ret.push(merge_one(
+                &pattern,
+                initial_value.clone(),
+                cx.vars,
+                &mut merger,
+            )?);
+        }
+    }
+    Ok(ret)
 }
 
 /// `community.general.filetree`: recursively list files/directories under each term path,
@@ -851,8 +1389,15 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn eval_null(_: &str, _: &Vars) -> Result<Value, String> {
+        Ok(Value::Null)
+    }
     fn cx<'a>(vars: &'a Vars, r: &'a dyn Fn(&str) -> Result<String, String>) -> Ctx<'a> {
-        Ctx { vars, render: r }
+        Ctx {
+            vars,
+            render: r,
+            eval: &eval_null,
+        }
     }
 
     #[test]
