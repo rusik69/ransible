@@ -361,7 +361,15 @@ means landed earlier and re-verified here.
     backtick-plain literals against real (jmespath installed), probe
     `random_pet_query`; remaining `xml`/`zfs`/`zpool`/`sysupgrade`/`opkg`/
     `portage`/`slackpkg`/`xbps` tracked.
-92. `ansible.utils.validate` JSON-schema filter.
+92. ~~`ansible.utils.validate` JSON-schema filter.~~ **done**: native filter
+    backed by the `jsonschema` crate (Draft 4/6/7/2019-09/2020-12) with
+    `check_format`, `draft`, env/vars options, Python jsonschema 4.x error
+    dictionaries (`message`, `data_path`, `json_path`, `schema_path`,
+    `relative_schema`, `expected`, `validator`, `found`), ref-inlined schema
+    paths, and oneOf error ordering. New `ansible_validate` probe matches real
+    on 18 schemas (types, required, enum/const, bounds, patterns, arrays,
+    combinators, formats, nested props, patternProperties, `$ref`, multiple
+    criteria).
 93. **done (subset)**: `merge_variables` (regex/prefix/suffix, initial value,
     override error/warn/ignore, deep/shallow/replace/keep dict merge,
     append/prepend/merge/replace/keep list merge, flatten/dedup

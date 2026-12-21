@@ -1474,6 +1474,12 @@ fn parse_alignments(kw: &Kwargs) -> Result<RateAlignments, Error> {
 
 pub fn register(env: &mut Environment<'static>) {
     env.add_filter(
+        "validate",
+        |data: MValue, rest: Rest<MValue>, kw: Kwargs| -> Result<MValue, Error> {
+            crate::validate::validate_from_filter(&data, &rest, &kw)
+        },
+    );
+    env.add_filter(
         "keep_keys",
         |data: MValue, rest: Rest<MValue>, kw: Kwargs| -> Result<MValue, Error> {
             let ktarget: Option<MValue> = kw.get("target").ok();

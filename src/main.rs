@@ -21,6 +21,7 @@ mod server;
 mod template;
 #[cfg(test)]
 mod testutil;
+mod validate;
 mod vault;
 mod worker;
 

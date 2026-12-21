@@ -27,7 +27,7 @@ impl Drop for VarsGuard {
 }
 
 /// Run `f` with the variables of the render in progress (empty map outside a render).
-fn with_vars<R>(f: impl FnOnce(&Vars) -> R) -> R {
+pub(crate) fn with_vars<R>(f: impl FnOnce(&Vars) -> R) -> R {
     let ptr = CURRENT_VARS.with(|c| c.borrow().last().copied());
     match ptr {
         // SAFETY: the pointer is pushed by VarsGuard for the duration of a synchronous render on
@@ -1285,6 +1285,10 @@ fn python_realpath(p: &str) -> String {
         return "/".into();
     }
     format!("/{}", out.join("/"))
+}
+
+pub(crate) fn truthy_json(v: &Value) -> bool {
+    truthy(v)
 }
 
 #[cfg(test)]

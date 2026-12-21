@@ -1,0 +1,44 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    types_schema: {type: [string, 'null']}
+    req_schema: {type: object, required: [a, b]}
+    enum_schema: {enum: [a, b]}
+    const_schema: {const: 3}
+    num_schema: {type: number, minimum: 5, maximum: 10, exclusiveMinimum: 3, exclusiveMaximum: 11, multipleOf: 2}
+    str_schema: {type: string, minLength: 3, maxLength: 4, pattern: '^a+$'}
+    arr_schema: {type: array, items: {type: integer}, minItems: 2, maxItems: 3, uniqueItems: true}
+    comb_schema: {anyOf: [{type: string}, {type: integer}]}
+    one_schema: {oneOf: [{type: number}, {type: integer}]}
+    all_schema: {allOf: [{type: string}, {minLength: 5}]}
+    not_schema: {not: {type: string}}
+    fmt_schema: {type: string, format: email}
+    deep_schema: {type: object, properties: {xs: {type: array, items: {type: object, properties: {n: {type: integer}}}}}}
+    ref_schema: {$ref: '#/definitions/x', definitions: {x: {type: string}}}
+    props_schema: {type: object, patternProperties: {'^a': {type: string}}, additionalProperties: false}
+    j_c: '"c"'
+    j_xx: '"xx"'
+    j_a: '"a"'
+    j_bad: '"bad"'
+    j_5: '"5"'
+  tasks:
+    - debug:
+        msg:
+          - "{{ 5 | ansible.utils.validate(types_schema) }}"
+          - "{{ {} | ansible.utils.validate(req_schema) }}"
+          - "{{ j_c | ansible.utils.validate(enum_schema) }}"
+          - "{{ 4 | ansible.utils.validate(const_schema) }}"
+          - "{{ 12 | ansible.utils.validate(num_schema) }}"
+          - "{{ j_xx | ansible.utils.validate(str_schema) }}"
+          - "{{ [1, 'a', 1, 1] | ansible.utils.validate(arr_schema) }}"
+          - "{{ true | ansible.utils.validate(comb_schema) }}"
+          - "{{ 3 | ansible.utils.validate(one_schema) }}"
+          - "{{ 3 | ansible.utils.validate(all_schema) }}"
+          - "{{ j_a | ansible.utils.validate(not_schema) }}"
+          - "{{ j_bad | ansible.utils.validate(fmt_schema) }}"
+          - "{{ j_bad | ansible.utils.validate(fmt_schema, check_format=false) }}"
+          - "{{ {'xs': [{'n': 'x'}, {'n': 2.5}]} | ansible.utils.validate(deep_schema) }}"
+          - "{{ {'a': 1, 'b': 2} | ansible.utils.validate(props_schema) }}"
+          - "{{ 5 | ansible.utils.validate(ref_schema) }}"
+          - "{{ j_5 | ansible.utils.validate(types_schema) }}"
+          - "{{ 5 | ansible.utils.validate([types_schema, {'minimum': 6}]) }}"

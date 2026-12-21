@@ -1,0 +1,448 @@
+/opt/ansible-venv/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            {
+                "data_path": "",
+                "expected": [
+                    "string",
+                    "null"
+                ],
+                "found": 5,
+                "json_path": "$",
+                "message": "5 is not of type 'string', 'null'",
+                "relative_schema": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "schema_path": "type",
+                "validator": "type"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": [
+                    "a",
+                    "b"
+                ],
+                "found": {},
+                "json_path": "$",
+                "message": "'a' is a required property",
+                "relative_schema": {
+                    "required": [
+                        "a",
+                        "b"
+                    ],
+                    "type": "object"
+                },
+                "schema_path": "required",
+                "validator": "required"
+            },
+            {
+                "data_path": "",
+                "expected": [
+                    "a",
+                    "b"
+                ],
+                "found": {},
+                "json_path": "$",
+                "message": "'b' is a required property",
+                "relative_schema": {
+                    "required": [
+                        "a",
+                        "b"
+                    ],
+                    "type": "object"
+                },
+                "schema_path": "required",
+                "validator": "required"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": [
+                    "a",
+                    "b"
+                ],
+                "found": "c",
+                "json_path": "$",
+                "message": "'c' is not one of ['a', 'b']",
+                "relative_schema": {
+                    "enum": [
+                        "a",
+                        "b"
+                    ]
+                },
+                "schema_path": "enum",
+                "validator": "enum"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": 3,
+                "found": 4,
+                "json_path": "$",
+                "message": "3 was expected",
+                "relative_schema": {
+                    "const": 3
+                },
+                "schema_path": "const",
+                "validator": "const"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": 10,
+                "found": 12,
+                "json_path": "$",
+                "message": "12 is greater than the maximum of 10",
+                "relative_schema": {
+                    "exclusiveMaximum": 11,
+                    "exclusiveMinimum": 3,
+                    "maximum": 10,
+                    "minimum": 5,
+                    "multipleOf": 2,
+                    "type": "number"
+                },
+                "schema_path": "maximum",
+                "validator": "maximum"
+            },
+            {
+                "data_path": "",
+                "expected": 11,
+                "found": 12,
+                "json_path": "$",
+                "message": "12 is greater than or equal to the maximum of 11",
+                "relative_schema": {
+                    "exclusiveMaximum": 11,
+                    "exclusiveMinimum": 3,
+                    "maximum": 10,
+                    "minimum": 5,
+                    "multipleOf": 2,
+                    "type": "number"
+                },
+                "schema_path": "exclusiveMaximum",
+                "validator": "exclusiveMaximum"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": 3,
+                "found": "xx",
+                "json_path": "$",
+                "message": "'xx' is too short",
+                "relative_schema": {
+                    "maxLength": 4,
+                    "minLength": 3,
+                    "pattern": "^a+$",
+                    "type": "string"
+                },
+                "schema_path": "minLength",
+                "validator": "minLength"
+            },
+            {
+                "data_path": "",
+                "expected": "^a+$",
+                "found": "xx",
+                "json_path": "$",
+                "message": "'xx' does not match '^a+$'",
+                "relative_schema": {
+                    "maxLength": 4,
+                    "minLength": 3,
+                    "pattern": "^a+$",
+                    "type": "string"
+                },
+                "schema_path": "pattern",
+                "validator": "pattern"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": 3,
+                "found": [
+                    1,
+                    "a",
+                    1,
+                    1
+                ],
+                "json_path": "$",
+                "message": "[1, 'a', 1, 1] is too long",
+                "relative_schema": {
+                    "items": {
+                        "type": "integer"
+                    },
+                    "maxItems": 3,
+                    "minItems": 2,
+                    "type": "array",
+                    "uniqueItems": true
+                },
+                "schema_path": "maxItems",
+                "validator": "maxItems"
+            },
+            {
+                "data_path": "",
+                "expected": true,
+                "found": [
+                    1,
+                    "a",
+                    1,
+                    1
+                ],
+                "json_path": "$",
+                "message": "[1, 'a', 1, 1] has non-unique elements",
+                "relative_schema": {
+                    "items": {
+                        "type": "integer"
+                    },
+                    "maxItems": 3,
+                    "minItems": 2,
+                    "type": "array",
+                    "uniqueItems": true
+                },
+                "schema_path": "uniqueItems",
+                "validator": "uniqueItems"
+            },
+            {
+                "data_path": "1",
+                "expected": "integer",
+                "found": "a",
+                "json_path": "$[1]",
+                "message": "'a' is not of type 'integer'",
+                "relative_schema": {
+                    "type": "integer"
+                },
+                "schema_path": "items.type",
+                "validator": "type"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": [
+                    {
+                        "type": "string"
+                    },
+                    {
+                        "type": "integer"
+                    }
+                ],
+                "found": true,
+                "json_path": "$",
+                "message": "True is not valid under any of the given schemas",
+                "relative_schema": {
+                    "anyOf": [
+                        {
+                            "type": "string"
+                        },
+                        {
+                            "type": "integer"
+                        }
+                    ]
+                },
+                "schema_path": "anyOf",
+                "validator": "anyOf"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": [
+                    {
+                        "type": "number"
+                    },
+                    {
+                        "type": "integer"
+                    }
+                ],
+                "found": 3,
+                "json_path": "$",
+                "message": "3 is valid under each of {'type': 'integer'}, {'type': 'number'}",
+                "relative_schema": {
+                    "oneOf": [
+                        {
+                            "type": "number"
+                        },
+                        {
+                            "type": "integer"
+                        }
+                    ]
+                },
+                "schema_path": "oneOf",
+                "validator": "oneOf"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": "string",
+                "found": 3,
+                "json_path": "$",
+                "message": "3 is not of type 'string'",
+                "relative_schema": {
+                    "type": "string"
+                },
+                "schema_path": "allOf.0.type",
+                "validator": "type"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": {
+                    "type": "string"
+                },
+                "found": "a",
+                "json_path": "$",
+                "message": "'a' should not be valid under {'type': 'string'}",
+                "relative_schema": {
+                    "not": {
+                        "type": "string"
+                    }
+                },
+                "schema_path": "not",
+                "validator": "not"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": "email",
+                "found": "bad",
+                "json_path": "$",
+                "message": "'bad' is not a 'email'",
+                "relative_schema": {
+                    "format": "email",
+                    "type": "string"
+                },
+                "schema_path": "format",
+                "validator": "format"
+            }
+        ],
+        [],
+        [
+            {
+                "data_path": "xs.0.n",
+                "expected": "integer",
+                "found": "x",
+                "json_path": "$.xs[0].n",
+                "message": "'x' is not of type 'integer'",
+                "relative_schema": {
+                    "type": "integer"
+                },
+                "schema_path": "properties.xs.items.properties.n.type",
+                "validator": "type"
+            },
+            {
+                "data_path": "xs.1.n",
+                "expected": "integer",
+                "found": 2.5,
+                "json_path": "$.xs[1].n",
+                "message": "2.5 is not of type 'integer'",
+                "relative_schema": {
+                    "type": "integer"
+                },
+                "schema_path": "properties.xs.items.properties.n.type",
+                "validator": "type"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": false,
+                "found": {
+                    "a": 1,
+                    "b": 2
+                },
+                "json_path": "$",
+                "message": "'b' does not match any of the regexes: '^a'",
+                "relative_schema": {
+                    "additionalProperties": false,
+                    "patternProperties": {
+                        "^a": {
+                            "type": "string"
+                        }
+                    },
+                    "type": "object"
+                },
+                "schema_path": "additionalProperties",
+                "validator": "additionalProperties"
+            },
+            {
+                "data_path": "a",
+                "expected": "string",
+                "found": 1,
+                "json_path": "$.a",
+                "message": "1 is not of type 'string'",
+                "relative_schema": {
+                    "type": "string"
+                },
+                "schema_path": "patternProperties.^a.type",
+                "validator": "type"
+            }
+        ],
+        [
+            {
+                "data_path": "",
+                "expected": "string",
+                "found": 5,
+                "json_path": "$",
+                "message": "5 is not of type 'string'",
+                "relative_schema": {
+                    "type": "string"
+                },
+                "schema_path": "type",
+                "validator": "type"
+            }
+        ],
+        [],
+        [
+            {
+                "data_path": "",
+                "expected": [
+                    "string",
+                    "null"
+                ],
+                "found": 5,
+                "json_path": "$",
+                "message": "5 is not of type 'string', 'null'",
+                "relative_schema": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "schema_path": "type",
+                "validator": "type"
+            },
+            {
+                "data_path": "",
+                "expected": 6,
+                "found": 5,
+                "json_path": "$",
+                "message": "5 is less than the minimum of 6",
+                "relative_schema": {
+                    "minimum": 6
+                },
+                "schema_path": "minimum",
+                "validator": "minimum"
+            }
+        ]
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
