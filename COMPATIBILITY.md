@@ -4,7 +4,15 @@ Status is *measured*: `make e2e` runs each case with real `ansible-playbook` and
 against fresh systemd containers (podman) and compares changed/failed/unreachable counts,
 remote state and idempotence (second run = 0 changes).
 
-## Unreleased
+## Release v0.6.3 (2026-12-21)
+
+- `ransible config dump` plugin sections for ansible-core 2.22 defaults:
+  `BECOME`, `CACHE`, `CALLBACK`, `CLICONF`, `CONNECTION`, `HTTPAPI`, `INVENTORY`,
+  `LOOKUP`, `NETCONF`, `SHELL`, `VARS`.
+- `-t/--type all|base|<plugin-type>`, specific plugin-name filtering, and
+  `--only-changed`/`--changed-only`; every emitted line matches real
+  `ansible-config dump` for each tested type.
+
 
 - **`ransible config dump` plugin sections**: `-t/--type`
   (`all`/`base`/plugin types), specific plugin filtering, and `--only-changed`,
