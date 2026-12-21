@@ -20,11 +20,19 @@ fn rpm_bin(ctx: &Ctx) -> String {
 fn depsolve_msg(text: &str) -> String {
     let body: Vec<&str> = text
         .lines()
-        .filter(|l| !l.starts_with("Last metadata expiration check"))
+        .filter(|l| {
+            !l.starts_with("Last metadata expiration check") && !l.starts_with("(try to add ")
+        })
         .collect();
     let joined = body.join("\n");
     match joined.trim().strip_prefix("Error:") {
-        Some(rest) => format!("Depsolve Error occurred: {rest}"),
+        Some(rest) => {
+            // dnf's libdnf exception string starts at the newline after the CLI's
+            // "Error: " prefix; strip only the separating space so the message
+            // keeps real's "Depsolve Error occurred: \n Problem: ..." layout.
+            let rest = rest.strip_prefix(' ').unwrap_or(rest);
+            format!("Depsolve Error occurred: {rest}")
+        }
         None => joined.trim().to_string(),
     }
 }
@@ -75,6 +83,33 @@ fn parse_results(out: &str) -> Vec<Value> {
 
 pub(super) fn dnf(a: &Args, ctx: &Ctx) -> Result<Res> {
     let bin = rpm_bin(ctx);
+    // Ansible's dnf action plugin dispatches to ansible.builtin.dnf5 when the
+    // host's pkg_mgr fact is dnf5 (Fedora's /usr/bin/dnf -> dnf5). dnf5's
+    // failure results omit the `results` key and report depsolve problems as
+    // `msg: Depsolve Error occurred` plus `failures`.
+    let dnf5 = match st(a, "use_backend").as_deref() {
+        Some("dnf5") => true,
+        Some("dnf" | "dnf4" | "yum" | "yum4") => false,
+        _ => ctx
+            .conn
+            .exec("readlink -f /usr/bin/dnf 2>/dev/null")
+            .map(|o| o.stdout.trim() == "/usr/bin/dnf5")
+            .unwrap_or(false),
+    };
+    let fail_shape = |mut f: Res, failures: Vec<Value>| -> Res {
+        if dnf5 {
+            if !failures.is_empty() {
+                f.insert("failures".into(), Value::Array(failures));
+            }
+            f
+        } else {
+            if !failures.is_empty() {
+                f.insert("failures".into(), Value::Array(failures));
+            }
+            f.insert("results".into(), Value::Array(vec![]));
+            f
+        }
+    };
     let state = st(a, "state").unwrap_or_else(|| "present".into());
     let names = if a.contains_key("name") {
         list(a, "name")
@@ -198,9 +233,8 @@ pub(super) fn dnf(a: &Args, ctx: &Ctx) -> Result<Res> {
         .collect();
     if !failures.is_empty() && (verb == "install" || verb == "upgrade") && state != "absent" {
         let mut f = fail("Failed to install some of the specified packages");
-        f.insert("failures".into(), Value::Array(failures));
         f.insert("rc".into(), 1.into());
-        f.insert("results".into(), Value::Array(vec![]));
+        let f = fail_shape(f, failures);
         return Ok(f);
     }
     let nothing = dry_text.contains("Nothing to do")
@@ -209,9 +243,24 @@ pub(super) fn dnf(a: &Args, ctx: &Ctx) -> Result<Res> {
         || (verb == "upgrade" && dry_text.contains("Nothing to do"));
     let broken = dry.rc != 0 && !dry_text.contains("Operation aborted") && !nothing;
     if broken {
-        let mut f = fail(depsolve_msg(&dry_text));
+        let mut f = if dnf5 {
+            let fails: Vec<Value> = dry_text
+                .lines()
+                .skip_while(|l| !l.contains("Problem:"))
+                .map(|l| Value::String(l.trim_start().to_string()))
+                .collect();
+            let mut f = fail("Depsolve Error occurred");
+            if !fails.is_empty() {
+                f.insert("failures".into(), Value::Array(fails));
+            }
+            f
+        } else {
+            fail(depsolve_msg(&dry_text))
+        };
         f.insert("rc".into(), dry.rc.into());
-        f.insert("results".into(), Value::Array(vec![]));
+        if !dnf5 {
+            f.insert("results".into(), Value::Array(vec![]));
+        }
         return Ok(f);
     }
     if nothing {
@@ -260,9 +309,15 @@ pub(super) fn dnf(a: &Args, ctx: &Ctx) -> Result<Res> {
         .exec(&format!("{base}{dl} {verb_cmd} {specs} 2>&1"))?;
     let text = format!("{}{}", o.stdout, o.stderr);
     if o.rc != 0 {
-        let mut f = fail(depsolve_msg(&text));
+        let mut f = if dnf5 {
+            fail("Depsolve Error occurred")
+        } else {
+            fail(depsolve_msg(&text))
+        };
         f.insert("rc".into(), o.rc.into());
-        f.insert("results".into(), Value::Array(vec![]));
+        if !dnf5 {
+            f.insert("results".into(), Value::Array(vec![]));
+        }
         return Ok(f);
     }
     let mut results = parse_results(&text);

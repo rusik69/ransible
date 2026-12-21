@@ -95,8 +95,16 @@ means landed earlier and re-verified here.
     `community.general.pacman` (inventory, `--print-format` dry-runs, diff,
     packages/msg/changed, missing package failure) matches real on Arch for
     present/latest/absent and check mode in `make lab-distro-audit`.
-25. Fedora/RHEL 10 containers in the lab for newer Python/dnf5 coverage.
-26. Ubuntu 26.04 container once available for Python 3.14/dnf? coverage.
+25. ~~Fedora/RHEL 10 containers in the lab for newer Python/dnf5 coverage.~~
+    **done**: provisioned `test-fedora43` (VMID 127, Python 3.14, dnf5) and
+    `test-rocky10` (VMID 128, Python 3.12, dnf4); `make lab-audit` 11/11 hosts
+    match facts; `make lab-module-audit` 11/11; Fedora 43 dnf5 backend failure
+    shape (`results` omitted, `failures` retained) and Rocky 10 depsolve error
+    wording match real in `lab_distro_audit`.
+26. ~~Ubuntu 26.04 container once available for Python 3.14/dnf? coverage.~~
+    **done**: provisioned `test-ubuntu2604` (VMID 129, Python 3.14.4); facts,
+    module matrix, checkout-mode, apt/user/group/service/hostname/timezone/
+    locale/mount/cron/reboot matrix all match real (`28 checks`).
 27. ~~Alpine busybox applet parity audit (`service`, `mount`, `cron`, `user`,
     `group`) via `tests/tools/busybox_parity.sh` extended to lab hosts.~~
     **done**: `make lab-distro-audit` covers Alpine apk check-mode, OpenRC
@@ -150,8 +158,17 @@ means landed earlier and re-verified here.
     wording; lab audit covers present/absent/install check, missing package and
     non-essential removal; cache_valid_time/policy_rc_d/deb822 remain covered by
     existing probe/e2e fixtures (not all re-run as destructive lab cases).
-42. Debian: `apt_repository` PPA key handling error matrices.
-43. Ubuntu: `snap` and `apt` interaction on 24.04.
+42. ~~Debian: `apt_repository` PPA key handling error matrices.~~ **done**:
+    native PPA branch checks apt-key/gpg presence (Debian 13 / Ubuntu 26 exact
+    early failure), fetches Launchpad metadata via wget, reproduces HTTP 404
+    wording (`failed to fetch PPA information, error was: HTTP Error 404: Not
+    Found`), runs apt-key export and mirrors its failure payload (Ubuntu 24.04
+    missing gnupg), and reports real `repo/state/sources_added/sources_removed`
+    shapes; check-mode matrix matches 9/9 cases across Debian 13, Ubuntu 24.04
+    and Ubuntu 26.04 in `lab-distro-audit`.
+43. Ubuntu: `snap` and `apt` interaction on 24.04. **blocked**: minimal lab
+    image has no `snapd` (`command -v snap` absent); installing/snapd seeding
+    needs a VM or a snap-capable LXC, tracked separately.
 44. ~~Alpine: `apk` module install/upgrade/remove/virtual packages differential.~~
     **done (check-mode/idempotence parity)**: native `community.general.apk`
     path (world/toplevel, virtual packages, query_latest, simulate in check
@@ -170,7 +187,9 @@ means landed earlier and re-verified here.
     existing dnf module and exercised by e2e/module fixtures.
 47. ~~AlmaLinux 10: dnf5 module parity (already dnf-mod e2e container).~~
     **done (check-mode parity)**: EL10 check-mode transaction results and
-    no-match diagnostics match real in `make lab-distro-audit`.
+    no-match diagnostics match real in `make lab-distro-audit`; Fedora 43's
+    dnf5 backend (`pkg_mgr=dnf5`, `/usr/bin/dnf -> dnf5`) omits `results` in
+    failure results and reports dnf5 depsolve failures like real.
 48. ~~Arch: `pacman` module (name/state/update_cache/upgrade_extra_args).~~
     **done (idempotence/check-mode parity)**: see item 24; native module supports
     name/state/update_cache/upgrade_extra_args and matches real Arch checks.
@@ -338,6 +357,10 @@ means landed earlier and re-verified here.
 
 91. `community.general` open modules: `xml`, `json_query`, `sysrc`, `zfs`,
     `zpool`, `sysupgrade`, `pkgng`, `opkg`, `portage`, `slackpkg`, `xbps`.
+    **done (subset)**: `sysrc`/`pkgng` earlier; `json_query` verified with
+    backtick-plain literals against real (jmespath installed), probe
+    `random_pet_query`; remaining `xml`/`zfs`/`zpool`/`sysupgrade`/`opkg`/
+    `portage`/`slackpkg`/`xbps` tracked.
 92. `ansible.utils.validate` JSON-schema filter.
 93. **done (subset)**: `merge_variables` (regex/prefix/suffix, initial value,
     override error/warn/ignore, deep/shallow/replace/keep dict merge,
@@ -346,8 +369,10 @@ means landed earlier and re-verified here.
     evaluation with `item` context), and filters `to_prettytable` (matching
     prettytable rendering/alignment/errors) and `hashids_encode`/
     `hashids_decode` match real ansible/community.general on a new
-    `extra_lookups`/`extra_filters` probe pair. Remaining from this item:
-    `dig`, `random_pet`, `passwordstore`, `keyring`.
+    `extra_lookups`/`extra_filters` probe pair. Also added
+    `community.general.random_pet` with generated petname word lists + probe
+    `random_pet_query`, and verified `json_query` query literals/errors subset.
+    Remaining from this item: `dig`, `passwordstore`, `keyring`.
 94. Kubernetes/docker/podman plugin matrix completion (podman_pod/play, k8s
     wait/diff).
 95. Server: OIDC/LDAP end-to-end CI containers, RBAC/audit polish.

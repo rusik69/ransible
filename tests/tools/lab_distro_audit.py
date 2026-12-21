@@ -2,7 +2,8 @@
 """Cross-distro differential audit across the Proxmox OS lab.
 
 Covers the per-distro compatibility matrix on Debian 13, Ubuntu 24.04,
-Alpine 3.24, Rocky 9, AlmaLinux 10, Arch, openSUSE Leap 16 and FreeBSD 15:
+Alpine 3.24, Rocky 9/10, AlmaLinux 10, Arch, openSUSE Leap 16, Fedora 43,
+Ubuntu 26.04 and FreeBSD 15:
 
 - package modules (apt/apk/dnf/pacman/zypper/pkgng): check-mode idempotence,
   missing-package error wording, deep result comparison
@@ -37,6 +38,9 @@ HOSTS_DEFAULT = [
     "test-almalinux10",
     "test-arch",
     "test-opensuse16",
+    "test-fedora43",
+    "test-rocky10",
+    "test-ubuntu2604",
     "freebsd15",
 ]
 PACKAGES = {
@@ -47,6 +51,9 @@ PACKAGES = {
     "test-almalinux10": ("dnf", "bash", "findutils"),
     "test-arch": ("pacman", "bash", "linux-firmware"),
     "test-opensuse16": ("zypper", "bash", "python3"),
+    "test-fedora43": ("dnf", "bash", "findutils"),
+    "test-rocky10": ("dnf", "bash", "tzdata"),
+    "test-ubuntu2604": ("apt", "bash", "tzdata"),
     "freebsd15": ("community.general.pkgng", "FreeBSD-acct", "FreeBSD-acct"),
 }
 USER = "ransible_audit_usr"
@@ -241,7 +248,7 @@ def audit_host(lab: Lab, host: str, failures: list):
         b = lab.engine("ransible", host, mod, args, ["--check"])
         if check_pair(failures, f"{host} {mod} {label}", a, b):
             ok_count += 1
-    if host in ("test-debian13", "test-ubuntu2404"):
+    if host in ("test-debian13", "test-ubuntu2404", "test-ubuntu2604"):
         a = lab.engine("real", host, "apt", "name=zsh state=present", ["--check"])
         b = lab.engine("ransible", host, "apt", "name=zsh state=present", ["--check"])
         if check_pair(failures, f"{host} apt install check", a, b):
@@ -381,7 +388,7 @@ def audit_host(lab: Lab, host: str, failures: list):
             ok_count += 1
 
     # --- locale_gen check (Debian/Ubuntu) ---
-    if host in ("test-debian13", "test-ubuntu2404"):
+    if host in ("test-debian13", "test-ubuntu2404", "test-ubuntu2604"):
         for args in [
             "name=C.UTF-8 state=present",
             "name=en_US.UTF-8 state=present",
@@ -391,6 +398,18 @@ def audit_host(lab: Lab, host: str, failures: list):
             a = lab.engine("real", host, "locale_gen", args, ["--check"])
             b = lab.engine("ransible", host, "locale_gen", args, ["--check"])
             if check_pair(failures, f"{host} locale_gen {args}", a, b):
+                ok_count += 1
+
+    # --- apt_repository PPA error matrix (Debian/Ubuntu) ---
+    if host in ("test-debian13", "test-ubuntu2404", "test-ubuntu2604"):
+        for args in [
+            "repo=ppa:deadsnakes/ppa state=present",
+            "repo=ppa:invaliduser/notapackage state=present",
+            "repo=ppa:deadsnakes/ppa state=absent",
+        ]:
+            a = lab.engine("real", host, "apt_repository", args, ["--check"])
+            b = lab.engine("ransible", host, "apt_repository", args, ["--check"])
+            if check_pair(failures, f"{host} apt_repository {args}", a, b):
                 ok_count += 1
 
     # --- mount check-mode matrix ---

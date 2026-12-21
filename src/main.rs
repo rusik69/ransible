@@ -11,6 +11,7 @@ mod lookup;
 mod modules;
 mod modules_extra;
 mod mysql;
+mod petname_words;
 mod playbook;
 mod pyfmt;
 mod pyre;

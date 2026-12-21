@@ -516,6 +516,79 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
             out.dedup();
             Ok(out.into_iter().map(Value::String).collect())
         }
+        "random_pet" => {
+            use rand::RngExt;
+            if let Some(t) = args.first() {
+                let _ = t;
+                return Err("The lookup plugin does not accept positional arguments".into());
+            }
+            for k in kw.keys() {
+                if !matches!(k.as_str(), "words" | "length" | "prefix" | "separator") {
+                    return Err(format!("Unsupported parameters for random_pet: {k}"));
+                }
+            }
+            let int_opt = |k: &str, d: i64| -> Result<i64, String> {
+                match kw.get(k) {
+                    None | Some(Value::Null) => Ok(d),
+                    Some(v) => v
+                        .as_i64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                        .ok_or_else(|| format!("random_pet: {k} must be an integer")),
+                }
+            };
+            let words_n = int_opt("words", 2)?;
+            let mut letters = int_opt("length", 6)?;
+            if letters < 3 {
+                letters = 3;
+            }
+            let letters = letters.max(0) as usize;
+            let separator = kw
+                .get("separator")
+                .and_then(|v| v.as_str())
+                .unwrap_or("-")
+                .to_string();
+            let prefix = kw
+                .get("prefix")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let filter = |list: &[&str]| -> Vec<String> {
+                list.iter()
+                    .filter(|w| w.chars().count() <= letters)
+                    .map(|w| (*w).to_string())
+                    .collect()
+            };
+            let adjs = filter(crate::petname_words::ADJECTIVES);
+            let advs = filter(crate::petname_words::ADVERBS);
+            let names = filter(crate::petname_words::NAMES);
+            let mut r = rand::rng();
+            let mut pick = |list: &[String]| -> Result<String, String> {
+                if list.is_empty() {
+                    return Err("random_pet: no word fits the requested length".into());
+                }
+                Ok(list[r.random_range(0..list.len())].clone())
+            };
+            let mut parts: Vec<String> = vec![];
+            if words_n == 1 {
+                parts.push(pick(&names)?);
+            } else if words_n == 2 {
+                parts.push(pick(&adjs)?);
+                parts.push(pick(&names)?);
+            } else {
+                if words_n > 2 {
+                    for _ in 0..(words_n - 2) {
+                        parts.push(pick(&advs)?);
+                    }
+                }
+                parts.push(pick(&adjs)?);
+                parts.push(pick(&names)?);
+            }
+            let mut value = parts.join(&separator);
+            if !prefix.is_empty() {
+                value = format!("{prefix}{separator}{value}");
+            }
+            Ok(vec![Value::String(value)])
+        }
         "random_string" => {
             use rand::RngExt;
             let n = kw.get("length").and_then(|v| v.as_u64()).unwrap_or(8) as usize;

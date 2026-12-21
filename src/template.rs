@@ -405,7 +405,43 @@ impl Templar {
         env.add_filter(
             "json_query",
             |v: MValue, q: String| -> Result<MValue, Error> {
-                let expr = jmespath::compile(&q).map_err(|e| err(format!("json_query: {e}")))?;
+                // Python jmespath accepts backtick literals whose body is not
+                // JSON (`` `cluster1` ``) as strings; the Rust parser requires
+                // JSON, so quote such literals the way python-jmespath does.
+                let mut norm = String::with_capacity(q.len());
+                let chars: Vec<char> = q.chars().collect();
+                let mut i = 0;
+                while i < chars.len() {
+                    if chars[i] == '`' {
+                        let mut j = i + 1;
+                        let mut body = String::new();
+                        while j < chars.len() && chars[j] != '`' {
+                            if chars[j] == '\\' && j + 1 < chars.len() && chars[j + 1] == '`' {
+                                body.push('`');
+                                j += 2;
+                            } else {
+                                body.push(chars[j]);
+                                j += 1;
+                            }
+                        }
+                        if j < chars.len() {
+                            if serde_json::from_str::<Value>(&body).is_err() {
+                                norm.push('`');
+                                norm.push_str(&serde_json::to_string(&body).unwrap_or_default());
+                                norm.push('`');
+                            } else {
+                                norm.push('`');
+                                norm.push_str(&body);
+                                norm.push('`');
+                            }
+                            i = j + 1;
+                            continue;
+                        }
+                    }
+                    norm.push(chars[i]);
+                    i += 1;
+                }
+                let expr = jmespath::compile(&norm).map_err(|e| err(format!("json_query: {e}")))?;
                 let data = jmespath::Variable::from_serializable(to_json_val(&v))
                     .map_err(|e| err(e.to_string()))?;
                 let out = expr

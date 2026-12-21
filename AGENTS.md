@@ -117,6 +117,9 @@ on `vmbr0`, `root` SSH key auth, `python3` installed for real-Ansible targets,
 | 124 | `test-almalinux10` | AlmaLinux 10 | 192.168.178.225 |
 | 125 | `test-arch` | Arch Linux | 192.168.178.226 |
 | 126 | `test-opensuse16` | openSUSE Leap 16.0 | 192.168.178.227 |
+| 127 | `test-fedora43` | Fedora 43 (Container Image) | 192.168.178.228 |
+| 128 | `test-rocky10` | Rocky Linux 10.0 | 192.168.178.229 |
+| 129 | `test-ubuntu2604` | Ubuntu 26.04 LTS | 192.168.178.230 |
 
 Templates on `local` (`pveam available --section system`): Debian 12/13,
 Ubuntu 24.04/26.04/26.10, Alpine 3.23/3.24, Rocky 9/10, AlmaLinux 9/10,

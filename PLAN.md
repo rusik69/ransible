@@ -19,10 +19,10 @@ Round 7 (2026-12-20) is the OS/distro compatibility pass driven by the full
 Proxmox lab (`tests/proxmox/inventory.ini`): interpreter discovery
 (`discovered_interpreter_python` + warning + `ansible_python_interpreter` var),
 Linux distribution facts matching ansible-core 2.22's OSDIST_LIST scan across
-Debian/Ubuntu/Alpine/Rocky/AlmaLinux/Arch/openSUSE, complete FreeBSD facts and
+Debian/Ubuntu/Alpine/Rocky/AlmaLinux/Arch/openSUSE/Fedora, complete FreeBSD facts and
 network/hardware/mount/device/network/capability parity, and the
-`tests/tools/lab_facts_audit.py` differential audit now green on all 8 lab
-hosts (7 Linux distros + FreeBSD). Fact gathering is Python-free on targets:
+`tests/tools/lab_facts_audit.py` differential audit now green on all 11 lab
+hosts (10 Linux distros including Fedora 43, Rocky 10, Ubuntu 26.04 + FreeBSD). Fact gathering is Python-free on targets:
 all probe/helper commands are shell/Rust, and Python is invoked only when an
 interpreter exists, for optional `ansible_python` metadata. See `COMPATIBILITY.md` "Round 7",
 `IMPROVEMENTS_ROUND7.md` for the 100-item round-7 plan, `make lab-audit` and

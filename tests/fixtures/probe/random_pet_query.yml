@@ -1,0 +1,20 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    data:
+      domain:
+        cluster: [{name: cluster1}, {name: cluster2}]
+        server:
+          - {name: server11, cluster: cluster1, port: '8080'}
+          - {name: server12, cluster: cluster1, port: '8090'}
+          - {name: server21, cluster: cluster2, port: '9080'}
+  tasks:
+    - debug:
+        msg:
+          - "{{ lookup('community.general.random_pet', words=3, length=4, separator='_') | regex_search('^[a-z]{1,4}_[a-z]{1,4}_[a-z]{1,4}$') is not none }}"
+          - "{{ lookup('community.general.random_pet', words=1, length=3) | regex_search('^[a-z]{1,3}$') is not none }}"
+          - "{{ lookup('community.general.random_pet', words=2, length=4, prefix='pre', separator='.') | regex_search('^pre\\.[a-z]{1,4}\\.[a-z]{1,4}$') is not none }}"
+          - "{{ data | community.general.json_query('domain.cluster[*].name') }}"
+          - "{{ data | community.general.json_query('domain.server[?cluster==`cluster1`].port') }}"
+          - "{{ data | community.general.json_query('domain.server[?starts_with(name, `server1`)].{n: name, p: port}') }}"
+          - "{{ data | community.general.json_query('domain.server[*].port | sort(@)') }}"

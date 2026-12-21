@@ -1,0 +1,40 @@
+/opt/ansible-venv/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": [
+        true,
+        true,
+        true,
+        [
+            "cluster1",
+            "cluster2"
+        ],
+        [
+            "8080",
+            "8090"
+        ],
+        [
+            {
+                "n": "server11",
+                "p": "8080"
+            },
+            {
+                "n": "server12",
+                "p": "8090"
+            }
+        ],
+        [
+            "8080",
+            "8090",
+            "9080"
+        ]
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

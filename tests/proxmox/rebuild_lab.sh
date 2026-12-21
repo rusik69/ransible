@@ -18,6 +18,9 @@ LAB=(
   "124|test-almalinux10|192.168.178.225|local:vztmpl/almalinux-10-default_20250617_amd64.tar.xz"
   "125|test-arch|192.168.178.226|local:vztmpl/archlinux-base_20250601_amd64.tar.zst"
   "126|test-opensuse16|192.168.178.227|local:vztmpl/opensuse-16.0-default_20250618_amd64.tar.xz"
+  "127|test-fedora43|192.168.178.228|hdd:vztmpl/fedora-43-default_20260115_amd64.tar.xz"
+  "128|test-rocky10|192.168.178.229|hdd:vztmpl/rockylinux-10-default_20251001_amd64.tar.xz"
+  "129|test-ubuntu2604|192.168.178.230|hdd:vztmpl/ubuntu-26.04-standard_26.04-1_amd64.tar.zst"
 )
 
 if ! command -v pct >/dev/null 2>&1; then
@@ -85,8 +88,11 @@ for row in "${LAB[@]}"; do
     test-arch)
       pct exec "$vmid" -- sh -c 'pacman -Sy --needed --noconfirm openssh python >/dev/null && systemctl enable --now sshd >/dev/null' || true
       ;;
-    test-debian13|test-ubuntu2404)
+    test-debian13|test-ubuntu2404|test-ubuntu2604)
       pct exec "$vmid" -- sh -c 'systemctl enable --now ssh >/dev/null 2>&1 || systemctl enable --now sshd >/dev/null 2>&1 || true' || true
+      ;;
+    test-fedora43|test-rocky10)
+      pct exec "$vmid" -- sh -c 'dnf install -y openssh-server python3 >/dev/null 2>&1; systemctl enable --now sshd >/dev/null 2>&1 || true' || true
       ;;
     *)
       pct exec "$vmid" -- sh -c 'systemctl enable --now sshd >/dev/null 2>&1 || true' || true

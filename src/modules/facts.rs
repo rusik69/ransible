@@ -55,7 +55,7 @@ sec date; date '+%Y|%m|%d|%H|%M|%S|%s|%Z|%z|%A|%u|%V|%j|%y'; date -u '+%Y%m%dT%H
 sec capsh; command -v capsh >/dev/null 2>&1 && capsh --print 2>/dev/null
 sec virt; systemd-detect-virt 2>/dev/null; systemd-detect-virt --container 2>/dev/null; systemd-detect-virt --vm 2>/dev/null; [ -f /.dockerenv ] && echo dockerenv; [ -f /run/.containerenv ] && echo containerenv; grep -qa 'container=' /proc/1/environ 2>/dev/null && tr '\0' '\n' </proc/1/environ | sed -n 's/^container=//p'
 sec bsdvirt; for k in kern.vm_guest hw.hv_vendor security.jail.jailed hw.model; do printf '%s=%s\n' "$k" "$(sysctl -n "$k" 2>/dev/null)"; done; kldstat -q -m vmm 2>/dev/null && echo vmm=1
-sec pkgmgr; for m in apt-get dnf yum zypper apk pacman brew pkg pkgng; do command -v $m >/dev/null 2>&1 && { echo $m; break; }; done
+sec pkgmgr; for m in apt-get dnf yum zypper apk pacman brew pkg pkgng; do if command -v $m >/dev/null 2>&1; then if [ "$m" = dnf ] && [ "$(readlink -f /usr/bin/dnf 2>/dev/null)" = /usr/bin/dnf5 ]; then echo dnf5; else echo $m; fi; break; fi; done
 sec svcmgr; if [ -d /run/systemd/system ]; then echo systemd; elif [ -f /sbin/openrc ]; then echo openrc; elif [ "$(uname -s)" = FreeBSD ]; then echo bsdinit; else cat /proc/1/comm 2>/dev/null; fi
 sec python; [ -n "$PYBIN" ] && $PYBIN -c 'import sys,ssl;print(sys.executable);print("%d.%d.%d.%s.%d"%(sys.version_info[0],sys.version_info[1],sys.version_info[2],sys.version_info[3],sys.version_info[4]));print(sys.implementation.name);print(hasattr(ssl,"SSLContext"))' 2>/dev/null
 sec systemd; systemctl --version 2>/dev/null | head -2
@@ -273,6 +273,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         "Amazon Linux" => "Amazon".to_string(),
         d => d.split_whitespace().next().unwrap_or("").to_string(),
     };
+    let allow_empty_codename = osv("ID").eq_ignore_ascii_case("fedora");
     let mut codename = {
         let c = osv("VERSION_CODENAME");
         if !c.is_empty() {
@@ -284,12 +285,21 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             } else {
                 // RHEL-family os-release files carry the codename in the VERSION
                 // attribute's parenthetical (e.g. Rocky's VERSION="9.9 (Blue Onyx)");
-                // the distro library real ansible consults parses it from there
-                // (distro.codename() -> _os_release VERSION). Match that.
-                let v = osv("VERSION");
-                match v.rsplit_once(" (") {
-                    Some((_, rest)) => rest.trim_end_matches(')').trim().to_string(),
-                    None => String::new(),
+                // the distro library real ansible consults returns it for those
+                // distros. Fedora's VERSION="43 (Container Image)" parenthetical is
+                // a variant label, not a codename (real reports "").
+                let id = osv("ID").to_lowercase();
+                if matches!(
+                    id.as_str(),
+                    "rhel" | "centos" | "rocky" | "almalinux" | "ol" | "oracle" | "scientific"
+                ) {
+                    let v = osv("VERSION");
+                    match v.rsplit_once(" (") {
+                        Some((_, rest)) => rest.trim_end_matches(')').trim().to_string(),
+                        None => String::new(),
+                    }
+                } else {
+                    String::new()
                 }
             }
         }
@@ -339,7 +349,14 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         {
             ver = av;
         }
-        if codename.is_empty() {
+        if codename.is_empty() && osv("ID").eq_ignore_ascii_case("centos") {
+            // CentOS Stream's OSDIST parser sets distribution_release=Stream from
+            // the /etc/os-release text; CentOS Linux leaves it empty/NA.
+            if osv("VERSION").contains("Stream") || osv("PRETTY_NAME").contains("Stream") {
+                codename = "Stream".to_string();
+            }
+        }
+        if codename.is_empty() && !allow_empty_codename {
             codename = "NA".to_string();
         }
         if ver.is_empty() {

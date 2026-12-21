@@ -2233,8 +2233,227 @@ pub(super) fn deb822_repository(a: &Args, ctx: &Ctx) -> Result<Res> {
     Ok(r)
 }
 
+fn apt_repo_state(
+    repo: &str,
+    state: &str,
+    changed: bool,
+    added: Vec<Value>,
+    removed: Vec<Value>,
+) -> Res {
+    let mut r = res(changed);
+    r.insert("repo".into(), repo.into());
+    r.insert("state".into(), state.into());
+    r.insert("sources_added".into(), Value::Array(added));
+    r.insert("sources_removed".into(), Value::Array(removed));
+    r
+}
+
+fn apt_repository_ppa(a: &Args, ctx: &Ctx, repo: &str) -> Result<Res> {
+    // UbuntuSourcesList checks for apt-key or gpg before doing any work.
+    let apt_key = ctx
+        .conn
+        .exec("command -v apt-key 2>/dev/null")
+        .map(|o| {
+            if o.rc == 0 {
+                o.stdout.trim().to_string()
+            } else {
+                String::new()
+            }
+        })
+        .unwrap_or_default();
+    let gpg = ctx
+        .conn
+        .exec("command -v gpg 2>/dev/null")
+        .map(|o| {
+            if o.rc == 0 {
+                o.stdout.trim().to_string()
+            } else {
+                String::new()
+            }
+        })
+        .unwrap_or_default();
+    if apt_key.is_empty() && gpg.is_empty() {
+        return Ok(fail(
+            "Either apt-key or gpg binary is required, but neither could be found.The apt-key CLI has been deprecated and removed in modern Debian and derivatives, you might want to use \"deb822_repository\" instead.",
+        ));
+    }
+    let ppa = repo.trim().strip_prefix("ppa:").unwrap_or("");
+    let mut it = ppa.splitn(2, '/');
+    let owner = it.next().unwrap_or("").trim();
+    let name = it.next().unwrap_or("ppa").trim();
+    if owner.is_empty() {
+        return Ok(fail(format!("Invalid repository string: {repo}")));
+    }
+    let codename = if let Some(c) = st(a, "codename") {
+        c
+    } else {
+        ctx.conn
+            .exec(r#"sh -c '. /etc/os-release 2>/dev/null; printf %s "${VERSION_CODENAME:-$UBUNTU_CODENAME}"'"#)
+            .map(|o| o.stdout.trim().to_string())
+            .unwrap_or_default()
+    };
+    let source =
+        format!("deb https://ppa.launchpadcontent.net/{owner}/{name}/ubuntu {codename} main");
+    let safe = source
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect::<String>();
+    let fname = st(a, "filename").unwrap_or_else(|| {
+        source
+            .split_whitespace()
+            .filter(|w| !w.starts_with('[') && *w != "deb" && *w != "deb-src")
+            .take(1)
+            .collect::<Vec<_>>()
+            .join("_")
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect::<String>()
+    });
+    let path = format!("/etc/apt/sources.list.d/{fname}.list");
+    let exists = ctx
+        .conn
+        .exec(&format!(
+            "grep -RqsF -- {} /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null",
+            q(&source)
+        ))?
+        .rc
+        == 0;
+    let state = st(a, "state").unwrap_or_else(|| "present".into());
+    if state == "absent" {
+        if !exists {
+            return Ok(apt_repo_state(repo, "absent", false, vec![], vec![]));
+        }
+        if !ctx.check {
+            let _ = ctx.conn.exec(&format!(
+                "for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do [ -f \"$f\" ] && sed -i {} \"$f\"; done",
+                q(&format!("/{}/d", source.replace('/', "\\/")))
+            ));
+        }
+        return Ok(apt_repo_state(
+            repo,
+            "absent",
+            true,
+            vec![],
+            vec![Value::String(path)],
+        ));
+    }
+    if exists {
+        return Ok(apt_repo_state(repo, &state, false, vec![], vec![]));
+    }
+    // Fetch the PPA metadata from Launchpad like UbuntuSourcesList._get_ppa_info.
+    let url = format!("https://api.launchpad.net/1.0/~{owner}/+archive/{name}");
+    let fetch = ctx.conn.exec(&format!(
+        "d=$(mktemp -d); wget -S -O \"$d/b\" {} 2>\"$d/h\"; rc=$?; echo \"@@RC=$rc\"; echo @@H; cat \"$d/h\"; echo @@B; cat \"$d/b\"; rm -rf \"$d\"",
+        q(&url)
+    ))?;
+    let all = format!("{}{}", fetch.stdout, fetch.stderr);
+    let (hdr, body) = match all.split_once("@@B") {
+        Some((h, b)) => (h.to_string(), b.to_string()),
+        None => (String::new(), String::new()),
+    };
+    let rc: i32 = hdr
+        .lines()
+        .find_map(|l| l.strip_prefix("@@RC="))
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(fetch.rc);
+    if rc != 0 {
+        let status = hdr.lines().find_map(|l| {
+            let l = l.trim();
+            let rest = l
+                .strip_prefix("HTTP/")
+                .and_then(|r| r.split_once(' '))
+                .map(|(_, r)| r)?;
+            let mut p = rest.splitn(2, ' ');
+            let code = p.next()?.trim();
+            let reason = p.next().unwrap_or("").trim();
+            code.parse::<u16>().ok().map(|c| (c, reason.to_string()))
+        });
+        let msg = match status {
+            Some((c, reason)) => {
+                format!("failed to fetch PPA information, error was: HTTP Error {c}: {reason}")
+            }
+            None => format!(
+                "failed to fetch PPA information, error was: Request failed: wget exited with status {rc}"
+            ),
+        };
+        return Ok(fail(msg));
+    }
+    let fp = serde_json::from_str::<Value>(body.trim())
+        .ok()
+        .and_then(|v| {
+            v.get("signing_key_fingerprint")
+                .and_then(|x| x.as_str())
+                .map(String::from)
+        })
+        .unwrap_or_default();
+    let mut key_exists = false;
+    if !apt_key.is_empty() && !fp.is_empty() {
+        let cmd = format!("LC_ALL=C {} export {}", q(&apt_key), q(&fp));
+        let o = ctx.conn.exec(&cmd)?;
+        if o.rc != 0 {
+            let mut r = fail(o.stderr.trim().to_string());
+            r.insert(
+                "cmd".into(),
+                Value::Array(vec![
+                    apt_key.clone().into(),
+                    "export".into(),
+                    fp.clone().into(),
+                ]),
+            );
+            r.insert("rc".into(), o.rc.into());
+            r.insert("stdout".into(), o.stdout.clone().into());
+            r.insert("stderr".into(), o.stderr.clone().into());
+            let split =
+                |s: &str| Value::Array(s.lines().map(|l| Value::String(l.to_string())).collect());
+            r.insert("stdout_lines".into(), split(&o.stdout));
+            r.insert("stderr_lines".into(), split(&o.stderr));
+            return Ok(r);
+        }
+        key_exists = !o.stderr.contains("nothing exported");
+    }
+    if !key_exists && !ctx.check && !fp.is_empty() {
+        // Add the signing key the way UbuntuSourcesList does.
+        if !apt_key.is_empty() {
+            let cmd = format!(
+                "{} adv --recv-keys --no-tty --keyserver hkp://keyserver.ubuntu.com:80 {}",
+                q(&apt_key),
+                q(&fp)
+            );
+            let o = ctx.conn.exec(&cmd)?;
+            if o.rc != 0 {
+                return Ok(fail(o.stderr.trim().to_string()));
+            }
+        }
+    }
+    let content = format!("{source}\n");
+    if ctx.check {
+        return Ok(apt_repo_state(
+            repo,
+            &state,
+            true,
+            vec![Value::String(path)],
+            vec![],
+        ));
+    }
+    let _ = safe;
+    let r = put_content(&Map::new(), ctx, &path, content.as_bytes())?;
+    if r.get("changed").and_then(|c| c.as_bool()) == Some(true) && bo(a, "update_cache", true) {
+        ctx.conn.exec("apt-get update -qq")?;
+    }
+    Ok(apt_repo_state(
+        repo,
+        &state,
+        r.get("changed").and_then(|c| c.as_bool()).unwrap_or(true),
+        vec![Value::String(path)],
+        vec![],
+    ))
+}
+
 pub(super) fn apt_repository(a: &Args, ctx: &Ctx) -> Result<Res> {
     let repo = st(a, "repo").ok_or_else(|| anyhow!("missing repo"))?;
+    if repo.trim().starts_with("ppa:") {
+        return apt_repository_ppa(a, ctx, &repo);
+    }
     let fname = st(a, "filename").unwrap_or_else(|| {
         repo.chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })

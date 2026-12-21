@@ -22,7 +22,9 @@ Leap 16, FreeBSD 15, plus the Windows error matrix).
   `community.general.shutdown`.
 - **CLI/ops**: `--step` prompts, SIGINT exit 99 without flushing handlers,
   fact-cache/gathering environment parity, hostname/timezone/locale_gen parity.
-- **Lab & CI**: `make lab-distro-audit` (8 hosts), golden fact snapshots
+- **Lab & CI**: `make lab-distro-audit` (11 hosts: Debian 13, Ubuntu 24.04/26.04,
+  Alpine 3.24, Rocky 9/10, AlmaLinux 10, Arch, openSUSE Leap 16, Fedora 43,
+  FreeBSD 15), golden fact snapshots
   (`make lab-golden-audit`), `make lab-all`, nightly lab workflow, Linux lab
   rebuild script.
 
@@ -973,5 +975,7 @@ identical to the normal run; only `ansible_python`, `ansible_python_version` and
   subcommands; password file env vars (`ANSIBLE_CONNECTION_PASSWORD_FILE`,
   `ANSIBLE_BECOME_PASSWORD_FILE`) are honoured.
 - Collection filters/lookups: native `community.general.merge_variables`,
-  `dependent`, `to_prettytable`, `hashids_encode`/`hashids_decode`, verified
-  against real with the new `extra_lookups`/`extra_filters` probe fixtures.
+  `dependent`, `to_prettytable`, `hashids_encode`/`hashids_decode`,
+  `random_pet` (generated petname word lists), and `json_query` (including
+  backtick-plain jmespath literals), verified against real with the new
+  `extra_lookups`/`extra_filters`/`random_pet_query` probe fixtures.
