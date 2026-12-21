@@ -378,7 +378,7 @@ impl Runner {
             self.prompt_vars(play, &mut prompted_unsafe)?;
         }
         *self.free_banner.lock().unwrap() = None;
-        self.banner("PLAY", &play.name);
+        self.banner("PLAY", &play.name, Vec::new());
         if let Some(strategy) = &play.strategy_raw {
             let short = strategy.rsplit('.').next().unwrap_or(strategy);
             if !matches!(short, "linear" | "free" | "host_pinned" | "debug") {
@@ -512,7 +512,7 @@ impl Runner {
             }
             if bi > 0 {
                 // each serial batch gets its own PLAY banner
-                self.banner("PLAY", &play.name);
+                self.banner("PLAY", &play.name, Vec::new());
             }
             ps.play_hosts["batch"] = Value::Array(
                 batch
@@ -580,6 +580,7 @@ impl Runner {
                     kind: "NO MORE HOSTS LEFT".into(),
                     name: String::new(),
                     role: None,
+                    tags: Vec::new(),
                 });
             }
         }

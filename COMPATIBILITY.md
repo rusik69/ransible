@@ -4,6 +4,17 @@ Status is *measured*: `make e2e` runs each case with real `ansible-playbook` and
 against fresh systemd containers (podman) and compares changed/failed/unreachable counts,
 remote state and idempotence (second run = 0 changes).
 
+## Unreleased
+
+- **Selective callback**: `ANSIBLE_STDOUT_CALLBACK=community.general.selective` /
+  `stdout_callback` renders only `print_action`-tagged tasks and failures with
+  exact header/rule/recap formatting and suppressed-task dots; verified
+  byte-identical against real Ansible. `community.general.actionable` emits
+  real's exact removed-plugin error.
+- **Connection/remote-user/port keywords**: task and play keywords now feed
+  `ansible_connection`/`ansible_user`/`ansible_port` during connection
+  resolution (`connection: local` works with explicitly listed hosts).
+
 ## Release v0.6.3 (2026-12-21)
 
 - `ransible config dump` plugin sections for ansible-core 2.22 defaults:

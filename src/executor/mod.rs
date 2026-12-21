@@ -179,6 +179,10 @@ fn tpl(v: &Value) -> bool {
     }
 }
 
+fn task_tags(t: &Task) -> Vec<String> {
+    to_list(t.kw.get("tags"))
+}
+
 fn to_list(v: Option<&Value>) -> Vec<String> {
     match v {
         Some(Value::Array(a)) => a
@@ -225,7 +229,7 @@ impl Runner {
         }
     }
 
-    fn banner(&self, kind: &str, name: &str) {
+    fn banner(&self, kind: &str, name: &str, tags: Vec<String>) {
         if kind == "TASK" || kind == "RUNNING HANDLER" {
             self.time_task(Some(name));
         }
@@ -233,6 +237,7 @@ impl Runner {
             kind: kind.to_string(),
             name: name.to_string(),
             role: None,
+            tags,
         });
     }
 

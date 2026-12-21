@@ -244,6 +244,18 @@ impl Runner {
         if let Some((k, val)) = item {
             v.insert(k.into(), val.clone());
         }
+        // task/play keywords map to connection vars (real: connection keyword
+        // overrides inventory `ansible_connection`, remote_user -> ansible_user,
+        // port -> ansible_port).
+        if let Some(c) = t.kw.get("connection") {
+            v.insert("ansible_connection".into(), c.clone());
+        }
+        if let Some(r) = t.kw.get("remote_user") {
+            v.insert("ansible_user".into(), r.clone());
+        }
+        if let Some(p) = t.kw.get("port") {
+            v.insert("ansible_port".into(), p.clone());
+        }
         v.extend(self.opts.extra_vars.clone());
         v.insert("role_path".into(), t.dir.display().to_string().into());
         if let Some(Value::Array(chain)) = t.kw.get("_parent_roles") {

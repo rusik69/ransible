@@ -351,6 +351,17 @@ means landed earlier and re-verified here.
 88. ~~Shell completions updated for new flags (vault-id forms, server flags).~~
     **done**: clap_complete output includes vault-id / become-flags / server flags.
 89. Callback `dense` and community.general unixy/selective/actionable.
+    **done (subset)**: native `community.general.selective` stdout callback
+    (`ANSIBLE_STDOUT_CALLBACK=community.general.selective` / `stdout_callback`):
+    prints only `print_action`-tagged tasks and failures, dots for suppressed
+    tasks, exact 120-column rule formatting, blank-line handling and sorted
+    recap; verified byte-identical to real Ansible on a mixed local playbook.
+    `community.general.actionable` now fails with real's exact removed-plugin
+    error. Tags are propagated on TASK/RUNNING HANDLER banner events.
+    Also fixed task/play `connection`, `remote_user`, and `port` keywords being
+    ignored for connection construction (`connection: local` now works even when
+    inventory lists a host explicitly). Open: `community.general.dense` and
+    `community.general.unixy` (terminal rewrite / condensed formats).
 90. ~~Config dump plugin sections (round 6 item 5) + CLI source annotations (item 6).~~
     **done (baseline)**: `ransible config dump` now renders plugin sections
     (`BECOME`, `CACHE`, `CALLBACK`, `CLICONF`, `CONNECTION`, `HTTPAPI`,

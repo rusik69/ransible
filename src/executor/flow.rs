@@ -32,6 +32,7 @@ impl Runner {
                         kind: "NO MORE HOSTS LEFT".into(),
                         name: String::new(),
                         role: None,
+                        tags: Vec::new(),
                     });
                 }
                 break;
@@ -66,6 +67,7 @@ impl Runner {
                             kind: "TASK".into(),
                             name: name.clone(),
                             role: None,
+                            tags: task_tags(t),
                         })
                     };
                     if matches!(
@@ -212,7 +214,7 @@ impl Runner {
             && crate::config::get().display_ok_hosts.unwrap_or(true)
             && crate::config::get().display_skipped_hosts.unwrap_or(true);
         if eager_banner {
-            self.banner("TASK", &name);
+            self.banner("TASK", &name, task_tags(t));
         }
         let run_once = t.kw.get("run_once").and_then(loose_bool).unwrap_or(false);
         let target: Vec<usize> = if run_once { vec![act[0]] } else { act.to_vec() };
@@ -276,7 +278,7 @@ impl Runner {
             for (n, (_, r)) in results.iter().enumerate() {
                 if r.events.iter().any(&displayed) && *last != Some(banner_id) {
                     *last = Some(banner_id);
-                    self.banner("TASK", &name);
+                    self.banner("TASK", &name, task_tags(t));
                 }
                 for ev in &r.events {
                     self.sink.emit(ev);
@@ -597,6 +599,7 @@ impl Runner {
             } else {
                 None
             },
+            tags: task_tags(t),
         });
         for &i in act {
             if sub.contains(&i) {
@@ -802,6 +805,7 @@ impl Runner {
                         kind: "RUNNING HANDLER".into(),
                         name: title.clone(),
                         role: hd2.role.clone(),
+                        tags: task_tags(&hd2),
                     });
                     self.run_leaf_nobanner(ps, &todo, &hd2, overlay)?;
                 }

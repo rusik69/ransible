@@ -40,6 +40,7 @@ impl Live {
 
 pub fn render(e: &Event) -> String {
     ConsoleSink {
+        selective: Default::default(),
         color: true,
         verbose: 0,
         style: crate::events::Style::Default,

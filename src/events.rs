@@ -30,6 +30,9 @@ pub enum Event {
         kind: String,
         name: String,
         role: Option<String>,
+        /// Task tags (used by the selective callback)
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tags: Vec<String>,
     },
     HostResult {
         host: String,
@@ -69,10 +72,16 @@ impl Event {
             Event::PlaybookStart { playbook } => Event::PlaybookStart {
                 playbook: m(playbook),
             },
-            Event::Banner { kind, name, role } => Event::Banner {
+            Event::Banner {
+                kind,
+                name,
+                role,
+                tags,
+            } => Event::Banner {
                 kind: m(kind),
                 name: m(name),
                 role: role.as_deref().map(m),
+                tags: tags.clone(),
             },
             Event::HostResult {
                 host,
@@ -221,6 +230,7 @@ pub enum Style {
     Yaml,
     Minimal,
     Oneline,
+    Selective,
     Null,
     /// `json` callback: one JSON document printed at the end of the run
     Json,
@@ -235,6 +245,7 @@ impl Style {
         match cb.rsplit('.').next().unwrap_or("") {
             "minimal" => Style::Minimal,
             "oneline" => Style::Oneline,
+            "selective" => Style::Selective,
             "null" => Style::Null,
             "json" => Style::Json,
             "yaml" => Style::Yaml,
@@ -259,6 +270,16 @@ pub struct ConsoleSink {
     pub style: Style,
     /// accumulated plays/tasks for the `json` callback
     pub json: Mutex<JsonAcc>,
+    pub selective: Mutex<SelectiveState>,
+}
+
+/// State of the `community.general.selective` stdout callback.
+#[derive(Default)]
+pub struct SelectiveState {
+    last_task_name: String,
+    printed_last_task: bool,
+    last_skipped: bool,
+    tags: Vec<String>,
 }
 
 /// State of the `json` stdout callback.
@@ -599,11 +620,14 @@ impl ConsoleSink {
             Style::Null => return String::new(),
             Style::Json => return self.json.lock().unwrap().feed(e).unwrap_or_default(),
             Style::Minimal | Style::Oneline => return self.render_terse(e),
+            Style::Selective => return self.render_selective(e),
             _ => {}
         }
         match e {
             Event::PlaybookStart { .. } | Event::PlaybookEnd { .. } => String::new(),
-            Event::Banner { kind, name, role } => self.banner(kind, name, role.as_deref()),
+            Event::Banner {
+                kind, name, role, ..
+            } => self.banner(kind, name, role.as_deref()),
             Event::HostResult {
                 host,
                 status,
@@ -688,6 +712,161 @@ impl Sink for ConsoleSink {
 }
 
 impl ConsoleSink {
+    /// `community.general.selective`: only print tasks tagged `print_action` and
+    /// failures; other finished tasks are represented by a single `.`.
+    fn render_selective(&self, e: &Event) -> String {
+        let plen = |s: &str| s.chars().count();
+        let header = |name: &str| {
+            let line = format!("# {name} ");
+            let stars = "*".repeat(120usize.saturating_sub(plen(&line)));
+            format!("{line}{stars}\n")
+        };
+        let indent = |text: &str, n: usize| {
+            text.lines()
+                .map(|l| format!("{}{l}", " ".repeat(n)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let val_to_text = |v: &Value| -> String {
+            match v {
+                Value::String(s) => s.clone(),
+                Value::Null => "None".into(),
+                Value::Bool(b) => (if *b { "True" } else { "False" }).into(),
+                Value::Number(n) => n.to_string(),
+                Value::Array(_) | Value::Object(_) => crate::pyfmt::py_repr(v),
+            }
+        };
+        let mut st = self.selective.lock().unwrap();
+        match e {
+            Event::Banner {
+                kind, name, tags, ..
+            } => {
+                if kind == "TASK" || kind == "RUNNING HANDLER" {
+                    st.last_task_name = name.clone();
+                    st.tags = tags.clone();
+                    st.printed_last_task = false;
+                }
+                String::new()
+            }
+            Event::PlaybookStart { .. } | Event::PlaybookEnd { .. } => String::new(),
+            Event::Message { text } => format!("{text}\n"),
+            Event::HostResult {
+                host,
+                status,
+                result,
+                ..
+            } => {
+                let error = matches!(status.as_str(), "failed" | "unreachable");
+                let should_print = error || st.tags.iter().any(|t| t == "print_action");
+                if !should_print {
+                    if status == "skipped" {
+                        return String::new();
+                    }
+                    st.last_skipped = true;
+                    return ".".to_string();
+                }
+                let mut out = String::new();
+                if !st.printed_last_task {
+                    if st.last_skipped {
+                        out.push('\n');
+                    }
+                    st.printed_last_task = true;
+                    out += &header(&st.last_task_name);
+                }
+                st.last_skipped = false;
+                let obj = result.as_object();
+                let get = |k: &str| obj.and_then(|o| o.get(k));
+                let msg = get("msg")
+                    .or_else(|| get("reason"))
+                    .map(val_to_text)
+                    .unwrap_or_default();
+                let changed = get("changed").and_then(Value::as_bool).unwrap_or(false);
+                let change = if error {
+                    "FAILED!!!".to_string()
+                } else {
+                    format!("changed={}", if changed { "True" } else { "False" })
+                };
+                let spaces = " ".repeat(40usize.saturating_sub(plen(host)));
+                let mut line = format!("  * {host}{spaces}- {change}");
+                if plen(&msg) < 50 {
+                    line.push_str(" -- ");
+                    line.push_str(&msg);
+                    out += &format!(
+                        "{line} {}---------\n",
+                        "-".repeat(120usize.saturating_sub(plen(&line)))
+                    );
+                } else {
+                    out += &format!(
+                        "{line} {}\n",
+                        "-".repeat(120usize.saturating_sub(plen(&line)))
+                    );
+                    out += &indent(&msg, 4);
+                    out.push('\n');
+                }
+                if let Some(d) = get("diff") {
+                    let diff_text = crate::events::render_diff(&Value::Object({
+                        let mut m = Map::new();
+                        m.insert("diff".into(), d.clone());
+                        m
+                    }))
+                    .trim_end()
+                    .to_string();
+                    if !diff_text.is_empty() {
+                        out += &indent(&diff_text, 4);
+                        out.push('\n');
+                    }
+                }
+                let stdout = get("module_stdout").map(val_to_text).unwrap_or_default();
+                if !stdout.is_empty() {
+                    out += &indent(&stdout, 4);
+                    out.push('\n');
+                }
+                let mut stderr_parts: Vec<String> = vec![];
+                for k in ["exception", "module_stderr"] {
+                    if let Some(v) = get(k) {
+                        let s = val_to_text(v);
+                        if !s.is_empty() {
+                            stderr_parts.push(s);
+                        }
+                    }
+                }
+                let stderr = stderr_parts.join("\n");
+                if !stderr.is_empty() {
+                    out += &indent(&stderr, 4);
+                    out.push('\n');
+                }
+                out
+            }
+            Event::Recap { stats, .. } => {
+                let mut out = "\n".to_string();
+                st.printed_last_task = false;
+                if st.last_skipped {
+                    out.push('\n');
+                }
+                st.last_skipped = false;
+                out += &header("STATS");
+                let mut rows: Vec<&HostStat> = stats.iter().collect();
+                rows.sort_by(|a, b| a.host.cmp(&b.host));
+                let max_len = rows.iter().map(|s| plen(&s.host)).max().unwrap_or(0);
+                for s in rows {
+                    let pad = max_len.saturating_sub(plen(&s.host));
+                    out += &format!(
+                        "{}{} : ok={}\tchanged={}\tfailed={}\tunreachable={}\trescued={}\tignored={}\n",
+                        s.host,
+                        " ".repeat(pad),
+                        s.ok,
+                        s.changed,
+                        s.failed,
+                        s.unreachable,
+                        s.rescued,
+                        s.ignored
+                    );
+                }
+                out
+            }
+        }
+    }
+
     /// `minimal` / `oneline` callbacks: one record per host result, no banners or recap.
     fn render_terse(&self, e: &Event) -> String {
         let Event::HostResult {
@@ -897,6 +1076,7 @@ mod tests {
             kind: "TASK".into(),
             name: "x".into(),
             role: None,
+            tags: Vec::new(),
         };
         let j = serde_json::to_value(&e).unwrap();
         assert_eq!(j["event"], "banner");
@@ -921,6 +1101,7 @@ mod tests {
             verbose: 0,
             style,
             json: Default::default(),
+            selective: Default::default(),
         };
         let dbg = host_result(
             "debug",
@@ -956,13 +1137,15 @@ mod tests {
             verbose: 0,
             style: Style::Json,
             json: Default::default(),
+            selective: Default::default(),
         };
         let ev = |e: Event| sink.render(&e);
         assert_eq!(
             ev(Event::Banner {
                 kind: "PLAY".into(),
                 name: "p".into(),
-                role: None
+                role: None,
+                tags: Vec::new(),
             }),
             ""
         );
@@ -970,6 +1153,7 @@ mod tests {
             kind: "TASK".into(),
             name: "t".into(),
             role: None,
+            tags: Vec::new(),
         });
         ev(host_result(
             "debug",
@@ -1006,6 +1190,7 @@ mod tests {
             verbose: 0,
             style: Style::Yaml,
             json: Default::default(),
+            selective: Default::default(),
         };
         let e = host_result(
             "fail",

@@ -636,6 +636,7 @@ fn build_runner(c: &Common, dir: &Path, style: Option<events::Style>) -> Result<
             std::sync::Arc::new(events::JsonSink(std::sync::Mutex::new(std::io::stdout())))
         } else {
             std::sync::Arc::new(events::ConsoleSink {
+                selective: Default::default(),
                 color: {
                     // ANSIBLE_FORCE_COLOR wins over ANSIBLE_NOCOLOR/NO_COLOR (ansible parity)
                     if config::truthy(&std::env::var("ANSIBLE_FORCE_COLOR").unwrap_or_default()) {
@@ -1543,9 +1544,14 @@ fn run() -> Result<i32> {
                 .unwrap_or_default();
             if !cb.is_empty() {
                 let short = cb.rsplit('.').next().unwrap_or("");
+                if short == "actionable" {
+                    return Err(anyhow!(
+                        "The 'community.general.actionable' callback plugin has been removed. Use the 'default' callback plugin with 'display_skipped_hosts = no' and 'display_ok_hosts = no' options. This feature was removed from collection 'community.general' version 2.0.0."
+                    ));
+                }
                 if !matches!(
                     short,
-                    "default" | "minimal" | "oneline" | "null" | "json" | "yaml"
+                    "default" | "minimal" | "oneline" | "selective" | "null" | "json" | "yaml"
                 ) {
                     return Err(anyhow!("Could not load '{cb}' callback plugin."));
                 }
