@@ -120,6 +120,17 @@ on `vmbr0`, `root` SSH key auth, `python3` installed for real-Ansible targets,
 | 127 | `test-fedora43` | Fedora 43 (Container Image) | 192.168.178.228 |
 | 128 | `test-rocky10` | Rocky Linux 10.0 | 192.168.178.229 |
 | 129 | `test-ubuntu2604` | Ubuntu 26.04 LTS | 192.168.178.230 |
+| 130 | `test-lvm` | Debian 13 (privileged, loop/LVM) | 192.168.178.233 |
+| 131 | `test-ubuntu2404-vm` | Ubuntu 24.04 Cloud VM (snapd) | 192.168.178.234 |
+| 132 | `test-fedora43-vm` | Fedora 43 Cloud VM (SELinux enforcing) | 192.168.178.235 |
+
+`test-lvm` is privileged with loop/dmsetup cgroup allows and udev-less LVM
+config (`udev_sync=0`, `udev_rules=0`, `obtain_device_list_from_udev=0`), used by
+`make lab-storage-audit`. `test-ubuntu2404-vm` is provisioned from the Ubuntu
+24.04 cloud qcow2 with cloud-init (`root` SSH key, static IP); `test-fedora43-vm`
+is provisioned from Fedora 43 Cloud Base qcow2 similarly and boots SELinux
+targeted/enforcing. Lab groups in `tests/proxmox/inventory.ini`: `linux`,
+`freebsd`, `windows`, `storage`, `snap`, `selinux`.
 
 Templates on `local` (`pveam available --section system`): Debian 12/13,
 Ubuntu 24.04/26.04/26.10, Alpine 3.23/3.24, Rocky 9/10, AlmaLinux 9/10,
@@ -200,6 +211,9 @@ Ensure `sshd` + `python3` are installed/enabled per distro.
   fallback only; do not run OS-specific module tests against macOS.
 - `tests/e2e` (podman) still exists for local container parity; on the
   Proxmox lab prefer the LXC/VM targets above for per-distro real-OS testing.
+- Additional lab targets: `make lab-selinux-audit`, `make lab-snap-audit`,
+  `make lab-storage-audit`, `make lab-parallel-bench`, and destructive
+  `make lab-reboot-audit` (Alpine/FreeBSD actual reboot + wait_for_connection).
 
 ## Conventions
 - Compatibility is measured, not assumed: any behaviour change should be justified by an e2e case or a test.

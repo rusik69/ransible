@@ -37,6 +37,15 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
         .exec("command -v systemctl >/dev/null && test -d /run/systemd/system")?
         .rc
         == 0;
+    let darwin = !systemd
+        && ctx
+            .conn
+            .exec("test \"$(uname -s)\" = Darwin")
+            .map(|o| o.rc == 0)
+            .unwrap_or(false);
+    if darwin {
+        return crate::modules_extra::launchd(a, ctx);
+    }
     let freebsd = !systemd
         && ctx
             .conn

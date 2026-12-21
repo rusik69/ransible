@@ -408,3 +408,139 @@ pub(super) fn docker_compose_v2(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
     }
 }
+
+// ---------- containers.podman aliases / pod modules ----------
+
+fn force_podman(a: &Args) -> Args {
+    let mut m = a.clone();
+    m.entry("container_engine".to_string())
+        .or_insert_with(|| Value::from("podman"));
+    m
+}
+
+pub(super) fn podman_image(a: &Args, ctx: &Ctx) -> Result<Res> {
+    docker_image(&force_podman(a), ctx)
+}
+
+pub(super) fn podman_network(a: &Args, ctx: &Ctx) -> Result<Res> {
+    docker_network(&force_podman(a), ctx)
+}
+
+pub(super) fn podman_volume(a: &Args, ctx: &Ctx) -> Result<Res> {
+    docker_volume(&force_podman(a), ctx)
+}
+
+pub(super) fn podman_container(a: &Args, ctx: &Ctx) -> Result<Res> {
+    docker_container(&force_podman(a), ctx)
+}
+
+fn podman_pod_bin(ctx: &Ctx) -> Result<String> {
+    if ctx.conn.exec("command -v podman >/dev/null 2>&1")?.rc != 0 {
+        bail!("neither docker nor podman found");
+    }
+    Ok("podman".into())
+}
+
+/// containers.podman.podman_pod: manage a podman pod lifecycle.
+/// Supported states: present (create/keep), absent, started, stopped, restarted.
+pub(super) fn podman_pod(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let bin = podman_pod_bin(ctx)?;
+    let name = st(a, "name").ok_or_else(|| anyhow!("missing required arguments: name"))?;
+    let state = st(a, "state").unwrap_or_else(|| "present".into());
+    let exists = sh(ctx, &format!("{bin} pod exists {}", q(&name)))?.rc == 0;
+    let running = || -> Result<bool> {
+        if !exists {
+            return Ok(false);
+        }
+        let o = sh(
+            ctx,
+            &format!(
+                "{bin} pod inspect {} --format '{{{{.State}}}}' 2>/dev/null",
+                q(&name)
+            ),
+        )?;
+        Ok(o.rc == 0 && o.stdout.trim() == "Running")
+    };
+    let mut changed = false;
+    match state.as_str() {
+        "absent" => {
+            if exists {
+                if let Some(r) = apply(ctx, &format!("{bin} pod rm -f {}", q(&name)))? {
+                    return Ok(r);
+                }
+                changed = true;
+            }
+        }
+        "present" | "started" | "stopped" | "restarted" => {
+            if !exists {
+                let mut cmd = format!("{bin} pod create --name {}", q(&name));
+                for p in list(a, "publish").into_iter().chain(list(a, "ports")) {
+                    cmd += &format!(" -p {}", q(&p));
+                }
+                if let Some(Value::Object(l)) = a.get("label") {
+                    for (k, v) in l {
+                        cmd += &format!(
+                            " --label {}",
+                            q(&format!("{k}={}", v.as_str().unwrap_or("")))
+                        );
+                    }
+                }
+                if let Some(r) = apply(ctx, &cmd)? {
+                    return Ok(r);
+                }
+                changed = true;
+            }
+            match state.as_str() {
+                "started" => {
+                    if !exists || !running()? {
+                        if let Some(r) = apply(ctx, &format!("{bin} pod start {}", q(&name)))? {
+                            return Ok(r);
+                        }
+                        changed = true;
+                    }
+                }
+                "stopped" => {
+                    if exists && running()? {
+                        if let Some(r) = apply(ctx, &format!("{bin} pod stop {}", q(&name)))? {
+                            return Ok(r);
+                        }
+                        changed = true;
+                    }
+                }
+                "restarted" => {
+                    if let Some(r) = apply(ctx, &format!("{bin} pod restart {}", q(&name)))? {
+                        return Ok(r);
+                    }
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+        other => {
+            return Ok(fail(format!(
+                "value of state must be one of: absent, present, restarted, started, stopped, got: {other}"
+            )));
+        }
+    }
+    let mut r = res(changed);
+    r.insert("pod".into(), json!({"Name": name}));
+    Ok(r)
+}
+
+/// containers.podman.podman_play: play/tear down a Kubernetes YAML with podman.
+pub(super) fn podman_play(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let bin = podman_pod_bin(ctx)?;
+    let file = st_any(a, &["file", "pod_file", "src"])
+        .ok_or_else(|| anyhow!("missing required arguments: file"))?;
+    let state = st(a, "state").unwrap_or_else(|| "present".into());
+    let down = state == "absent";
+    let cmd = if down {
+        format!("{bin} play kube --down {}", q(&file))
+    } else {
+        format!("{bin} play kube {}", q(&file))
+    };
+    if let Some(r) = apply(ctx, &cmd)? {
+        return Ok(r);
+    }
+    Ok(res(true))
+}

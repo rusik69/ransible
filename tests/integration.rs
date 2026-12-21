@@ -1338,3 +1338,156 @@ fn setup_facts_and_discovery_match_ansible() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Interpreter discovery: explicit path var/env disable discovery, and a
+/// python2-named fallback candidate is discovered with the same warning text.
+/// Skips when real ansible-playbook is unavailable.
+#[test]
+fn interpreter_discovery_explicit_and_python2_fallback_match_ansible() {
+    use std::process::Stdio;
+    let py = Command::new("sh")
+        .args(["-c", "command -v python3"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    if py.is_empty()
+        || !Command::new("sh")
+            .args(["-c", "command -v ansible-playbook"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    {
+        eprintln!("skipping interpreter_discovery_explicit_and_python2_fallback_match_ansible");
+        return;
+    }
+    let dir = format!("/tmp/ransible-it-interp-{}", std::process::id());
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        format!("{dir}/inv.ini"),
+        "localhost ansible_connection=local\n",
+    )
+    .unwrap();
+    std::fs::write(
+        format!("{dir}/python2"),
+        format!("#!/bin/sh\nexec {py} \"$@\"\n"),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut pm = std::fs::metadata(format!("{dir}/python2"))
+            .unwrap()
+            .permissions();
+        pm.set_mode(0o755);
+        std::fs::set_permissions(format!("{dir}/python2"), pm).unwrap();
+    }
+    std::fs::write(
+        format!("{dir}/p.yml"),
+        r##"- hosts: localhost
+  gather_facts: false
+  tasks:
+    - command: /bin/true
+    - copy:
+        dest: "{{ out }}"
+        content: "{{ {'disc': ansible_facts.discovered_interpreter_python | default('__NA__')} | to_json }}"
+"##,
+    )
+    .unwrap();
+    let warning = |s: &str| -> Vec<String> {
+        s.lines()
+            .filter(|l| {
+                l.contains("[WARNING]: Host 'localhost' is using the discovered Python interpreter")
+            })
+            .map(|l| l.trim().to_string())
+            .collect()
+    };
+    let run_engine = |bin: &str,
+                      extra: &[&str],
+                      out: &str,
+                      env: &[(&str, String)]|
+     -> (String, String, std::process::ExitStatus) {
+        let mut c = Command::new(bin);
+        if bin == env!("CARGO_BIN_EXE_ransible") {
+            c.arg("playbook");
+        }
+        c.args([
+            &format!("{dir}/p.yml"),
+            "-i",
+            &format!("{dir}/inv.ini"),
+            "-e",
+            &format!("out={out}"),
+        ])
+        .args(extra)
+        .env("ANSIBLE_NOCOLOR", "1")
+        .env("NO_COLOR", "1")
+        .env(
+            "PATH",
+            format!("{dir}:{}", std::env::var("PATH").unwrap_or_default()),
+        )
+        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+        let o = c.output().unwrap();
+        (
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+            o.status,
+        )
+    };
+    type Scenario<'a> = (&'a str, Vec<&'a str>, Vec<(&'a str, String)>);
+    let explicit_arg = format!("ansible_python_interpreter={py}");
+    let scenarios: Vec<Scenario> = vec![
+        ("explicit_var", vec!["-e", explicit_arg.as_str()], vec![]),
+        (
+            "explicit_env",
+            vec![],
+            vec![("ANSIBLE_PYTHON_INTERPRETER", py.clone())],
+        ),
+        (
+            "python2_fallback",
+            vec![
+                "-e",
+                "{\"ansible_interpreter_python_fallback\":[\"python2\"]}",
+            ],
+            vec![],
+        ),
+    ];
+    for (name, extra, env) in scenarios {
+        let real_out = format!("{dir}/{name}.real.json");
+        let rb_out = format!("{dir}/{name}.rb.json");
+        let (ro, re, rs) = run_engine("ansible-playbook", &extra, &real_out, &env);
+        let (bo, be, bs) = run_engine(env!("CARGO_BIN_EXE_ransible"), &extra, &rb_out, &env);
+        assert!(rs.success(), "real {name} failed: {ro}\n{re}");
+        assert!(bs.success(), "ransible {name} failed: {bo}\n{be}");
+        let rj: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&real_out).unwrap()).unwrap();
+        let bj: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&rb_out).unwrap()).unwrap();
+        assert_eq!(bj, rj, "{name}: discovered interpreter differs");
+        let rw = warning(&format!("{ro}\n{re}"));
+        assert_eq!(
+            warning(&format!("{bo}\n{be}")),
+            rw,
+            "{name}: discovery warning differs"
+        );
+        if name == "python2_fallback" {
+            assert_eq!(
+                rj["disc"],
+                format!("{dir}/python2"),
+                "real did not discover python2 wrapper"
+            );
+            assert_eq!(rw.len(), 1, "{name}: expected one warning, got {rw:?}");
+        } else {
+            assert_eq!(rj["disc"], "__NA__");
+            assert!(
+                rw.is_empty(),
+                "{name}: explicit path emitted warning {rw:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

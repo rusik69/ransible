@@ -54,13 +54,26 @@ jobs:
        (github.event_name == 'push' &&
         github.event.head_commit.author.username == 'rusik69'))
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
       - run: cargo test --locked --all-targets
+      - name: Install ansible for macOS differential audits
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible-venv"
+          "$RUNNER_TEMP/ansible-venv/bin/pip" install -q ansible-core==2.22.1 jmespath
+          echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/ansible-venv/bin/ansible-galaxy" collection install -p "$RUNNER_TEMP/collections" community.general ansible.posix
+          echo "ANSIBLE_COLLECTIONS_PATH=$RUNNER_TEMP/collections" >> "$GITHUB_ENV"
+      - name: macOS/native fact differential
+        run: make local-facts-audit
+      - name: Homebrew services differential
+        run: make homebrew-services-audit
+      - name: launchd differential
+        run: make launchd-audit
   ui-smoke:
     if: >-
       github.repository == 'rusik69/ransible' &&
@@ -78,7 +91,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: cd tests/ui && npm install --no-audit --no-fund
+      - run: cd tests/ui && npx playwright install --with-deps chromium
       - run: make ui-smoke
+      - run: make ui-e2e
   cross-check:
     # Make sure the non-Linux release targets at least compile (Linux musl is
     # cross-checked below on the self-hosted runner).

@@ -33,6 +33,9 @@ pub enum Event {
         /// Task tags (used by the selective callback)
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tags: Vec<String>,
+        /// Play host patterns (used by the unixy/default-style play banner).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hosts: Vec<String>,
     },
     HostResult {
         host: String,
@@ -77,11 +80,13 @@ impl Event {
                 name,
                 role,
                 tags,
+                hosts,
             } => Event::Banner {
                 kind: m(kind),
                 name: m(name),
                 role: role.as_deref().map(m),
                 tags: tags.clone(),
+                hosts: hosts.iter().map(|h| m(h)).collect(),
             },
             Event::HostResult {
                 host,
@@ -231,6 +236,8 @@ pub enum Style {
     Minimal,
     Oneline,
     Selective,
+    Unixy,
+    Dense,
     Null,
     /// `json` callback: one JSON document printed at the end of the run
     Json,
@@ -246,6 +253,8 @@ impl Style {
             "minimal" => Style::Minimal,
             "oneline" => Style::Oneline,
             "selective" => Style::Selective,
+            "unixy" => Style::Unixy,
+            "dense" => Style::Dense,
             "null" => Style::Null,
             "json" => Style::Json,
             "yaml" => Style::Yaml,
@@ -271,6 +280,7 @@ pub struct ConsoleSink {
     /// accumulated plays/tasks for the `json` callback
     pub json: Mutex<JsonAcc>,
     pub selective: Mutex<SelectiveState>,
+    pub dense: Mutex<DenseState>,
 }
 
 /// State of the `community.general.selective` stdout callback.
@@ -280,6 +290,17 @@ pub struct SelectiveState {
     printed_last_task: bool,
     last_skipped: bool,
     tags: Vec<String>,
+}
+
+/// State of the `community.general.dense` stdout callback.
+#[derive(Default)]
+pub struct DenseState {
+    play_count: usize,
+    task_count: usize,
+    handler_count: usize,
+    kind: String,
+    hosts: Vec<(String, String, Option<String>)>, // host, status, delegate
+    keep: bool,
 }
 
 /// State of the `json` stdout callback.
@@ -616,11 +637,15 @@ impl ConsoleSink {
 impl ConsoleSink {
     /// Render an event to text (what the console prints; also used by the server for job output).
     pub fn render(&self, e: &Event) -> String {
+        if self.style == Style::Dense && self.verbose < 2 {
+            return self.render_dense(e);
+        }
         match self.style {
             Style::Null => return String::new(),
             Style::Json => return self.json.lock().unwrap().feed(e).unwrap_or_default(),
             Style::Minimal | Style::Oneline => return self.render_terse(e),
             Style::Selective => return self.render_selective(e),
+            Style::Unixy => return self.render_unixy(e),
             _ => {}
         }
         match e {
@@ -712,6 +737,359 @@ impl Sink for ConsoleSink {
 }
 
 impl ConsoleSink {
+    /// `community.general.dense`: cursor-rewriting condensed output (verbosity < 2).
+    fn render_dense(&self, e: &Event) -> String {
+        const RESET: &str = "\x1b[0;0m";
+        const SAVE: &str = "\x1b[s";
+        const RESTORE: &str = "\x1b[u";
+        const CLEARLINE: &str = "\x1b[2K";
+        const BOLD: &str = "\x1b[1m";
+        const UNDERLINE: &str = "\x1b[4m";
+        const LINEWRAP: &str = "\x1b[7h";
+        const NOLINEWRAP: &str = "\x1b[7l";
+        let color = |st: &str| -> &'static str {
+            match st {
+                "ok" => "\x1b[0;32m",
+                "changed" => "\x1b[0;33m",
+                "skipped" => "\x1b[0;36m",
+                "ignored" => "\x1b[46m\x1b[1;31m",
+                "failed" => "\x1b[0;31m",
+                "unreachable" => "\x1b[1;31m",
+                _ => "",
+            }
+        };
+        let rank = |s: &str| -> usize {
+            match s {
+                "skipped" => 0,
+                "ok" => 1,
+                "changed" => 2,
+                "failed" => 3,
+                "ignored" => 3,
+                "unreachable" => 4,
+                _ => 0,
+            }
+        };
+        let mut st = self.dense.lock().unwrap();
+        match e {
+            Event::PlaybookStart { .. } => format!("{RESET}{SAVE}{CLEARLINE}"),
+            Event::PlaybookEnd { .. } => String::new(),
+            Event::Message { text } => format!("{text}\n"),
+            Event::Banner { kind, name, .. } => {
+                if kind == "PLAY" {
+                    let mut out = String::new();
+                    if self.verbose == 0 && st.keep {
+                        out += &format!("{RESTORE}{RESET}\n{SAVE}{CLEARLINE}{BOLD}");
+                    } else {
+                        out += &format!("{RESTORE}{RESET}{CLEARLINE}{BOLD}");
+                    }
+                    st.keep = false;
+                    st.handler_count = 0;
+                    st.task_count = 0;
+                    st.play_count += 1;
+                    let n = name.trim();
+                    let n = if n.is_empty() { "unnamed" } else { n };
+                    out += &format!("PLAY {}: {}", st.play_count, n.to_uppercase());
+                    out += &format!("{RESTORE}{RESET}\n{SAVE}{CLEARLINE}");
+                    out
+                } else if kind == "TASK" || kind == "RUNNING HANDLER" {
+                    let mut out = String::new();
+                    if kind == "TASK" {
+                        if self.verbose == 0 && st.keep {
+                            out += &format!("{RESTORE}{RESET}\n{SAVE}{CLEARLINE}{UNDERLINE}");
+                        } else {
+                            out += &format!("{RESTORE}{RESET}{UNDERLINE}");
+                        }
+                        st.kind = "task".into();
+                        st.task_count += 1;
+                    } else {
+                        if self.verbose == 0 && st.keep {
+                            out += &format!("{RESTORE}{RESET}\n{SAVE}{CLEARLINE}{UNDERLINE}");
+                        } else {
+                            out += &format!("{RESTORE}{RESET}{CLEARLINE}{UNDERLINE}");
+                        }
+                        st.kind = "handler".into();
+                        if name != "setup" {
+                            st.handler_count += 1;
+                        }
+                    }
+                    st.keep = false;
+                    st.hosts.clear();
+                    let n = if st.kind == "task" {
+                        st.task_count
+                    } else {
+                        st.handler_count
+                    };
+                    out += &format!("{} {}.{RESET}", st.kind, n);
+                    out
+                } else {
+                    String::new()
+                }
+            }
+            Event::HostResult {
+                host,
+                status,
+                result,
+                ignored,
+                ..
+            } => {
+                let mut st_name = status.clone();
+                let obj_changed = result
+                    .get("changed")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if st_name == "ok" && obj_changed {
+                    st_name = "changed".into();
+                }
+                if st_name == "failed" && *ignored {
+                    st_name = "ignored".into();
+                }
+                let delegate = result
+                    .get("_ansible_delegated_vars")
+                    .and_then(|v| v.get("ansible_host"))
+                    .and_then(|v| v.as_str())
+                    .map(String::from);
+                if let Some(entry) = st.hosts.iter_mut().find(|(h, _, _)| h == host) {
+                    if rank(&st_name) > rank(&entry.1) {
+                        entry.1 = st_name.clone();
+                    }
+                    if delegate.is_some() {
+                        entry.2 = delegate;
+                    }
+                } else {
+                    st.hosts.push((host.clone(), st_name.clone(), delegate));
+                }
+                // progress line
+                let mut out = format!("{RESTORE}{RESET}{CLEARLINE}{NOLINEWRAP}{UNDERLINE}");
+                let n = if st.kind == "task" {
+                    st.task_count
+                } else {
+                    st.handler_count
+                };
+                out += &format!("{} {}:{RESET}", st.kind, n);
+                for (name, s, del) in &st.hosts {
+                    out.push(' ');
+                    if let Some(d) = del {
+                        out += &format!("{d}>");
+                    }
+                    out += color(s);
+                    out += name;
+                    out += RESET;
+                }
+                out += LINEWRAP;
+                if matches!(st_name.as_str(), "changed" | "failed" | "unreachable") {
+                    st.keep = true;
+                }
+                out
+            }
+            Event::Recap { .. } => {
+                let mut out = if self.verbose == 0 && st.keep {
+                    format!("{RESTORE}{RESET}\n{SAVE}{CLEARLINE}")
+                } else {
+                    format!("{RESTORE}{RESET}{CLEARLINE}")
+                };
+                if self.verbose == 0 {
+                    return out;
+                }
+                out += &format!("{BOLD}{UNDERLINE}SUMMARY");
+                out += &format!("{RESTORE}{RESET}\n{SAVE}{CLEARLINE}");
+                out
+            }
+        }
+    }
+
+    /// `community.general.unixy`: condensed *nix boot-log style output.
+    fn render_unixy(&self, e: &Event) -> String {
+        let py_text = |v: &Value| -> String {
+            match v {
+                Value::String(s) => s.clone(),
+                Value::Null => String::new(),
+                Value::Bool(b) => (if *b { "True" } else { "False" }).into(),
+                Value::Number(n) => n.to_string(),
+                other => crate::pyfmt::py_repr(other),
+            }
+        };
+        let strip = |v: &mut Value| {
+            fn rec(v: &mut Value) {
+                match v {
+                    Value::Object(o) => {
+                        o.retain(|k, _| !k.starts_with("_ansible_"));
+                        for x in o.values_mut() {
+                            rec(x);
+                        }
+                    }
+                    Value::Array(a) => {
+                        for x in a {
+                            rec(x);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            rec(v);
+        };
+        let clean = |res: &Value| -> Value {
+            let mut v = res.clone();
+            strip(&mut v);
+            if let Value::Object(o) = &mut v {
+                for k in [
+                    "ansible_parsed",
+                    "warnings",
+                    "deprecations",
+                    "exception",
+                    "skipped",
+                    "failed",
+                ] {
+                    o.remove(k);
+                }
+                if self.verbose < 3 {
+                    o.remove("invocation");
+                    o.remove("diff");
+                }
+            }
+            v
+        };
+        let dump = |res: &Value| -> String {
+            let v = clean(res);
+            pretty4(&v)
+        };
+        let is_verbose = |res: &Value| -> bool {
+            (self.verbose > 0
+                || res
+                    .get("_ansible_verbose_always")
+                    .is_some_and(|v| v == &Value::Bool(true)))
+                && res.get("_ansible_verbose_override").is_none()
+        };
+        match e {
+            Event::PlaybookStart { playbook } => {
+                let name = std::path::Path::new(playbook)
+                    .file_name()
+                    .and_then(|x| x.to_str())
+                    .unwrap_or(playbook);
+                format!("Executing playbook {name}\n")
+            }
+            Event::PlaybookEnd { .. } => String::new(),
+            Event::Message { text } => format!("{text}\n"),
+            Event::Banner {
+                kind, name, hosts, ..
+            } => {
+                if kind == "PLAY" {
+                    let h = hosts.join(",");
+                    if !name.trim().is_empty() && !h.is_empty() {
+                        format!("\n- {} on hosts: {h} -\n", name.trim())
+                    } else {
+                        "---\n".to_string()
+                    }
+                } else if kind == "TASK" || kind == "RUNNING HANDLER" {
+                    let disp = name.trim().rsplit(" : ").next().unwrap_or("").to_string();
+                    if disp.starts_with("include") {
+                        return String::new();
+                    }
+                    if kind == "RUNNING HANDLER" {
+                        format!("{disp} (via handler)... \n")
+                    } else {
+                        format!("{disp}...\n")
+                    }
+                } else {
+                    String::new()
+                }
+            }
+            Event::HostResult {
+                host,
+                status,
+                item,
+                result,
+                ..
+            } => {
+                let obj = result.as_object();
+                let word = match status.as_str() {
+                    "changed" => "done",
+                    "ok" => "ok",
+                    "skipped" => "skipped",
+                    "unreachable" => "unreachable",
+                    _ => "failed",
+                };
+                let mut msg = word.to_string();
+                if (status == "changed" || status == "failed")
+                    && let Some(it) = item
+                {
+                    msg += &format!(" | item: {it}");
+                }
+                let task_host = if let Some(dv) = obj
+                    .and_then(|o| o.get("_ansible_delegated_vars"))
+                    .and_then(|v| v.get("ansible_host"))
+                    .and_then(|v| v.as_str())
+                {
+                    format!("{host} -> {dv}")
+                } else {
+                    host.clone()
+                };
+                let body = if is_verbose(result) {
+                    format!("  {task_host} {msg}: {}\n", dump(result))
+                } else {
+                    let mut tr = format!("{task_host} {msg}");
+                    if let Some(m) = obj
+                        .and_then(|o| o.get("msg"))
+                        .filter(|v| !v.is_null())
+                        .filter(|v| v.as_str() != Some("All items completed"))
+                    {
+                        let mt = py_text(m);
+                        if !mt.is_empty() {
+                            tr += &format!(" | msg: {mt}");
+                        }
+                    }
+                    if let Some(v) = obj
+                        .and_then(|o| o.get("stdout"))
+                        .filter(|v| !v.is_null() && v.as_str() != Some(""))
+                    {
+                        tr += &format!(" | stdout: {}", py_text(v));
+                    }
+                    if let Some(v) = obj
+                        .and_then(|o| o.get("stderr"))
+                        .filter(|v| !v.is_null() && v.as_str() != Some(""))
+                    {
+                        tr += &format!(" | stderr: {}", py_text(v));
+                    }
+                    format!("  {tr}\n")
+                };
+                if status == "skipped"
+                    && !crate::config::get().display_skipped_hosts.unwrap_or(true)
+                {
+                    return String::new();
+                }
+                if status == "ok" && !crate::config::get().display_ok_hosts.unwrap_or(true) {
+                    return String::new();
+                }
+                body
+            }
+            Event::Recap { stats, .. } => {
+                let mut out = String::from("\n- Play recap -\n");
+                let mut hosts: Vec<&HostStat> = stats.iter().collect();
+                hosts.sort_by(|a, b| a.host.cmp(&b.host));
+                let c = |name: &str, n: u32, code: &str| -> String {
+                    let s = format!("{name}={n:<4}");
+                    if self.color && n != 0 {
+                        format!("\x1b[{code}m{s}\x1b[0m")
+                    } else {
+                        s
+                    }
+                };
+                for s in hosts {
+                    out += &format!(
+                        "  {:<26} : {} {} {} {} {} {}\n",
+                        s.host,
+                        c("ok", s.ok, "32"),
+                        c("changed", s.changed, "33"),
+                        c("unreachable", s.unreachable, "31"),
+                        c("failed", s.failed, "31"),
+                        c("rescued", s.rescued, "32"),
+                        c("ignored", s.ignored, "35"),
+                    );
+                }
+                out
+            }
+        }
+    }
+
     /// `community.general.selective`: only print tasks tagged `print_action` and
     /// failures; other finished tasks are represented by a single `.`.
     fn render_selective(&self, e: &Event) -> String {
@@ -1077,6 +1455,7 @@ mod tests {
             name: "x".into(),
             role: None,
             tags: Vec::new(),
+            hosts: Vec::new(),
         };
         let j = serde_json::to_value(&e).unwrap();
         assert_eq!(j["event"], "banner");
@@ -1102,6 +1481,7 @@ mod tests {
             style,
             json: Default::default(),
             selective: Default::default(),
+            dense: Default::default(),
         };
         let dbg = host_result(
             "debug",
@@ -1138,6 +1518,7 @@ mod tests {
             style: Style::Json,
             json: Default::default(),
             selective: Default::default(),
+            dense: Default::default(),
         };
         let ev = |e: Event| sink.render(&e);
         assert_eq!(
@@ -1146,6 +1527,7 @@ mod tests {
                 name: "p".into(),
                 role: None,
                 tags: Vec::new(),
+                hosts: Vec::new(),
             }),
             ""
         );
@@ -1154,6 +1536,7 @@ mod tests {
             name: "t".into(),
             role: None,
             tags: Vec::new(),
+            hosts: Vec::new(),
         });
         ev(host_result(
             "debug",
@@ -1191,6 +1574,7 @@ mod tests {
             style: Style::Yaml,
             json: Default::default(),
             selective: Default::default(),
+            dense: Default::default(),
         };
         let e = host_result(
             "fail",

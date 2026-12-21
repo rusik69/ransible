@@ -46,6 +46,7 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "pids" => pids(a, ctx),
         "usb_facts" => usb_facts(a, ctx),
         "rhel_facts" => rhel_facts(a, ctx),
+        "launchd" => launchd(a, ctx),
         other => Err(anyhow!("unsupported module '{other}'")),
     }
 }
@@ -87,7 +88,7 @@ use pids::*;
 #[allow(unused_imports)]
 use sysmisc::*;
 #[allow(unused_imports)]
-use system::*;
+pub(crate) use system::*;
 
 #[cfg(test)]
 mod tests {

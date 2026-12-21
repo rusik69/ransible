@@ -1242,6 +1242,13 @@ async fn login(State(st): State<AppState>, Json(body): Json<Map<String, Value>>)
             rusqlite::params![row["id"].as_i64(), db::token_hash(&token)],
         )?;
     }
+    st.activity(
+        row["username"].as_str().unwrap_or(""),
+        "login",
+        "user",
+        row["id"].as_i64().unwrap_or(0),
+        "signed in",
+    );
     Ok(Json(
         json!({"token": token, "user": {"id": row["id"], "username": row["username"], "role": row["role"]}}),
     ))
@@ -1258,6 +1265,28 @@ async fn logout(State(st): State<AppState>, headers: HeaderMap) -> R<StatusCode>
         .and_then(|h| h.strip_prefix("Bearer "))
     {
         let c = st.db.lock().unwrap();
+        if let Some(r) = db::query(
+            &c,
+            "SELECT u.id, u.username FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ?1",
+            &[SqlValue::Text(db::token_hash(t.trim()))],
+        )?
+        .into_iter()
+        .next()
+        {
+            c.execute(
+                "DELETE FROM tokens WHERE token_hash = ?1",
+                [db::token_hash(t.trim())],
+            )?;
+            drop(c);
+            st.activity(
+                r["username"].as_str().unwrap_or(""),
+                "logout",
+                "user",
+                r["id"].as_i64().unwrap_or(0),
+                "signed out",
+            );
+            return Ok(StatusCode::NO_CONTENT);
+        }
         c.execute(
             "DELETE FROM tokens WHERE token_hash = ?1",
             [db::token_hash(t.trim())],
@@ -2053,6 +2082,8 @@ async fn password_change(
         "UPDATE users SET pw_hash = ?1 WHERE id = ?2",
         rusqlite::params![db::hash_password(new), u.id],
     )?;
+    drop(c);
+    st.activity(&u.username, "update", "user", u.id, "changed password");
     Ok(StatusCode::NO_CONTENT)
 }
 

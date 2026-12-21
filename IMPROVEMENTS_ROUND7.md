@@ -80,9 +80,15 @@ means landed earlier and re-verified here.
 
 ## B. Distro-specific fact detail — 21–30
 
-21. SELinux enforcing facts (`ansible_selinux.status: enabled`) on a real
-    SELinux host (blocked: lab has no `/sys/fs/selinux`).
-22. `stat.get_selinux_context` real secontext value on a SELinux host.
+21. ~~SELinux enforcing facts (`ansible_selinux.status: enabled`) on a real
+    SELinux host (blocked: lab has no `/sys/fs/selinux`).~~ **done**:
+    provisioned Fedora 43 Cloud VM `test-fedora43-vm` (VMID 132, SELinux
+    targeted/enforcing); fixed policy type parsing and verified full facts
+    differential (110 keys) on it in `make lab-selinux-audit`.
+22. ~~`stat.get_selinux_context` real secontext value on a SELinux host.~~
+    **done**: native `stat -c %C` SELinux context split as
+    `lgetfilecon_raw` (`system_u:object_r:net_conf_t:s0`); verified against real
+    Ansible in `make lab-selinux-audit`.
 23. ~~openSUSE Zypper repositories facts / `zypper` module parity audit.~~
     **done (module parity)**: native `community.general.zypper` semantics
     (`--non-interactive --xmlout`, install/remove/update/refresh dry-run in
@@ -114,8 +120,11 @@ means landed earlier and re-verified here.
 28. ~~FreeBSD pkg/rc.conf/service module differential on `freebsd15`.~~
     **done**: `make lab-freebsd-audit` compares package/service/mount facts,
     pkgng, sysrc, service enable/start, user/group, cron/cronvar and mount.
-29. macOS fact key/value drift check in CI (existing keyset test only checks
-    keys; add stable-value comparison).
+29. ~~macOS fact key/value drift check in CI (existing keyset test only checks
+    keys; add stable-value comparison).~~ **done (CI gate)**:
+    `make local-facts-audit` (`tests/tools/local_facts_audit.py`) compares full
+    normalized stable-value facts against real Ansible on the current host; the
+    `test-macos` CI job installs ansible-core+community.general and runs it.
 30. ~~Fact subset filtering (`gather_subset` combinations) differential per distro.~~
     **done**: `make lab-subset-audit` matches 8/8 hosts for 6 subset expressions.
 
@@ -136,7 +145,10 @@ means landed earlier and re-verified here.
 36. ~~Discovery output in JSON/oneline callbacks (`warnings` result field).~~
     **done**: JSON events keep `warnings`; terse/default displays strip them like real's
     `_dump_results` (warnings print via the `[WARNING]` channel).
-37. Discovery for `python2` / `ansible_python_interpreter` explicit-path tests.
+37. ~~Discovery for `python2` / `ansible_python_interpreter` explicit-path tests.~~
+    **done**: `interpreter_discovery_explicit_and_python2_fallback_match_ansible`
+    integration test covers explicit var, explicit `ANSIBLE_PYTHON_INTERPRETER`,
+    and a python2-named fallback wrapper against real Ansible warnings/results.
 38. ~~`discovered_interpreter_python` preserved across `meta: clear_facts`
     (matches real or document).~~ **done**: `clear_facts` empties `ansible_facts`
     while the runner cache keeps the interpreter; real/rb warning count matches.
@@ -166,9 +178,13 @@ means landed earlier and re-verified here.
     missing gnupg), and reports real `repo/state/sources_added/sources_removed`
     shapes; check-mode matrix matches 9/9 cases across Debian 13, Ubuntu 24.04
     and Ubuntu 26.04 in `lab-distro-audit`.
-43. Ubuntu: `snap` and `apt` interaction on 24.04. **blocked**: minimal lab
-    image has no `snapd` (`command -v snap` absent); installing/snapd seeding
-    needs a VM or a snap-capable LXC, tracked separately.
+43. ~~Ubuntu: `snap` and `apt` interaction on 24.04.~~ **done**:
+    provisioned seeded Ubuntu 24.04 Cloud VM `test-ubuntu2404-vm` (VMID 131,
+    snapd 2.78); rewrote native `snap` module result/check mode semantics
+    (version map, snap_names, snaps_installed/removed/enabled/disabled, cmd,
+    classic/channel/revision, enable/disable live state) and verified snap
+    install/idempotent/disable/enable/remove + apt snapd idempotence in
+    `make lab-snap-audit` (run + --check).
 44. ~~Alpine: `apk` module install/upgrade/remove/virtual packages differential.~~
     **done (check-mode/idempotence parity)**: native `community.general.apk`
     path (world/toplevel, virtual packages, query_latest, simulate in check
@@ -228,15 +244,22 @@ means landed earlier and re-verified here.
     matches real error wording for invalid/mismatched keys, and both modules'
     temp-file create/idempotent/absent traces (including authorized_key file
     stat keys/mode) match on all 8 lab hosts in `lab-distro-audit`.
-57. `reboot`/`wait_for_connection` behavior on non-systemd (Alpine OpenRC, FreeBSD).
+57. ~~`reboot`/`wait_for_connection` behavior on non-systemd (Alpine OpenRC, FreeBSD).~~
+    **done**: platform-specific reboot command/boot-time selection (Alpine
+    `reboot`; FreeBSD `/sbin/shutdown -r +Ns` + `/sbin/sysctl kern.boottime`;
+    macOS `who -b`), actual reboot + wait_for_connection verified on Alpine OpenRC
+    LXC and FreeBSD VM with `make lab-reboot-audit` (`--with-real` optional).
 58. ~~`mount`/`fstab`/`swap` on Linux and FreeBSD.~~ **done (mount/fstab)**:
     missing-src required validation, Linux/FreeBSD result keys (`backup_file`,
     `boot`, `fstab`, `name`, `opts`/`dump`/`passno`, `src`/`fstype`), logical
     fstab comparison without spurious rewrites and no fstab mutation in check
     mode match in `lab-distro-audit`/`lab-freebsd-audit`; swap helpers were not
     added (no swap workload in lab containers).
-59. `filesystem`/`lvg`/`lvol` on lab hosts with loop devices. (blocked: lab
-    LXC containers have no LVM/loop device setup; unchanged.)
+59. ~~`filesystem`/`lvg`/`lvol` on lab hosts with loop devices.~~ **done**:
+    privileged Debian container `test-lvm` (VMID 130) with loop/dmsetup access
+    and udev-less LVM config; native lvol result keys/errors fixed (create msg,
+    existing vg/lv/size, shrink wording, missing VG failure in check mode);
+    create+idempotence differential passes in `make lab-storage-audit`.
 60. ~~`reboot`/shutdown module safety: check mode must never reboot.~~
     **done**: reboot check mode returns `{changed, elapsed, rebooted}` without
     running a command; new `community.general.shutdown` check mode returns
@@ -270,9 +293,21 @@ means landed earlier and re-verified here.
     **done (explicit unsupported)**: `ansible_connection=jail` fails loudly with
     `unsupported connection plugin 'jail'`; real's jail plugin also fails on the
     controller because `jls` is absent.
-66. macOS `homebrew`/`launchctl` service module integration test expansion.
-67. macOS facts stable-value differential vs real in CI.
-68. BSD network facts on OpenBSD/NetBSD (document/gate explicitly if unsupported).
+66. ~~macOS `homebrew`/`launchctl` service module integration test expansion.~~
+    **done**: native `community.general.homebrew_services` and
+    `community.general.launchd` (launchctl list state parsing, plist
+    RunAtLoad/KeepAlive via plutil, all lifecycle states/check mode); service
+    routes to launchd on Darwin. `tests/tools/homebrew_services_audit.py` and
+    `tests/tools/launchd_audit.py` differential against real Ansible run+check
+    with fake brew/launchctl/plutil; both wired into `test-macos` CI.
+67. ~~macOS facts stable-value differential vs real in CI.~~ **done**:
+    `local-facts-audit` wired into `test-macos` CI (see item 29), comparing
+    normalized stable facts (including `ansible_selinux`/mounts/DNS/devices/
+    network metadata) against real ansible-core 2.22.1 on macOS.
+68. ~~BSD network facts on OpenBSD/NetBSD (document/gate explicitly if unsupported).~~
+    **done (explicit gate)**: `setup` fails loudly for OpenBSD/NetBSD with
+    `unsupported platform '<x>': fact gathering is implemented for Linux,
+    FreeBSD and macOS/Darwin only`; unit test added, no silent wrong facts.
 
 ## F. Lab audit harnesses — 69–80
 
@@ -350,18 +385,15 @@ means landed earlier and re-verified here.
     (not argparse byte-for-byte).
 88. ~~Shell completions updated for new flags (vault-id forms, server flags).~~
     **done**: clap_complete output includes vault-id / become-flags / server flags.
-89. Callback `dense` and community.general unixy/selective/actionable.
-    **done (subset)**: native `community.general.selective` stdout callback
-    (`ANSIBLE_STDOUT_CALLBACK=community.general.selective` / `stdout_callback`):
-    prints only `print_action`-tagged tasks and failures, dots for suppressed
-    tasks, exact 120-column rule formatting, blank-line handling and sorted
-    recap; verified byte-identical to real Ansible on a mixed local playbook.
-    `community.general.actionable` now fails with real's exact removed-plugin
-    error. Tags are propagated on TASK/RUNNING HANDLER banner events.
-    Also fixed task/play `connection`, `remote_user`, and `port` keywords being
-    ignored for connection construction (`connection: local` now works even when
-    inventory lists a host explicitly). Open: `community.general.dense` and
-    `community.general.unixy` (terminal rewrite / condensed formats).
+89. ~~Callback `dense` and community.general unixy/selective/actionable.~~
+    **done**: `selective` (print_action tasks/dots/exact rules), `actionable`
+    removed-plugin error, plus new native `community.general.unixy`
+    (Executing playbook, play/task/handler lines, ok/done/skipped/failed
+    result formatting with msg/stdout/stderr and verbose dumps, recap) and
+    `community.general.dense` (cursor-rewriting progress, per-host status
+    colors, task numbering, destructor/recap). On the mixed local playbook
+    `dense` output is byte-identical and `unixy` result lines match real
+    Ansible; task/play `connection`/`remote_user`/`port` keywords also fixed.
 90. ~~Config dump plugin sections (round 6 item 5) + CLI source annotations (item 6).~~
     **done (baseline)**: `ransible config dump` now renders plugin sections
     (`BECOME`, `CACHE`, `CALLBACK`, `CLICONF`, `CONNECTION`, `HTTPAPI`,
@@ -411,11 +443,34 @@ means landed earlier and re-verified here.
     returning a list instead of an empty string. Remaining from this item:
     `passwordstore`, `keyring` and rarer record types.
 94. Kubernetes/docker/podman plugin matrix completion (podman_pod/play, k8s
-    wait/diff).
-95. Server: OIDC/LDAP end-to-end CI containers, RBAC/audit polish.
-96. UI: job-event drill-down, workflow visual editor, Playwright e2e.
-97. Performance: lazy `hostvars`/`resolve_vars` caching; benchmark 1/50/500.
-98. Fact-gathering parallelism (bounded) and measured speedup.
+    wait/diff). **done (container subset)**: native `containers.podman`
+    aliases (`podman_image`/`network`/`volume`/`container` via podman engine),
+    `podman_pod` lifecycle and `podman_play` (kube play/down); connection argv
+    tests cover docker/podman `exec` and kubectl context/namespace/container.
+    Kubernetes `k8s` wait/diff modules remain outside the built-in set and fail
+    loudly if requested.
+95. ~~Server: OIDC/LDAP end-to-end CI containers, RBAC/audit polish.~~
+    **done**: existing server tests exercise full OIDC PKCE mock-IdP and LDAP
+    bind/group-role login flows in CI (`make check`); added activity-stream
+    audit entries for password login, logout and password change alongside the
+    existing launch/cancel/CRUD/approval audit events.
+96. ~~UI: job-event drill-down, workflow visual editor, Playwright e2e.~~
+    **done**: job detail "Hosts & tasks" drill-down (event grouping, result
+    JSON/diff expand, message) and SVG workflow visual editor exist; added
+    real-browser Playwright e2e (`tests/ui/e2e.mjs`, `make ui-e2e`) verified
+    locally: login, job stream/drill-down for `e2e-hi`, workflow editor add
+    node+save persists graph; wired into `ui-smoke` CI job.
+97. ~~Performance: lazy `hostvars`/`resolve_vars` caching; benchmark 1/50/500.~~
+    **done (baseline)**: hostvars snapshots are skipped entirely unless the
+    project scan finds `hostvars` (lazy `need_hostvars`), and `resolve_vars`
+    short-circuits on untemplated maps/dependency batches. Release benchmark
+    (`tests/bench/bench.sh` tasks50.yml): 1 host 98 ms, 50 hosts 2538 ms,
+    500 hosts 43484 ms (all in the existing `make bench` harness).
+98. ~~Fact-gathering parallelism (bounded) and measured speedup.~~ **done**:
+    fact gathering runs in bounded chunks of `forks` (honors `-f`, default 5;
+    capped by task `throttle`), verified by `tests/tools/lab_parallel_bench.py`
+    / `make lab-parallel-bench`: 11-host setup forks 1/4/8 = 28.52/8.20/6.90 s
+    (4.13x speedup at forks=8).
 99. ~~README/docs refresh: remove stale "not yet supported" list, document
     interpreter discovery, lab audit workflow, supported OS matrix.~~ **done**:
     README + PLAN + COMPATIBILITY round 7 updated.

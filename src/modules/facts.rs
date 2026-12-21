@@ -71,9 +71,11 @@ for d in /sys/block/*; do
   done
 done
 sec hostvirt; for m in kvm vboxdrv; do [ -d /sys/module/$m ] && echo $m; done; [ -e /dev/kvm ] && echo kvm
-sec netdevorder; if ls -U /sys/class/net >/dev/null 2>&1; then ls -U /sys/class/net 2>/dev/null; else ip -o link show 2>/dev/null | sed -n 's/^[0-9][0-9]*: \([^:@]*\).*/\1/p'; fi
+sec netdevorder; if ls -U /sys/class/net >/dev/null 2>&1; then ls -U /sys/class/net 2>/dev/null; elif command -v find >/dev/null 2>&1; then find /sys/class/net -mindepth 1 -maxdepth 1 2>/dev/null | sed 's#^.*/##'; else ip -o link show 2>/dev/null | sed -n 's/^[0-9][0-9]*: \([^:@]*\).*/\1/p'; fi
 sec lspci; command -v lspci >/dev/null 2>&1 && lspci -D 2>/dev/null
 sec devlinks; for kind in id uuid label path; do for f in /dev/disk/by-$kind/*; do [ -L "$f" ] || continue; printf '%s|%s|%s\n' "$kind" "$(basename "$(readlink "$f")")" "$(basename "$f")"; done; done
+sec findmnt; command -v findmnt >/dev/null 2>&1 && findmnt --list --noheadings --notruncate 2>/dev/null
+sec lsblk_uuids; command -v lsblk >/dev/null 2>&1 && lsblk --list --noheadings --paths --output NAME,UUID 2>/dev/null
 sec mounts; awk '$3 ~ /^(ext[234]|xfs|btrfs|vfat|zfs|nfs4?|f2fs|ntfs3?|reiserfs|jfs)$/ {print $1"|"$2"|"$3"|"$4}' /proc/mounts 2>/dev/null
 sec fstab; cat /etc/fstab 2>/dev/null
 sec mountstats
@@ -117,6 +119,7 @@ sec ip6; ip -6 route get 2606:4700:4700::1111 2>/dev/null | head -1
 sec ipaddr; command -v ip >/dev/null 2>&1 && ip -o addr show 2>/dev/null
 sec iplink; command -v ip >/dev/null 2>&1 && ip -o link show 2>/dev/null
 sec netspeed; for n in /sys/class/net/*; do printf '%s=%s\n' "$(basename $n)" "$(cat $n/speed 2>/dev/null)"; done
+sec netmeta; for n in /sys/class/net/*; do m=; p=; if [ -e "$n/device/driver/module" ]; then m=$(readlink -f "$n/device/driver/module" 2>/dev/null); m=${m##*/}; fi; if [ -e "$n/device" ]; then p=$(readlink "$n/device" 2>/dev/null); p=${p##*/}; fi; s=$(cat "$n/speed" 2>/dev/null); printf '%s|%s|%s|%s\n' "$(basename "$n")" "$m" "$p" "$s"; done
 sec ethtool; if command -v ethtool >/dev/null 2>&1; then for n in /sys/class/net/*; do d=$(basename "$n"); [ -e "$n" ] || continue; printf '==%s\n' "$d"; ethtool -k "$d" 2>/dev/null; printf '%s\n' '--T'; ethtool -T "$d" 2>/dev/null; done; fi
 sec localroutes4; command -v ip >/dev/null 2>&1 && ip -4 route show table local 2>/dev/null
 sec localroutes6; command -v ip >/dev/null 2>&1 && ip -6 route show table local 2>/dev/null
@@ -217,6 +220,10 @@ fn subset_of(key: &str) -> &'static str {
     }
 }
 
+fn unsupported_bsd(system: &str) -> bool {
+    matches!(system, "OpenBSD" | "NetBSD")
+}
+
 pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
     let script = match ctx.python {
         Some(py) if !py.is_empty() => format!("RS_PY={}\n{GATHER}", q(py)),
@@ -232,6 +239,11 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
     let un: Vec<String> = first("uname").split('|').map(String::from).collect();
     let ug = |i: usize| un.get(i).cloned().unwrap_or_default();
     let system = ug(0);
+    if unsupported_bsd(&system) {
+        bail!(
+            "unsupported platform '{system}': fact gathering is implemented for Linux, FreeBSD and macOS/Darwin only"
+        );
+    }
     let idl = sec("id");
     let ig = |i: usize| idl.get(i).cloned().unwrap_or_default();
     let num = |t: String| {
@@ -1015,7 +1027,13 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
             m.insert("search".into(), Value::Array(search));
         }
         if !opts.is_empty() {
-            m.insert("options".into(), Value::Array(opts));
+            let mut om = Map::new();
+            for o in opts {
+                if let Some(s) = o.as_str() {
+                    om.insert(s.to_string(), Value::Bool(true));
+                }
+            }
+            m.insert("options".into(), Value::Object(om));
         }
         put("dns", Value::Object(m));
     }
@@ -1090,8 +1108,9 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                 // type: real's selinux_getpolicytype wrapper raises OSError on
                 // rc<0 (restype=_check_rc), which the collector maps to 'unknown'
                 let ty = match int_of("policytype_rc=") {
-                    Some(0) => find("policytype_rc=")
-                        .and_then(|rest| rest.split_once("policytype=").map(|(_, t)| t))
+                    Some(0) => se
+                        .iter()
+                        .find_map(|l| l.strip_prefix("policytype="))
                         .filter(|t| !t.is_empty())
                         .map(Value::from)
                         .unwrap_or_else(|| Value::from("unknown")),
@@ -1461,7 +1480,14 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         for l in sec("devlinks") {
             let f: Vec<&str> = l.split('|').collect();
             if f.len() >= 3 {
-                maps.entry(f[0].to_string())
+                let kind = match f[0] {
+                    "id" => "ids",
+                    "uuid" => "uuids",
+                    "label" => "labels",
+                    "path" => "paths",
+                    other => other,
+                };
+                maps.entry(kind.to_string())
                     .or_default()
                     .entry(f[1].to_string())
                     .or_default()
@@ -1603,7 +1629,14 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                 pm.insert("sectorsize".into(), pss_i.into());
                 pm.insert("size".into(), human_size((psectors * pss_i) as u64).into());
                 pm.insert("start".into(), p[2].trim().into());
-                pm.insert("uuid".into(), Value::Null);
+                let puuid = maps
+                    .get("uuids")
+                    .and_then(|m| m.get(pname))
+                    .and_then(|s| s.iter().next())
+                    .cloned()
+                    .map(Value::from)
+                    .unwrap_or(Value::Null);
+                pm.insert("uuid".into(), puuid);
                 pmap.insert(pname.to_string(), Value::Object(pm));
             }
             d.insert("partitions".into(), Value::Object(pmap));
@@ -1742,6 +1775,28 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         put("mounts", Value::Array(ms));
     } else if !darwin {
+        // Linux: findmnt marks bind mounts (source contains `]`), lsblk supplies
+        // device UUIDs; uuid falls back to N/A.
+        let mut bind_mounts: std::collections::HashSet<String> = Default::default();
+        for l in sec("findmnt") {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() >= 2 && f[1].contains(']') {
+                bind_mounts.insert(f[0].to_string());
+            }
+        }
+        let mut uuids: std::collections::HashMap<String, String> = Default::default();
+        for l in sec("lsblk_uuids") {
+            let t = l.trim();
+            if let Some((dev, uuid)) = t.rsplit_once(char::is_whitespace) {
+                let dev = dev.trim();
+                let uuid = uuid.trim();
+                if !dev.is_empty() {
+                    uuids
+                        .entry(dev.to_string())
+                        .or_insert_with(|| uuid.to_string());
+                }
+            }
+        }
         let mut ms = vec![];
         for l in sec("mountstats") {
             let f: Vec<&str> = l.split('|').collect();
@@ -1749,10 +1804,17 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                 continue;
             }
             let mut m = Map::new();
-            m.insert("device".into(), f[0].into());
-            m.insert("mount".into(), f[1].into());
+            let dev = f[0].to_string();
+            let mnt = f[1].to_string();
+            let opt = if bind_mounts.contains(&mnt) && !f[3].contains("bind") {
+                format!("{},bind", f[3])
+            } else {
+                f[3].to_string()
+            };
+            m.insert("device".into(), dev.clone().into());
+            m.insert("mount".into(), mnt.into());
             m.insert("fstype".into(), f[2].into());
-            m.insert("options".into(), f[3].into());
+            m.insert("options".into(), opt.into());
             m.insert(
                 "dump".into(),
                 f[4].trim().parse::<i64>().unwrap_or(0).into(),
@@ -1780,7 +1842,12 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                     }
                 }
             }
-            m.insert("uuid".into(), "N/A".into());
+            let uuid = uuids
+                .get(&dev)
+                .cloned()
+                .filter(|u| !u.is_empty())
+                .unwrap_or_else(|| "N/A".to_string());
+            m.insert("uuid".into(), uuid.into());
             ms.push(Value::Object(m));
         }
         put("mounts", Value::Array(ms));
@@ -1858,11 +1925,28 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                 if let Some(mc) = mac.filter(|_| ltype != "loopback") {
                     m.insert("macaddress".into(), mc.into());
                 }
-                if let Some(sp) = parse_kv(&sec("netspeed"))
-                    .into_iter()
-                    .find(|(k, _)| *k == name)
-                    .and_then(|(_, v)| v.parse::<i64>().ok())
-                    && sp > 0
+                let mut have_meta = false;
+                for l in sec("netmeta") {
+                    let f: Vec<&str> = l.split('|').collect();
+                    if f.len() >= 4 && f[0] == name {
+                        if !f[1].trim().is_empty() {
+                            m.insert("module".into(), f[1].trim().into());
+                        }
+                        if !f[2].trim().is_empty() {
+                            m.insert("pciid".into(), f[2].trim().into());
+                        }
+                        if let Ok(sp) = f[3].trim().parse::<i64>() {
+                            m.insert("speed".into(), sp.into());
+                        }
+                        have_meta = true;
+                        break;
+                    }
+                }
+                if !have_meta
+                    && let Some(sp) = parse_kv(&sec("netspeed"))
+                        .into_iter()
+                        .find(|(k, _)| *k == name)
+                        .and_then(|(_, v)| v.parse::<i64>().ok())
                 {
                     m.insert("speed".into(), sp.into());
                 }
@@ -2648,5 +2732,19 @@ fn merge_default_interface(
         for (k, v) in obj {
             defaults.insert(k.clone(), v.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod platform_tests {
+    use super::unsupported_bsd;
+
+    #[test]
+    fn bsd_platform_gate_is_explicit() {
+        assert!(unsupported_bsd("OpenBSD"));
+        assert!(unsupported_bsd("NetBSD"));
+        assert!(!unsupported_bsd("FreeBSD"));
+        assert!(!unsupported_bsd("Linux"));
+        assert!(!unsupported_bsd("Darwin"));
     }
 }

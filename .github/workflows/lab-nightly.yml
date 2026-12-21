@@ -34,4 +34,8 @@ jobs:
       - run: make lab-module-audit
       - run: make lab-freebsd-audit
       - run: make lab-distro-audit
+      - run: make lab-storage-audit
+      - run: make lab-snap-audit
+      - run: make lab-selinux-audit
+      - run: make lab-parallel-bench
       - run: make lab-windows-audit

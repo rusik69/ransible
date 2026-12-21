@@ -140,32 +140,258 @@ pub(super) fn debconf(a: &Args, ctx: &Ctx) -> Result<Res> {
 
 pub(super) fn snap(a: &Args, ctx: &Ctx) -> Result<Res> {
     let names = list(a, "name");
-    let absent = st(a, "state").as_deref() == Some("absent");
-    let mut changed = false;
-    for n in names {
-        let have = run_sh(ctx, &format!("snap list {} >/dev/null 2>&1", q(&n)))?.rc == 0;
-        if have == !absent {
-            continue;
+    if names.is_empty() {
+        return Ok(fail("missing required arguments: name"));
+    }
+    let state = st(a, "state").unwrap_or_else(|| "present".into());
+    if !matches!(
+        state.as_str(),
+        "absent" | "present" | "enabled" | "disabled"
+    ) {
+        return Ok(fail(format!(
+            "value of state must be one of: absent, enabled, disabled, present, got: {state}"
+        )));
+    }
+    if a.get("channel").is_some() && a.get("revision").is_some() {
+        return Ok(fail("parameters are mutually exclusive: channel|revision"));
+    }
+    let version = run_sh(ctx, "snap version")?;
+    if version.rc != 0 {
+        let mut f = fail(format!(
+            "Failed to find required executable \"snap\" in paths: {}{}",
+            version.stdout.trim(),
+            version.stderr.trim()
+        ));
+        f.insert("changed".into(), false.into());
+        return Ok(f);
+    }
+    let mut ver: serde_json::Map<String, Value> = serde_json::Map::new();
+    for l in version.stdout.lines() {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if f.len() == 2 {
+            ver.insert(f[0].to_string(), f[1].to_string().into());
         }
-        changed = true;
-        if !ctx.check {
-            let cmd = if absent {
-                format!("snap remove {}", q(&n))
-            } else {
-                format!(
-                    "snap install {}{}",
-                    if bo(a, "classic", false) {
-                        "--classic "
-                    } else {
-                        ""
-                    },
-                    q(&n)
-                )
-            };
-            if let Some(f) = ok_or_fail(run_sh(ctx, &cmd)?, "snap") {
-                return Ok(f);
+    }
+    let list_out = run_sh(ctx, "snap list 2>/dev/null")?.stdout;
+    let mut installed: std::collections::HashMap<String, (String, String, String)> =
+        Default::default();
+    for l in list_out.lines().skip(1) {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if f.len() >= 6 {
+            installed.insert(
+                f[0].to_string(),
+                (f[2].to_string(), f[3].to_string(), f[5..].join(" ")),
+            );
+        }
+    }
+    let channel_arg = st(a, "channel");
+    let revision_arg = a.get("revision").and_then(|v| v.as_i64());
+    let classic = bo(a, "classic", false);
+    let dangerous = bo(a, "dangerous", false);
+    let devmode = bo(a, "devmode", false);
+    let mut changed = false;
+    let mut actionable: Vec<String> = vec![];
+    let mut msg = String::new();
+    let mut cmd_repr: Option<String> = None;
+    match state.as_str() {
+        "present" => {
+            for n in &names {
+                let cur = installed.get(n);
+                let need_install = cur.is_none();
+                let mismatch = cur.is_some_and(|(rev, ch, _)| {
+                    revision_arg.is_some_and(|r| rev != &r.to_string())
+                        || channel_arg.as_ref().is_some_and(|c| {
+                            let c = c.as_str();
+                            ch != c && ch != &format!("latest/{c}")
+                        })
+                });
+                if need_install || mismatch {
+                    changed = true;
+                    actionable.push(n.clone());
+                    if !ctx.check {
+                        let mut flags = String::new();
+                        if classic {
+                            flags += " --classic";
+                        }
+                        if let Some(c) = &channel_arg
+                            && c != "stable"
+                        {
+                            flags += &format!(" --channel {}", q(c));
+                        }
+                        if let Some(r) = revision_arg {
+                            flags += &format!(" --revision {r}");
+                        }
+                        if dangerous {
+                            flags += " --dangerous";
+                        }
+                        if devmode {
+                            flags += " --devmode";
+                        }
+                        let verb = if need_install { "install" } else { "refresh" };
+                        let cmd = format!("snap {verb}{flags} {}", q(n));
+                        let o = run_sh(ctx, &cmd)?;
+                        if o.rc != 0 {
+                            let err = o.stderr.trim();
+                            if err.contains("published using classic confinement") {
+                                msg = format!(
+                                    "Couldn't install {} because it requires classic confinement",
+                                    n
+                                );
+                            } else {
+                                msg = format!(
+                                    "Ooops! Snap installation failed while executing 'snap {verb}{flags} {}', please examine logs and error output for more details.",
+                                    n
+                                );
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        "absent" => {
+            for n in &names {
+                if installed.contains_key(n) {
+                    changed = true;
+                    actionable.push(n.clone());
+                    if !ctx.check {
+                        let o = run_sh(ctx, &format!("snap remove {}", q(n)))?;
+                        if o.rc != 0 {
+                            msg = format!(
+                                "Ooops! Snap operation failed while executing 'snap remove {}', please examine logs and error output for more details.",
+                                n
+                            );
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        "enabled" => {
+            for n in &names {
+                let en = run_sh(ctx, &format!("snap list {} 2>/dev/null", q(n)))?;
+                let enabled = if en.rc != 0 {
+                    None
+                } else {
+                    en.stdout.lines().nth(1).map(|l| {
+                        let f: Vec<&str> = l.split_whitespace().collect();
+                        let notes = f.get(5).copied().unwrap_or("");
+                        !notes.split(',').any(|x| x.trim() == "disabled")
+                    })
+                };
+                // real `not is_snap_enabled(s)` treats missing snap (None) as actionable
+                if !enabled.unwrap_or(false) {
+                    changed = true;
+                    actionable.push(n.clone());
+                    if !ctx.check {
+                        let o = run_sh(ctx, &format!("snap enable {}", q(n)))?;
+                        if o.rc != 0 {
+                            msg = format!(
+                                "Ooops! Snap operation failed while executing 'snap enable {}', please examine logs and error output for more details.",
+                                n
+                            );
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        _ => {
+            for n in &names {
+                let en = run_sh(ctx, &format!("snap list {} 2>/dev/null", q(n)))?;
+                let enabled_now = if en.rc != 0 {
+                    false
+                } else {
+                    en.stdout.lines().nth(1).is_some_and(|l| {
+                        let f: Vec<&str> = l.split_whitespace().collect();
+                        let notes = f.get(5).copied().unwrap_or("");
+                        !notes.split(',').any(|x| x.trim() == "disabled")
+                    })
+                };
+                if enabled_now {
+                    changed = true;
+                    actionable.push(n.clone());
+                    if !ctx.check {
+                        let o = run_sh(ctx, &format!("snap disable {}", q(n)))?;
+                        if o.rc != 0 {
+                            msg = format!(
+                                "Ooops! Snap operation failed while executing 'snap disable {}', please examine logs and error output for more details.",
+                                n
+                            );
+                            break;
+                        }
+                    }
+                }
             }
         }
     }
-    Ok(res(changed))
+    if !ctx.check && !actionable.is_empty() {
+        let base: Vec<&str> = match state.as_str() {
+            "present" => vec![
+                "state",
+                "classic",
+                "channel",
+                "revision",
+                "dangerous",
+                "devmode",
+            ],
+            _ => vec!["classic", "channel", "state"],
+        };
+        let mut all: Vec<String> = base.iter().map(|x| format!("'{x}'")).collect();
+        all.extend(actionable.iter().map(|n| format!("'{n}'")));
+        cmd_repr = Some(format!("[{}]", all.join(", ")));
+    }
+    if !msg.is_empty() {
+        let mut f = fail(msg);
+        f.insert("changed".into(), false.into());
+        return Ok(f);
+    }
+    let mut r = res(changed);
+    r.insert("version".into(), Value::Object(ver));
+    if let Some(c) = cmd_repr {
+        r.insert("cmd".into(), c.into());
+    }
+    match state.as_str() {
+        "present" => {
+            r.insert("classic".into(), classic.into());
+            r.insert(
+                "channel".into(),
+                channel_arg.unwrap_or_else(|| "stable".into()).into(),
+            );
+            r.insert(
+                "revision".into(),
+                revision_arg.map(Value::from).unwrap_or(Value::Null),
+            );
+            r.insert(
+                "snap_names".into(),
+                Value::Array(names.iter().cloned().map(Value::from).collect()),
+            );
+            if !actionable.is_empty() {
+                r.insert(
+                    "snaps_installed".into(),
+                    Value::Array(actionable.into_iter().map(Value::from).collect()),
+                );
+            }
+        }
+        "absent" if !actionable.is_empty() => {
+            r.insert(
+                "snaps_removed".into(),
+                Value::Array(actionable.into_iter().map(Value::from).collect()),
+            );
+        }
+        "enabled" if !actionable.is_empty() => {
+            r.insert(
+                "snaps_enabled".into(),
+                Value::Array(actionable.into_iter().map(Value::from).collect()),
+            );
+        }
+        "disabled" if !actionable.is_empty() => {
+            r.insert(
+                "snaps_disabled".into(),
+                Value::Array(actionable.into_iter().map(Value::from).collect()),
+            );
+        }
+        _ => {}
+    }
+    Ok(r)
 }

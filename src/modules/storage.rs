@@ -75,6 +75,28 @@ pub(super) fn lvol(a: &Args, ctx: &Ctx) -> Result<Res> {
     let vg = st(a, "vg").ok_or_else(|| anyhow!("missing required arguments: vg"))?;
     let lv = st(a, "lv").ok_or_else(|| anyhow!("missing required arguments: lv"))?;
     let path = format!("{vg}/{lv}");
+    if present(a) {
+        let vg_o = sh(ctx, &format!("vgs {} --noheadings >/dev/null 2>&1", q(&vg)))?;
+        // real lvol queries vgs before deciding create/resize and fails on a
+        // missing VG (including in check mode after a checked lvg).
+        let probe = sh(
+            ctx,
+            &format!(
+                "vgs --noheadings --nosuffix --units m --separator ';' --options vg_name,size,free,vg_extent_size {} 2>&1",
+                q(&vg)
+            ),
+        )?;
+        if probe.rc != 0 {
+            let mut r = fail(format!("Volume group {vg} does not exist."));
+            r.insert("rc".into(), probe.rc.into());
+            r.insert("err".into(), probe.stderr.clone().into());
+            if r.get("err").and_then(|v| v.as_str()) == Some("") {
+                r.insert("err".into(), probe.stdout.clone().into());
+            }
+            return Ok(r);
+        }
+        let _ = vg_o;
+    }
     let exists = sh(ctx, &format!("lvs {} >/dev/null 2>&1", q(&path)))?.rc == 0;
     if !present(a) {
         if !exists {
@@ -94,48 +116,75 @@ pub(super) fn lvol(a: &Args, ctx: &Ctx) -> Result<Res> {
             None => format!("-l {}", q(&sz)),
         };
         let extra = st(a, "opts").unwrap_or_default();
-        if let Some(r) = apply(
+        if let Some(mut r) = apply(
             ctx,
             &format!("lvcreate -y {arg} {extra} -n {} {}", q(&lv), q(&vg)),
         )? {
+            if r.get("changed") != Some(&Value::Bool(true))
+                || r.get("failed") == Some(&Value::Bool(true))
+            {
+                return Ok(r);
+            }
+            r.insert("msg".into(), "".into());
             return Ok(r);
         }
-        return Ok(res(true));
+        let mut r = res(true);
+        r.insert("msg".into(), "".into());
+        return Ok(r);
     }
+    let cur: f64 = sh(
+        ctx,
+        &format!(
+            "lvs --noheadings --units m --nosuffix -o lv_size {}",
+            q(&path)
+        ),
+    )?
+    .stdout
+    .trim()
+    .parse()
+    .unwrap_or(0.0);
+    let with_info = |mut r: Res, changed: bool| -> Res {
+        r.insert("changed".into(), changed.into());
+        r.insert("vg".into(), vg.clone().into());
+        r.insert("lv".into(), lv.clone().into());
+        r.insert("size".into(), cur.into());
+        r
+    };
     if let Some(sz) = size.and_then(|s| size_mb(&s)) {
-        let cur: f64 = sh(
-            ctx,
-            &format!(
-                "lvs --noheadings --units m --nosuffix -o lv_size {}",
-                q(&path)
-            ),
-        )?
-        .stdout
-        .trim()
-        .parse()
-        .unwrap_or(0.0);
         let want: f64 = sz.parse().unwrap_or(0.0);
         if (cur - want).abs() < 1.0 {
-            return Ok(res(false));
+            return Ok(with_info(res(false), false));
         }
         if want > cur {
             let fs = if bo(a, "resizefs", false) { "-r " } else { "" };
-            if let Some(r) = apply(ctx, &format!("lvextend -y {fs}-L {sz}m {}", q(&path)))? {
+            if let Some(mut r) = apply(ctx, &format!("lvextend -y {fs}-L {sz}m {}", q(&path)))? {
+                if r.get("failed") == Some(&Value::Bool(true)) {
+                    return Ok(r);
+                }
+                r.insert("vg".into(), vg.clone().into());
+                r.insert("lv".into(), lv.clone().into());
+                r.insert("size".into(), want.into());
                 return Ok(r);
             }
-            return Ok(res(true));
+            return Ok(with_info(res(true), true));
         }
         if !bo(a, "force", false) {
-            return Ok(fail(
-                "Sorry, no shrinking of logical volume without force=yes",
-            ));
+            return Ok(fail(format!(
+                "Sorry, no shrinking of {lv} without force=true."
+            )));
         }
-        if let Some(r) = apply(ctx, &format!("lvreduce -y -f -L {sz}m {}", q(&path)))? {
+        if let Some(mut r) = apply(ctx, &format!("lvreduce -y -f -L {sz}m {}", q(&path)))? {
+            if r.get("failed") == Some(&Value::Bool(true)) {
+                return Ok(r);
+            }
+            r.insert("vg".into(), vg.clone().into());
+            r.insert("lv".into(), lv.clone().into());
+            r.insert("size".into(), want.into());
             return Ok(r);
         }
-        return Ok(res(true));
+        return Ok(with_info(res(true), true));
     }
-    Ok(res(false))
+    Ok(with_info(res(false), false))
 }
 
 pub(super) fn filesystem(a: &Args, ctx: &Ctx) -> Result<Res> {

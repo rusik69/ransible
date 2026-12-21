@@ -1,4 +1,4 @@
-.PHONY: ui-smoke check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci keyaudit erraudit checkaudit idemaudit lab-audit lab-module-audit lab-subset-audit lab-windows-audit lab-freebsd-audit lab-distro-audit lab-golden-audit lab-all
+.PHONY: ui-smoke ui-e2e local-facts-audit homebrew-services-audit launchd-audit check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci keyaudit erraudit checkaudit idemaudit lab-audit lab-module-audit lab-subset-audit lab-windows-audit lab-freebsd-audit lab-distro-audit lab-golden-audit lab-storage-audit lab-snap-audit lab-selinux-audit lab-reboot-audit lab-parallel-bench lab-all
 CARGO ?= cargo
 all: build
 
@@ -102,12 +102,45 @@ lab-distro-audit: build
 lab-golden-audit: build
 	python3 tests/tools/lab_facts_audit.py --golden-only
 
+# Differential storage-module audit on the privileged test-lvm container (loop devices)
+lab-storage-audit: build
+	python3 tests/tools/lab_storage_audit.py
+
+# Differential snap/apt audit on the seeded Ubuntu 24.04 VM
+lab-snap-audit: build
+	python3 tests/tools/lab_snap_audit.py
+
+# Differential SELinux fact + stat-context audit on the enforcing Fedora VM
+lab-selinux-audit: build
+	python3 tests/tools/lab_selinux_audit.py
+
+# Destructive: actual reboot + wait_for_connection differential on Alpine/FreeBSD
+lab-reboot-audit: build
+	python3 tests/tools/lab_reboot_audit.py
+
+# Bounded fact-gathering parallelism benchmark (forks 1/4/8/16 across lab hosts)
+lab-parallel-bench: build
+	python3 tests/tools/lab_parallel_bench.py
+
 # Run every lab differential audit (nightly CI)
-lab-all: lab-audit lab-golden-audit lab-subset-audit lab-module-audit lab-freebsd-audit lab-distro-audit lab-windows-audit
+local-facts-audit:
+	python3 tests/tools/local_facts_audit.py
+
+homebrew-services-audit:
+	python3 tests/tools/homebrew_services_audit.py
+
+launchd-audit:
+	python3 tests/tools/launchd_audit.py
+
+lab-all: lab-audit lab-golden-audit lab-subset-audit lab-module-audit lab-freebsd-audit lab-distro-audit lab-storage-audit lab-snap-audit lab-selinux-audit lab-parallel-bench lab-windows-audit
 
 # Wall-clock comparison vs ansible-playbook (tests/bench/bench.sh HOSTS="1 50 500")
 bench: release
 	tests/bench/bench.sh target/release/ransible $${HOSTS:-1}
+
+# Playwright e2e: job event drill-down + workflow visual editor (needs tests/ui deps + chromium)
+ui-e2e: build
+	cd tests/ui && node e2e.mjs
 
 # Smoke-test the embedded web UI in jsdom (needs node + `npm install` in tests/ui)
 ui-smoke: build

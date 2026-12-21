@@ -211,41 +211,90 @@ pub(super) fn reboot(a: &Args, ctx: &Ctx) -> Result<Res> {
         r.insert("rebooted".into(), true.into());
         return Ok(r);
     }
+    let uname = ctx.conn.exec("uname -s")?.stdout.trim().to_string();
+    let alpine = ctx.conn.exec("test -f /etc/alpine-release")?.rc == 0;
+    let darwin = uname == "Darwin";
+    let freebsd = uname == "FreeBSD";
     let boot_cmd = st(a, "boot_time_command").unwrap_or_else(|| {
-        "cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.boottime".into()
+        if freebsd || uname == "OpenBSD" || uname == "NetBSD" {
+            "/sbin/sysctl kern.boottime".into()
+        } else if darwin {
+            "who -b".into()
+        } else {
+            "cat /proc/sys/kernel/random/boot_id".into()
+        }
     });
     let _ = a.get("connect_timeout");
     let boot = || run_sh(ctx, &boot_cmd).map(|o| o.stdout.trim().to_string());
     let before = boot()?;
-    let msg = st(a, "msg").unwrap_or_else(|| "Reboot initiated by ransible".into());
-    let paths = {
-        let l = list(a, "search_paths");
-        if l.is_empty() {
-            "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin".to_string()
-        } else {
-            l.join(":")
-        }
-    };
-    let cmd = st(a, "reboot_command")
-        .unwrap_or_else(|| format!("PATH={paths}:$PATH shutdown -r now {}", q(&msg)));
+    let msg = st(a, "msg").unwrap_or_else(|| "Reboot initiated by Ansible".into());
     let t = a
         .get("pre_reboot_delay")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let _ = run_sh(
-        ctx,
-        &format!(
-            "nohup sh -c 'sleep {} ; {}' >/dev/null 2>&1 &",
-            t.max(1),
-            cmd.replace('\'', "'\"'\"'")
-        ),
-    );
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0)
+        .max(0) as u64;
+    let paths: Vec<String> = {
+        let l = list(a, "search_paths");
+        if l.is_empty() {
+            ["/sbin", "/bin", "/usr/sbin", "/usr/bin", "/usr/local/sbin"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        } else {
+            l
+        }
+    };
+    let cmd = if let Some(rcmd) = st(a, "reboot_command") {
+        rcmd
+    } else {
+        let (bin, template) = if alpine {
+            ("reboot", "")
+        } else if freebsd {
+            ("shutdown", "-r +{delay_sec}s \"{message}\"")
+        } else if darwin {
+            ("shutdown", "-r +{delay_min} \"{message}\"")
+        } else {
+            ("shutdown", "-r {delay_min} \"{message}\"")
+        };
+        let mut found = None;
+        for dir in &paths {
+            let cand = format!("{}/{}", dir.trim_end_matches('/'), bin);
+            if ctx.conn.exec(&format!("test -e {}", q(&cand)))?.rc == 0 {
+                found = Some(cand);
+                break;
+            }
+        }
+        let p = match found {
+            Some(p) => p,
+            None => {
+                return Ok(fail(format!(
+                    "Failed to find required executable \"{bin}\" in paths: {}",
+                    paths.join(":")
+                )));
+            }
+        };
+        let delay_sec = t;
+        let delay_min = delay_sec / 60;
+        let args = template
+            .replace("{delay_sec}", &delay_sec.to_string())
+            .replace("{delay_min}", &delay_min.to_string())
+            .replace("{message}", &msg.replace('"', "\\\""));
+        format!("{p} {args}").trim_end().to_string()
+    };
+    let launch = if st(a, "reboot_command").is_some() {
+        // real reboot_command supplies its own binary+args; pre/post delays are ignored
+        format!("nohup sh -c {} >/dev/null 2>&1 &", q(&cmd))
+    } else {
+        format!("nohup sh -c {} >/dev/null 2>&1 &", q(&cmd))
+    };
+    let _ = run_sh(ctx, &launch);
     let timeout = a
         .get("reboot_timeout")
         .and_then(|v| v.as_u64())
         .unwrap_or(600);
     let start = std::time::Instant::now();
-    std::thread::sleep(std::time::Duration::from_secs(t.max(1) + 3));
+    // allow the shutdown command to run and the connection to drop
+    std::thread::sleep(std::time::Duration::from_secs(3));
     loop {
         if let Ok(now) = boot()
             && !now.is_empty()
@@ -255,10 +304,11 @@ pub(super) fn reboot(a: &Args, ctx: &Ctx) -> Result<Res> {
                 .get("post_reboot_delay")
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0);
-            std::thread::sleep(std::time::Duration::from_secs(delay));
-            if let Some(tc) = st(a, "test_command")
-                && run_sh(ctx, &tc).map(|o| o.rc != 0).unwrap_or(true)
-            {
+            if delay > 0 {
+                std::thread::sleep(std::time::Duration::from_secs(delay));
+            }
+            let tc = st(a, "test_command").unwrap_or_else(|| "whoami".into());
+            if run_sh(ctx, &tc).map(|o| o.rc != 0).unwrap_or(true) {
                 std::thread::sleep(std::time::Duration::from_secs(5));
                 continue;
             }
@@ -365,5 +415,331 @@ pub(super) fn shutdown(a: &Args, ctx: &Ctx) -> Result<Res> {
     let mut r = res(true);
     r.insert("shutdown".into(), true.into());
     r.insert("shutdown_command".into(), cmd.into());
+    Ok(r)
+}
+
+// ---------- community.general.launchd ----------
+
+fn launchd_fail(msg: impl Into<String>) -> Res {
+    let mut f = crate::modules::fail(msg.into());
+    f.insert("changed".into(), false.into());
+    f
+}
+
+fn launchd_state(ctx: &Ctx, lc: &str, service: &str) -> Result<(String, String, Option<String>)> {
+    let o = run_sh(ctx, &format!("{} list", q(lc)))?;
+    if o.rc != 0 {
+        return Ok((
+            "__FAIL__".into(),
+            format!("Failed to get status of {lc}"),
+            None,
+        ));
+    }
+    let mut state = "unloaded".to_string();
+    let mut pid = "-".to_string();
+    let mut status_code: Option<String> = None;
+    for line in o.stdout.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() < 3 {
+            continue;
+        }
+        let (lp, le, label) = (parts[0], parts[1], parts[2..].join("\t"));
+        if label.trim() == service {
+            pid = lp.to_string();
+            let code = le.trim().to_string();
+            status_code = Some(code.clone());
+            if !matches!(code.as_str(), "0" | "-2" | "-3" | "-9" | "-15") {
+                state = "unknown".into();
+            } else if lp != "-" {
+                state = "started".into();
+            } else {
+                state = "stopped".into();
+            }
+            break;
+        }
+    }
+    Ok((state, pid, status_code))
+}
+
+fn launchd_plist_get(ctx: &Ctx, file: &str, key: &str) -> Result<Option<bool>> {
+    let o = run_sh(
+        ctx,
+        &format!(
+            "plutil -extract {} raw -o - {} 2>/dev/null",
+            q(key),
+            q(file)
+        ),
+    )?;
+    if o.rc != 0 {
+        return Ok(None);
+    }
+    let v = o.stdout.trim().to_lowercase();
+    Ok(Some(!matches!(v.as_str(), "" | "false" | "0" | "no")))
+}
+
+fn launchd_plist_set(ctx: &Ctx, file: &str, key: &str, value: bool, existed: bool) -> Result<bool> {
+    let verb = if existed { "-replace" } else { "-insert" };
+    let o = run_sh(
+        ctx,
+        &format!(
+            "plutil {verb} {} -bool {} {} 2>&1",
+            q(key),
+            if value { "YES" } else { "NO" },
+            q(file)
+        ),
+    )?;
+    Ok(o.rc == 0)
+}
+
+/// community.general.launchd native implementation (macOS launchctl + plutil).
+pub(crate) fn launchd(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let name = match crate::modules::st_any(a, &["name"]) {
+        Some(n) => n,
+        None => {
+            return Ok(launchd_fail(
+                "missing required arguments: name; one of the following is required: state, enabled",
+            ));
+        }
+    };
+    let state_opt = st(a, "state");
+    let enabled = a.get("enabled").and_then(crate::playbook::loose_bool);
+    let force_stop = bo(a, "force_stop", false);
+    if state_opt.is_none() && enabled.is_none() {
+        return Ok(launchd_fail(
+            "one of the following is required: state, enabled",
+        ));
+    }
+    if let Some(st) = &state_opt
+        && !matches!(
+            st.as_str(),
+            "reloaded" | "restarted" | "started" | "stopped" | "unloaded"
+        )
+    {
+        return Ok(launchd_fail(format!(
+            "value of state must be one of: reloaded, restarted, started, stopped, unloaded, got: {st}"
+        )));
+    }
+    let lc = run_sh(ctx, "command -v launchctl 2>/dev/null")?
+        .stdout
+        .trim()
+        .to_string();
+    if lc.is_empty() {
+        let path = run_sh(ctx, "printf '%s' \"$PATH\"")?.stdout;
+        return Ok(launchd_fail(format!(
+            "Failed to find required executable \"launchctl\" in paths: {path}"
+        )));
+    }
+    let filename = st(a, "plist").unwrap_or_else(|| format!("{name}.plist"));
+    let home = run_sh(ctx, "printf '%s' \"$HOME\"")?
+        .stdout
+        .trim()
+        .to_string();
+    let search = format!(
+        "for d in {} /Library/LaunchAgents /Library/LaunchDaemons /System/Library/LaunchAgents /System/Library/LaunchDaemons; do if [ -f \"$d/{f}\" ]; then printf '%s\\n' \"$d/{f}\"; exit 0; fi; done; exit 1",
+        q(&format!("{home}/Library/LaunchAgents")),
+        f = filename.replace('"', "\\\"")
+    );
+    let fo = run_sh(ctx, &search)?;
+    let plist_file = fo.stdout.trim().to_string();
+    let (prev_state, prev_pid, _prev_code) = launchd_state(ctx, &lc, &name)?;
+    if prev_state == "__FAIL__" {
+        return Ok(launchd_fail(prev_pid));
+    }
+    if plist_file.is_empty() {
+        let suffix = if prev_state == "unloaded" && prev_pid == "-" {
+            " and it was not found among active services"
+        } else {
+            ""
+        };
+        return Ok(launchd_fail(format!(
+            "Unable to find the plist file {filename} for service {name}{suffix}"
+        )));
+    }
+    // Validate/read the plist first (like plistlib.load).
+    let check_read = run_sh(
+        ctx,
+        &format!(
+            "plutil -convert json -o - {} >/dev/null 2>&1",
+            q(&plist_file)
+        ),
+    )?;
+    if check_read.rc != 0 {
+        let err = run_sh(
+            ctx,
+            &format!("plutil -convert json -o - {} 2>&1", q(&plist_file)),
+        )?
+        .stderr
+        .trim()
+        .to_string();
+        return Ok(launchd_fail(format!(
+            "Failed to read plist file {plist_file} due to {err}"
+        )));
+    }
+    let mut changed = false;
+    let mut wrote = false;
+    if enabled.is_some() || force_stop {
+        let has_runatload = launchd_plist_get(ctx, &plist_file, "RunAtLoad")?.is_some();
+        let has_keepalive = launchd_plist_get(ctx, &plist_file, "KeepAlive")?.is_some();
+        let mut write_keys: Vec<(&str, bool, bool)> = vec![];
+        if let Some(en) = enabled {
+            let cur = launchd_plist_get(ctx, &plist_file, "RunAtLoad")?.unwrap_or(false);
+            if en != cur {
+                if !ctx.check {
+                    if !launchd_plist_set(ctx, &plist_file, "RunAtLoad", en, has_runatload)? {
+                        return Ok(launchd_fail(format!(
+                            "Failed to write to plist file  {plist_file} due to plutil failure"
+                        )));
+                    }
+                    wrote = true;
+                    changed = true;
+                }
+                write_keys.push(("RunAtLoad", en, has_runatload));
+            }
+        }
+        if force_stop {
+            let cur = launchd_plist_get(ctx, &plist_file, "KeepAlive")?.unwrap_or(false);
+            if cur {
+                if !ctx.check {
+                    if !launchd_plist_set(ctx, &plist_file, "KeepAlive", false, has_keepalive)? {
+                        return Ok(launchd_fail(format!(
+                            "Failed to write to plist file  {plist_file} due to plutil failure"
+                        )));
+                    }
+                    wrote = true;
+                    changed = true;
+                }
+                write_keys.push(("KeepAlive", false, has_keepalive));
+            }
+        }
+        let _ = write_keys;
+    }
+    let _ = wrote;
+    let mut cur_state = prev_state.clone();
+    let mut cur_pid = prev_pid.clone();
+    let mut cur_code: Option<String> = Some("0".into());
+    let mut err = String::new();
+    let do_lc = |command: &str, arg: &str, err: &mut String| -> Result<bool> {
+        let o = run_sh(ctx, &format!("{} {} {}", q(&lc), command, q(arg)))?;
+        if o.rc != 0 {
+            *err = o.stderr.trim().to_string();
+            return Ok(false);
+        }
+        Ok(true)
+    };
+    let need_reload = |st: &str| -> bool { matches!(st, "stopped" | "loaded" | "unknown") };
+    if let (Some(action), false) = (state_opt.clone(), ctx.check) {
+        let mut ok = true;
+        let reload = |err: &mut String| -> Result<bool> {
+            let mut k = do_lc("unload", &plist_file, err)?;
+            if k {
+                k = do_lc("load", &plist_file, err)?;
+            }
+            Ok(k)
+        };
+        match action.as_str() {
+            "started" => {
+                if need_reload(&cur_state)
+                    || (cur_state == "started" && changed)
+                    || cur_state == "unloaded"
+                {
+                    if cur_state != "unloaded" {
+                        ok = reload(&mut err)?;
+                    } else {
+                        ok = do_lc("load", &plist_file, &mut err)?;
+                    }
+                } else if cur_state != "started" {
+                    ok = reload(&mut err)?;
+                }
+                if ok {
+                    ok = do_lc("start", &name, &mut err)?;
+                }
+            }
+            "stopped" => {
+                if cur_state == "stopped" {
+                    if changed {
+                        ok = reload(&mut err)?;
+                        if ok {
+                            ok = do_lc("stop", &name, &mut err)?;
+                        }
+                    }
+                } else if matches!(cur_state.as_str(), "started" | "loaded") {
+                    if changed {
+                        ok = reload(&mut err)?;
+                    }
+                    if ok {
+                        ok = do_lc("stop", &name, &mut err)?;
+                    }
+                } else if cur_state == "unknown" {
+                    ok = reload(&mut err)?;
+                    if ok {
+                        ok = do_lc("stop", &name, &mut err)?;
+                    }
+                }
+            }
+            "reloaded" => {
+                if cur_state == "unloaded" {
+                    ok = do_lc("load", &plist_file, &mut err)?;
+                } else {
+                    ok = reload(&mut err)?;
+                }
+            }
+            "restarted" => {
+                if cur_state == "unloaded" {
+                    ok = do_lc("load", &plist_file, &mut err)?;
+                } else {
+                    ok = reload(&mut err)?;
+                }
+                if ok {
+                    ok = do_lc("start", &name, &mut err)?;
+                }
+            }
+            "unloaded" => {
+                ok = do_lc("unload", &plist_file, &mut err)?;
+            }
+            _ => {}
+        }
+        if !ok {
+            let cmdword = match action.as_str() {
+                "started" => "start",
+                "stopped" => "stop",
+                _ => "load",
+            };
+            return Ok(launchd_fail(format!(
+                "Unable to {cmdword} '{name}' ({plist_file}): '{err}'"
+            )));
+        }
+        let (s, p, c) = launchd_state(ctx, &lc, &name)?;
+        if s == "__FAIL__" {
+            return Ok(launchd_fail(p));
+        }
+        cur_state = s;
+        cur_pid = p;
+        cur_code = c;
+    }
+    let action = state_opt.as_deref();
+    let cur_for_changed = cur_state.clone();
+    let changed_by_action = matches!(action, Some("restarted" | "reloaded"))
+        || cur_state != prev_state
+        || cur_pid != prev_pid
+        || (ctx.check && action.is_some_and(|a| cur_for_changed != a));
+    if changed_by_action {
+        changed = true;
+    }
+    let mut r = res(changed);
+    r.insert("name".into(), name.into());
+    r.insert(
+        "status".into(),
+        json!({
+            "previous_state": prev_state,
+            "previous_pid": prev_pid,
+            "current_state": cur_state,
+            "current_pid": cur_pid,
+            "status_code": cur_code,
+            "error": err,
+        }),
+    );
     Ok(r)
 }

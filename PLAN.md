@@ -28,7 +28,15 @@ interpreter exists, for optional `ansible_python` metadata. See `COMPATIBILITY.m
 `IMPROVEMENTS_ROUND7.md` for the 100-item round-7 plan, `make lab-audit` and
 `make lab-freebsd-audit` (FreeBSD pkgng/sysrc/service/user/group/cron/mount
 module differentials), and `make lab-windows-audit` (win2025 loud-rejection
-error matrix).
+error matrix). Round 7 follow-ups completed after the initial release: SELinux
+enforcing facts/stat context (Fedora 43 Cloud VM), snap/apt behavior (Ubuntu
+24.04 Cloud VM), loop+LVM `filesystem`/`lvg`/`lvol` (privileged `test-lvm`
+container), OpenRC/FreeBSD reboot + wait_for_connection, `launchd`/`homebrew_services`,
+`dense`/`unixy` callbacks, podman aliases/pod/play, server login/logout audit,
+Playwright UI e2e, bounded parallel fact-gathering benchmark (`forks 1/4/8 =
+28.52/8.20/6.90 s`), and macOS CI stable-fact/homebrew/launchd audits. See
+`COMPATIBILITY.md` Unreleased and `IMPROVEMENTS_ROUND7.md` items 21-22, 29,
+37, 43, 57, 59, 66-68, 89, 94-98.
 
 Workstreams are executed roughly in the order below; each one lands with its
 acceptance criteria met before the next starts.

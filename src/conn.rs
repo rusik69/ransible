@@ -466,4 +466,55 @@ mod tests {
             ["buildah", "run", "pod-1", "--", "sh", "-c", "true"]
         );
     }
+
+    #[test]
+    fn container_plugins_and_kubectl_context_build_argv() {
+        let argv = |c: &Conn| -> Vec<String> {
+            let cmd = c.command("true");
+            std::iter::once(cmd.get_program().to_string_lossy().into_owned())
+                .chain(cmd.get_args().map(|a| a.to_string_lossy().into_owned()))
+                .collect()
+        };
+        let mut c = Conn::mock(|_, _| Output::default());
+        c.mock = None;
+        c.host = "web".into();
+        c.kind = Kind::Container("podman".into());
+        assert_eq!(
+            argv(&c),
+            ["podman", "exec", "-i", "web", "sh", "-c", "true"]
+        );
+        c.kind = Kind::Container("docker".into());
+        c.user = Some("app".into());
+        assert_eq!(
+            argv(&c),
+            [
+                "docker", "exec", "-i", "-u", "app", "web", "sh", "-c", "true"
+            ]
+        );
+        c.kind = Kind::Exec("kubectl".into());
+        c.opts = vec![
+            ("kubectl_namespace".into(), "prod".into()),
+            ("kubectl_context".into(), "ctx1".into()),
+            ("kubectl_container".into(), "sidecar".into()),
+        ];
+        assert_eq!(
+            argv(&c),
+            [
+                "kubectl",
+                "--context",
+                "ctx1",
+                "-n",
+                "prod",
+                "exec",
+                "-i",
+                "-c",
+                "sidecar",
+                "web",
+                "--",
+                "sh",
+                "-c",
+                "true"
+            ]
+        );
+    }
 }

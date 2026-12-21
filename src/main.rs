@@ -638,6 +638,7 @@ fn build_runner(c: &Common, dir: &Path, style: Option<events::Style>) -> Result<
         } else {
             std::sync::Arc::new(events::ConsoleSink {
                 selective: Default::default(),
+                dense: Default::default(),
                 color: {
                     // ANSIBLE_FORCE_COLOR wins over ANSIBLE_NOCOLOR/NO_COLOR (ansible parity)
                     if config::truthy(&std::env::var("ANSIBLE_FORCE_COLOR").unwrap_or_default()) {
@@ -1552,7 +1553,15 @@ fn run() -> Result<i32> {
                 }
                 if !matches!(
                     short,
-                    "default" | "minimal" | "oneline" | "selective" | "null" | "json" | "yaml"
+                    "default"
+                        | "minimal"
+                        | "oneline"
+                        | "selective"
+                        | "unixy"
+                        | "dense"
+                        | "null"
+                        | "json"
+                        | "yaml"
                 ) {
                     return Err(anyhow!("Could not load '{cb}' callback plugin."));
                 }

@@ -6,6 +6,52 @@ remote state and idempotence (second run = 0 changes).
 
 ## Unreleased
 
+- **SELinux + cloud VM lab coverage**: Fedora 43 Cloud VM `test-fedora43-vm`
+  (targeted/enforcing) and Ubuntu 24.04 Cloud VM `test-ubuntu2404-vm` (snapd
+  2.78) added to the lab. SELinux facts now parse `SELINUXTYPE` and all
+  `ansible_selinux` keys match real Ansible (`status=enabled`, `mode=enforcing`,
+  `config_mode=enforcing`, `type=targeted`, policyvers=35); `stat` with
+  `get_selinux_context=true` returns the real `[user, role, type, range]`
+  context. Verified by `make lab-selinux-audit` and `make lab-facts-audit`
+  (14/14 hosts).
+- **Facts fixes from VM coverage**: device links (`ids`/`uuids`/`labels`/`paths`)
+  plural mapping and partition UUIDs, Linux DNS `options` as a map, btrfs bind
+  mount `,bind`, interfaces module/pciid/speed from sysfs, Alpine interface
+  readdir ordering, Fedora `ansible_selinux.type`; full differential matches on
+  all 14 lab hosts including the VMs.
+- **Snap**: native `community.general.snap` parity for present/absent/
+  enabled/disabled, check mode, version map, result keys (`snap_names`,
+  `snaps_installed`/`removed`/`enabled`/`disabled`, `cmd`, `classic`, `channel`,
+  `revision`) and apt+snap interaction on Ubuntu 24.04 VM; verified run+check in
+  `make lab-snap-audit`.
+- **Reboot/wait_for_connection**: platform-specific reboot behavior (Alpine
+  `reboot`, FreeBSD `/sbin/shutdown -r +Ns` and `/sbin/sysctl kern.boottime`,
+  macOS `who -b`), actual reboot verification on Alpine OpenRC LXC and FreeBSD
+  VM (`make lab-reboot-audit`).
+- **Storage modules**: privileged Debian `test-lvm` container (loop devices +
+  LVM); `filesystem`/`lvg`/`lvol` create + idempotence match real Ansible,
+  including `lvol` result keys, create `msg`, shrink wording, and missing-VG
+  failure in check mode (`make lab-storage-audit`).
+- **Homebrew services / launchd**: native `homebrew_services` and `launchd`
+  modules (plist `RunAtLoad`/`KeepAlive` via `plutil`, launchctl state/lifecycle,
+  all states + check mode); Darwin `service` routes to launchd. Differential
+  audits with fake brew/launchctl/plutil pass in `make homebrew-services-audit`
+  and `make launchd-audit`.
+- **Podman aliases/modules**: `podman_image`/`network`/`volume`/`container`,
+  `podman_pod` lifecycle and `podman_play`; connection tests cover podman/docker
+  exec argv and kubectl context/namespace/container. Kubernetes `k8s` wait/diff
+  modules remain explicit unsupported.
+- **Callbacks**: native `community.general.unixy` and `community.general.dense`
+  (plus existing selective/actionable). Dense output matches real bytes on the
+  mixed local playbook; unixy result/task/recap lines match real formatting
+  (including verbose dumps).
+- **Server/UI**: login, logout and password-change activity-stream audit entries;
+  Playwright browser e2e (`tests/ui/e2e.mjs`, `make ui-e2e`) verified job event
+  drill-down and workflow visual editor save; wired into CI `ui-smoke` job,
+  alongside macOS fact/homebrew/launchd audits in `test-macos`.
+- **Performance**: bounded parallel fact gathering measured on 11 lab hosts
+  (forks 1/4/8 = 28.52/8.20/6.90 s, 4.13x speedup; `make lab-parallel-bench`);
+  release benchmark 1/50/500 hosts tasks50 = 98 ms / 2.54 s / 43.48 s.
 - **Native `community.general.dig` lookup**: built-in DNS client (UDP with TCP
   fallback, EDNS0, resolv.conf nameservers/search/ndots, `@nameserver`, qtype
   suffix/option, PTR reverse names) with flat strings or flat=0 record

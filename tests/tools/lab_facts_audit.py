@@ -146,7 +146,7 @@ def subset_audit(args, env) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--inventory", default="tests/proxmox/inventory.ini")
-    ap.add_argument("--pattern", default="linux:freebsd")
+    ap.add_argument("--pattern", default="linux:freebsd:snap:selinux:storage")
     ap.add_argument("--ransible", default=os.environ.get("RANSIBLE_BIN", "target/debug/ransible"))
     ap.add_argument("--ansible", default=os.environ.get("ANSIBLE_BIN", "ansible"))
     ap.add_argument("--keep", action="store_true", help="keep temporary fact trees")

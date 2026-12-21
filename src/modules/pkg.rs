@@ -3088,3 +3088,180 @@ fn glob_match(pat: &str, s: &str) -> bool {
     }
     m(pat.as_bytes(), s.as_bytes())
 }
+
+/// community.general.homebrew_services: manage Homebrew services via
+/// `brew services info/start/stop/restart`.
+pub(super) fn homebrew_services(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let name = match st_any(a, &["name", "formula"]) {
+        Some(n) => n,
+        None => return Ok(fail("missing required arguments: name")),
+    };
+    let state = st(a, "state").unwrap_or_else(|| "present".into());
+    if !matches!(state.as_str(), "present" | "absent" | "restarted") {
+        return Ok(fail(format!(
+            "value of state must be one of: absent, present, restarted, got: {state}"
+        )));
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '/' | '+' | '-' | ':' | '@'))
+    {
+        return Ok(fail(format!("Invalid package name: {name}")));
+    }
+    let path = st(a, "path").unwrap_or_else(|| {
+        "/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin".into()
+    });
+    if !path.chars().all(|c| {
+        c.is_alphanumeric() || c.is_whitespace() || matches!(c, '_' | ':' | '/' | '.' | '-')
+    }) {
+        return Ok(fail(format!("Invalid path: {path}")));
+    }
+    // get_bin_path("brew", required=True, opt_dirs=path.split(":")): PATH plus
+    // the configured path directories.
+    let find = format!(
+        "for d in {} :; do if [ -n \"$d\" ] && [ -x \"$d/brew\" ]; then printf '%s\\n' \"$d/brew\"; exit 0; fi; done; for d in $(printf '%s' \"$PATH\" | tr ':' ' '); do if [ -x \"$d/brew\" ]; then printf '%s\\n' \"$d/brew\"; exit 0; fi; done; printf 'PATH=%s\\n' \"$PATH\"; exit 1",
+        path.split(':')
+            .map(|p| format!("'{}'", p.replace('\'', "'\\''")))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    let fo = ctx.conn.exec(&find)?;
+    if fo.rc != 0 {
+        let env_path = fo
+            .stdout
+            .trim()
+            .strip_prefix("PATH=")
+            .unwrap_or("")
+            .to_string();
+        return Ok(fail(format!(
+            "Failed to find required executable \"brew\" in paths: {env_path}"
+        )));
+    }
+    let brew = fo.stdout.trim().to_string();
+    let brew_cmd = |args: &str| format!("{} {}", q(&brew), args);
+    let info_cmd = brew_cmd(&format!("services info {} --json", q(&name)));
+    let query = || -> Result<std::result::Result<(bool, Value), Res>> {
+        let o = ctx.conn.exec(&info_cmd)?;
+        if o.rc != 0 {
+            let msg = if !o.stderr.trim().is_empty() {
+                o.stderr.trim().to_string()
+            } else {
+                format!("Unknown failure with exit code {}", o.rc)
+            };
+            return Ok(Err(fail(msg)));
+        }
+        let data: Value = match serde_json::from_str(&o.stdout) {
+            Ok(v) => v,
+            Err(_) => {
+                return Ok(Err(fail(format!(
+                    "Failed to parse JSON output:\n{}",
+                    o.stdout
+                ))));
+            }
+        };
+        let first = data
+            .as_array()
+            .and_then(|a| a.first())
+            .cloned()
+            .unwrap_or(Value::Null);
+        let running = first.get("status").and_then(|v| v.as_str()) == Some("started");
+        let pid = first.get("pid").cloned().unwrap_or(Value::from(0));
+        Ok(Ok((running, pid)))
+    };
+    let exit_state = |mut r: Res, running: bool, pid: Value, msg: String| {
+        r.insert("msg".into(), msg.into());
+        r.insert("pid".into(), pid);
+        r.insert("running".into(), running.into());
+        Ok(r)
+    };
+    let (running, pid) = match query()? {
+        Ok(v) => v,
+        Err(r) => return Ok(r),
+    };
+    match state.as_str() {
+        "present" => {
+            if running {
+                return exit_state(res(false), running, pid, "Service already running".into());
+            }
+            if ctx.check {
+                return exit_state(res(true), running, pid, "Service would be started".into());
+            }
+            let o = ctx
+                .conn
+                .exec(&brew_cmd(&format!("services start {}", q(&name))))?;
+            if o.rc != 0 {
+                let msg = if !o.stderr.trim().is_empty() {
+                    o.stderr.trim().to_string()
+                } else {
+                    format!("Unknown failure with exit code {}", o.rc)
+                };
+                return Ok(fail(msg));
+            }
+            let (running, pid) = match query()? {
+                Ok(v) => v,
+                Err(r) => return Ok(r),
+            };
+            let msg = format!(
+                "Running: {}, Changed: True, PID: {}",
+                if running { "True" } else { "False" },
+                pid
+            );
+            exit_state(res(true), running, pid, msg)
+        }
+        "absent" => {
+            if !running {
+                return exit_state(res(false), running, pid, "Service already stopped".into());
+            }
+            if ctx.check {
+                return exit_state(res(true), running, pid, "Service would be stopped".into());
+            }
+            let o = ctx
+                .conn
+                .exec(&brew_cmd(&format!("services stop {}", q(&name))))?;
+            if o.rc != 0 {
+                let msg = if !o.stderr.trim().is_empty() {
+                    o.stderr.trim().to_string()
+                } else {
+                    format!("Unknown failure with exit code {}", o.rc)
+                };
+                return Ok(fail(msg));
+            }
+            let (running, pid) = match query()? {
+                Ok(v) => v,
+                Err(r) => return Ok(r),
+            };
+            let msg = format!(
+                "Running: {}, Changed: True, PID: {}",
+                if running { "True" } else { "False" },
+                pid
+            );
+            exit_state(res(true), running, pid, msg)
+        }
+        _ => {
+            if ctx.check {
+                return exit_state(res(true), running, pid, "Service would be restarted".into());
+            }
+            let o = ctx
+                .conn
+                .exec(&brew_cmd(&format!("services restart {}", q(&name))))?;
+            if o.rc != 0 {
+                let msg = if !o.stderr.trim().is_empty() {
+                    o.stderr.trim().to_string()
+                } else {
+                    format!("Unknown failure with exit code {}", o.rc)
+                };
+                return Ok(fail(msg));
+            }
+            let (running, pid) = match query()? {
+                Ok(v) => v,
+                Err(r) => return Ok(r),
+            };
+            let msg = format!(
+                "Running: {}, Changed: True, PID: {}",
+                if running { "True" } else { "False" },
+                pid
+            );
+            exit_state(res(true), running, pid, msg)
+        }
+    }
+}

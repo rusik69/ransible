@@ -229,7 +229,7 @@ impl Runner {
         }
     }
 
-    fn banner(&self, kind: &str, name: &str, tags: Vec<String>) {
+    fn banner(&self, kind: &str, name: &str, tags: Vec<String>, hosts: Vec<String>) {
         if kind == "TASK" || kind == "RUNNING HANDLER" {
             self.time_task(Some(name));
         }
@@ -238,6 +238,7 @@ impl Runner {
             name: name.to_string(),
             role: None,
             tags,
+            hosts,
         });
     }
 

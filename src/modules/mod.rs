@@ -833,6 +833,7 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "apt" | "package" | "apk" | "pacman" | "zypper" | "homebrew" | "brew" => {
             package(module, a, ctx)
         }
+        "homebrew_services" => homebrew_services(a, ctx),
         "service" => service(a, ctx),
         "systemd" | "systemd_service" => systemd(a, ctx),
         "user" => user(a, ctx),
@@ -872,9 +873,8 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "ini_file" | "sysctl" | "known_hosts" | "reboot" | "shutdown" | "set_stats"
         | "assemble" | "archive" | "npm" | "gem" | "debconf" | "ufw" | "yum_repository"
         | "alternatives" | "mount" | "snap" | "firewalld" | "rpm_key" | "modprobe" | "selinux"
-        | "git_config" | "lineinfile_multi" | "crypttab" | "pids" | "usb_facts" | "rhel_facts" => {
-            crate::modules_extra::run(module, a, ctx)
-        }
+        | "git_config" | "lineinfile_multi" | "crypttab" | "pids" | "usb_facts" | "rhel_facts"
+        | "launchd" => crate::modules_extra::run(module, a, ctx),
         "async_status" => async_status(a, ctx),
         "mysql_db" => crate::mysql::mysql_db(a, ctx),
         "mysql_user" => crate::mysql::mysql_user(a, ctx),
@@ -916,6 +916,12 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "docker_volume" => docker_volume(a, ctx),
         "docker_container" => docker_container(a, ctx),
         "docker_compose_v2" | "docker_compose" => docker_compose_v2(a, ctx),
+        "podman_image" => podman_image(a, ctx),
+        "podman_network" => podman_network(a, ctx),
+        "podman_volume" => podman_volume(a, ctx),
+        "podman_container" => podman_container(a, ctx),
+        "podman_pod" => podman_pod(a, ctx),
+        "podman_play" => podman_play(a, ctx),
         "postgresql_query" => postgresql_query(a, ctx),
         "postgresql_db" => postgresql_db(a, ctx),
         "postgresql_user" => postgresql_user(a, ctx),

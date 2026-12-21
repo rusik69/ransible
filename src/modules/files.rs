@@ -1909,9 +1909,24 @@ else echo exists=0; fi"#,
         }
     }
     if bo(a, "get_selinux_context", false) {
-        // Parity on non-SELinux hosts: ansible's selinux_initial_context()
-        // returns [None, None, None] (a fourth None when SELinux MLS is on).
-        s.insert("selinux_context".into(), json!([null, null, null]));
+        // Real stat calls module.selinux_context(): lgetfilecon_raw split on ':'
+        // into up to 4 fields (SELinux MLS policies carry a range); on hosts
+        // without SELinux it returns selinux_initial_context() ([None;3]).
+        let mut vals: Option<Vec<Value>> = None;
+        if ctx
+            .conn
+            .exec("test -r /sys/fs/selinux/enforce")
+            .map(|o| o.rc == 0)
+            .unwrap_or(false)
+        {
+            let o = ctx.conn.exec(&format!("stat -c %C {} 2>/dev/null", p))?;
+            let c = o.stdout.trim();
+            if o.rc == 0 && !c.is_empty() && c != "?" {
+                vals = Some(c.splitn(4, ':').map(Value::from).collect());
+            }
+        }
+        let arr = vals.unwrap_or_else(|| vec![Value::Null, Value::Null, Value::Null]);
+        s.insert("selinux_context".into(), Value::Array(arr));
     }
     if bo(a, "get_attributes", true) {
         // lsattr-derived flags; `[]`/"" when the filesystem or tool does not provide them
