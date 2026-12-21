@@ -886,6 +886,10 @@ impl Templar {
             let json_args: Vec<Value> = args.iter().map(to_json_val).collect();
             let mut kwm = Map::new();
             for k in kw.args() {
+                // `wantlist` is consumed by lookup() itself, not a plugin option.
+                if k == "wantlist" {
+                    continue;
+                }
                 if let Ok(v) = kw.get::<MValue>(k) {
                     kwm.insert(k.to_string(), to_json_val(&v));
                 }

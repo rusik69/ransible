@@ -400,7 +400,16 @@ means landed earlier and re-verified here.
     `extra_lookups`/`extra_filters` probe pair. Also added
     `community.general.random_pet` with generated petname word lists + probe
     `random_pet_query`, and verified `json_query` query literals/errors subset.
-    Remaining from this item: `dig`, `passwordstore`, `keyring`.
+    **done (subset)**: native `community.general.dig` lookup using a small
+    built-in DNS client (UDP + TCP fallback, EDNS0, `/etc/resolv.conf`
+    nameserver/search/ndots handling, `@nameserver`, qtype suffix/option,
+    PTR reverse names, flat strings and flat=0 dictionaries for common record
+    types, NXDOMAIN/empty/fail_on_error/real_empty semantics). Matches real
+    Ansible on A/AAAA/MX/TXT/NS/SOA/PTR/CAA/CNAME queries and flat=0 output;
+    deterministic UDP/TCP/parser unit tests added. Fixed `lookup()` `wantlist`
+    being forwarded to plugin option validation and empty lookup results
+    returning a list instead of an empty string. Remaining from this item:
+    `passwordstore`, `keyring` and rarer record types.
 94. Kubernetes/docker/podman plugin matrix completion (podman_pod/play, k8s
     wait/diff).
 95. Server: OIDC/LDAP end-to-end CI containers, RBAC/audit polish.

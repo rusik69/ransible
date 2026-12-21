@@ -6,6 +6,12 @@ remote state and idempotence (second run = 0 changes).
 
 ## Unreleased
 
+- **Native `community.general.dig` lookup**: built-in DNS client (UDP with TCP
+  fallback, EDNS0, resolv.conf nameservers/search/ndots, `@nameserver`, qtype
+  suffix/option, PTR reverse names) with flat strings or flat=0 record
+  dictionaries for A/AAAA/CNAME/MX/NS/PTR/TXT/SRV/SOA/CAA and other common
+  types. Matches real Ansible on common queries; `lookup(..., wantlist=...)`
+  filtering and empty lookup list results fixed.
 - **Selective callback**: `ANSIBLE_STDOUT_CALLBACK=community.general.selective` /
   `stdout_callback` renders only `print_action`-tagged tasks and failures with
   exact header/rule/recap formatting and suppressed-task dots; verified

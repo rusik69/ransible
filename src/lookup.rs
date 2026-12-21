@@ -702,6 +702,7 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
         "filetree" => filetree_lookup(args, kw, cx),
         "dependent" => dependent_lookup(args, cx),
         "merge_variables" => merge_variables_lookup(args, kw, cx),
+        "dig" => crate::dig::lookup(args, kw),
         other => Err(format!("unsupported lookup plugin '{other}'")),
     }
 }
@@ -1445,7 +1446,7 @@ fn filetree_lookup(args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Result<
 
 /// `lookup()` semantics: list of terms; strings are comma-joined unless `wantlist`, otherwise a list.
 pub fn lookup_value(terms: Terms, wantlist: bool) -> Value {
-    if wantlist {
+    if wantlist || terms.is_empty() {
         return Value::Array(terms);
     }
     if terms.len() == 1 {

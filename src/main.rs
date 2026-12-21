@@ -1,6 +1,7 @@
 mod config;
 mod config_plugins;
 mod conn;
+mod dig;
 mod events;
 mod executor;
 mod factcache;
