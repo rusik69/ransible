@@ -112,36 +112,51 @@ impl Runner {
         ov: &Map<String, Value>,
     ) -> Result<()> {
         let play = ps.play;
-        if play.gather_facts {
-            // gather_facts: smart reuses cached facts for hosts that already have
-            // them (real ansible's DEFAULT_GATHERING=smart: gather only when not
-            // yet gathered for the host). With a cache configured, a hit skips the
-            // setup task entirely; a miss gathers and stores.
-            if play.gather_facts_smart
+        // DEFAULT_GATHERING (ANSIBLE_GATHERING / [defaults] gathering):
+        // implicit gathers per play (ignoring the cache); explicit gathers only
+        // when the play sets gather_facts explicitly; smart gathers cache misses.
+        let gathering = crate::config::get()
+            .gathering
+            .as_deref()
+            .unwrap_or("implicit")
+            .trim()
+            .to_lowercase();
+        let want_gather = play.gather_facts
+            && match gathering.as_str() {
+                "explicit" => play.gather_facts_explicit,
+                "smart" | "implicit" => true,
+                _ => anyhow::bail!(
+                    "invalid gathering value '{gathering}': choose implicit, explicit or smart"
+                ),
+            };
+        if want_gather {
+            let mut gather_hosts: Option<Vec<usize>> = None;
+            if gathering == "smart"
                 && let Some(cache) = &self.fact_cache
             {
                 // pass 1: decide which active hosts hit the cache (immutable borrow)
-                let hits: Vec<(usize, Map<String, Value>)> = ps
+                let active: Vec<usize> = ps
                     .hosts
                     .iter()
                     .enumerate()
                     .filter(|(_, h)| !h.failed && !h.ended)
-                    .filter_map(|(i, h)| cache.load(&h.name).map(|f| (i, f)))
+                    .map(|(i, _)| i)
                     .collect();
-                let all_hit = ps
-                    .hosts
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, h)| !h.failed && !h.ended)
-                    .all(|(i, _)| hits.iter().any(|(hi, _)| *hi == i));
+                let mut hits: Vec<(usize, Map<String, Value>)> = vec![];
+                let mut misses: Vec<usize> = vec![];
+                for i in active {
+                    match cache.load(&ps.hosts[i].name) {
+                        Some(f) => hits.push((i, f)),
+                        None => misses.push(i),
+                    }
+                }
                 // pass 2: apply the hits (mutable borrow)
                 for (i, facts) in hits {
                     ps.hosts[i]
                         .facts
                         .insert("ansible_facts".into(), Value::Object(facts));
                 }
-                let gathered_is_empty = all_hit;
-                if gathered_is_empty {
+                if misses.is_empty() {
                     // every active host hit the cache — skip gathering entirely
                     self.run_tasks(ps, batch, &play.pre_tasks, ov)?;
                     let act = self.active(ps, batch);
@@ -155,6 +170,7 @@ impl Runner {
                     self.flush_handlers(ps, &act, ov)?;
                     return Ok(());
                 }
+                gather_hosts = Some(misses);
             }
             // fact gathering runs with the play's privilege escalation and environment
             let mut kw = Map::new();
@@ -188,15 +204,23 @@ impl Runner {
                 kw,
                 ..Default::default()
             };
-            let act = self.active(ps, batch);
+            let act = match gather_hosts {
+                Some(hs) => hs
+                    .into_iter()
+                    .filter(|i| !ps.hosts[*i].failed && !ps.hosts[*i].ended)
+                    .collect::<Vec<_>>(),
+                None => self.active(ps, batch),
+            };
             if !act.is_empty() {
                 self.run_leaf(ps, &act, &t, ov, Some("Gathering Facts"))?;
             }
-            // persist freshly gathered facts for gather_facts: smart reuse
-            if let Some(cache) = &self.fact_cache {
-                for h in ps.hosts.iter() {
-                    if let Some(Value::Object(f)) = h.facts.get("ansible_facts") {
-                        cache.store(&h.name, f);
+            // smart and explicit both use the cache plugin; implicit ignores it
+            if gathering != "implicit"
+                && let Some(cache) = &self.fact_cache
+            {
+                for i in &act {
+                    if let Some(Value::Object(f)) = ps.hosts[*i].facts.get("ansible_facts") {
+                        cache.store(&ps.hosts[*i].name, f);
                     }
                 }
             }

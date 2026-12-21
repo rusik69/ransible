@@ -14,6 +14,7 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "sysctl" => sysctl(a, ctx),
         "known_hosts" => known_hosts(a, ctx),
         "reboot" => reboot(a, ctx),
+        "shutdown" => shutdown(a, ctx),
         "set_stats" => {
             let mut r = res(false);
             r.insert(

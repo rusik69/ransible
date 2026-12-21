@@ -35,28 +35,38 @@ fn parse_results(out: &str) -> Vec<Value> {
     let mut section: Option<&str> = None;
     for line in out.lines() {
         let t = line.trim_end();
-        if let Some(h) = [
-            "Installed:",
-            "Removed:",
-            "Upgraded:",
-            "Downgraded:",
-            "Reinstalled:",
-        ]
-        .iter()
-        .find(|h| t == **h)
-        {
-            section = Some(h.trim_end_matches(':'));
+        if t.ends_with(':') && !t.starts_with(' ') {
+            section = match t {
+                "Installed:"
+                | "Installing:"
+                | "Installing dependencies:"
+                | "Installing weak dependencies:" => Some("Installed"),
+                "Removed:" | "Removing:" | "Removing dependent packages:" => Some("Removed"),
+                "Upgraded:" | "Upgrading:" | "Upgrading packages:" => Some("Upgraded"),
+                "Downgraded:" | "Downgrading:" => Some("Downgraded"),
+                "Reinstalled:" | "Reinstalling:" => Some("Reinstalled"),
+                _ => None,
+            };
             continue;
         }
-        if t.is_empty() || !t.starts_with(' ') {
-            if !t.starts_with(' ') {
-                section = None;
-            }
+        let t = t.trim();
+        if t.is_empty() {
             continue;
         }
         if let Some(s) = section {
-            for pkg in t.split_whitespace() {
-                res.push(Value::String(format!("{s}: {pkg}")));
+            let f: Vec<&str> = t.split_whitespace().collect();
+            if f.len() >= 3 && f.len() <= 6 && f[1].contains('_')
+                || (f.len() >= 4 && f[3].contains('@'))
+            {
+                // transaction table rows: name arch version repo size [unit]
+                if f.len() >= 4 {
+                    res.push(Value::String(format!("{s}: {}-{}.{}", f[0], f[2], f[1])));
+                }
+            } else if f.len() == 1 {
+                res.push(Value::String(format!("{s}: {}", f[0])));
+            } else if f.len() >= 3 && !f[0].contains(':') && f[0] != "Package" {
+                // dnf4 table row may not include @repo column marker
+                res.push(Value::String(format!("{s}: {}-{}.{}", f[0], f[2], f[1])));
             }
         }
     }
@@ -205,16 +215,44 @@ pub(super) fn dnf(a: &Args, ctx: &Ctx) -> Result<Res> {
         return Ok(f);
     }
     if nothing {
+        // No-op transactions still surface dnf's "No match for argument"
+        // diagnostic lines in the result (observed on EL9 dnf 4.14 and EL10 4.20).
+        let no_op_results: Vec<Value> = dry_text
+            .lines()
+            .filter(|l| l.trim().starts_with("No match for argument:"))
+            .map(|l| Value::String(l.trim().to_string()))
+            .collect();
         out.insert("msg".into(), "Nothing to do".into());
         out.insert("rc".into(), 0.into());
-        out.insert("results".into(), Value::Array(vec![]));
+        out.insert("results".into(), Value::Array(no_op_results));
         return Ok(out);
     }
     if ctx.check {
+        let mut dry_results = parse_results(&dry_text);
+        if verb == "remove" {
+            // dnf 4.14/EL9 returns dependent packages before the named package;
+            // dnf 4.20/EL10 returns them in dry-run table order.
+            let vtext = ctx
+                .conn
+                .exec(&format!("{bin} --version 2>/dev/null | head -1"))?
+                .stdout;
+            let nums: Vec<u32> = vtext
+                .trim()
+                .split('.')
+                .take(2)
+                .filter_map(|x| x.parse().ok())
+                .collect();
+            if nums.len() == 2 && (nums[0] < 4 || (nums[0] == 4 && nums[1] < 20)) {
+                dry_results.reverse();
+            }
+        }
         out.insert("changed".into(), true.into());
-        out.insert("msg".into(), "".into());
+        out.insert(
+            "msg".into(),
+            "Check mode: No changes made, but would have if not in check mode".into(),
+        );
         out.insert("rc".into(), 0.into());
-        out.insert("results".into(), Value::Array(vec![]));
+        out.insert("results".into(), Value::Array(dry_results));
         return Ok(out);
     }
     let o = ctx

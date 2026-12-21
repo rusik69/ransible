@@ -111,6 +111,7 @@ pub const SUPPORTED: &[&str] = &[
     "set_stats",
     "setup",
     "shell",
+    "shutdown",
     "slurp",
     "snap",
     "ssh_config",
@@ -296,6 +297,7 @@ pub const DOCS: &[(&str, &str)] = &[
     ),
     ("raw", "Executes a low-down and dirty command"),
     ("reboot", "Reboot a machine"),
+    ("shutdown", "Shut down a machine"),
     (
         "replace",
         "Replace all instances of a particular string in a file using a back-referenced regular expression",

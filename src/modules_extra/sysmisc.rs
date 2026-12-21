@@ -254,6 +254,11 @@ pub(super) fn alternatives(a: &Args, ctx: &Ctx) -> Result<Res> {
 pub(super) fn mount(a: &Args, ctx: &Ctx) -> Result<Res> {
     let path = st(a, "path").ok_or_else(|| anyhow!("missing path"))?;
     let state = st(a, "state").ok_or_else(|| anyhow!("missing state"))?;
+    if matches!(state.as_str(), "present" | "mounted" | "remounted") && st(a, "src").is_none() {
+        return Ok(fail(format!(
+            "state is {state} but all of the following are missing: src"
+        )));
+    }
     let fstab = st(a, "fstab").unwrap_or_else(|| "/etc/fstab".into());
     let freebsd = run_sh(ctx, "test \"$(uname -s)\" = FreeBSD")?.rc == 0;
     let mut changed = false;
@@ -267,6 +272,7 @@ pub(super) fn mount(a: &Args, ctx: &Ctx) -> Result<Res> {
     } else {
         run_sh(ctx, &format!("findmnt -n {} >/dev/null 2>&1", q(&path)))?.rc == 0
     };
+    let default_opts = if freebsd { "rw" } else { "defaults" };
     let mut fb_src = st(a, "src");
     let mut fb_fstype = st(a, "fstype");
     let mut fb_opts = st(a, "opts");
@@ -287,11 +293,29 @@ pub(super) fn mount(a: &Args, ctx: &Ctx) -> Result<Res> {
         let idx = ls.iter().position(|l| {
             !l.trim_start().starts_with('#') && l.split_whitespace().nth(1) == Some(path.as_str())
         });
+        let ex: Vec<String> = idx
+            .and_then(|i| ls.get(i))
+            .map(|l| l.split_whitespace().map(String::from).collect())
+            .unwrap_or_default();
+        if fb_opts.is_none() {
+            fb_opts = ex
+                .get(3)
+                .cloned()
+                .or_else(|| Some(default_opts.to_string()));
+        }
+        if fb_dump.is_none() {
+            fb_dump = ex.get(4).cloned().or_else(|| Some("0".into()));
+        }
+        if fb_passno.is_none() {
+            fb_passno = ex.get(5).cloned().or_else(|| Some("0".into()));
+        }
+        if fb_src.is_none() {
+            fb_src = ex.first().cloned();
+        }
+        if fb_fstype.is_none() {
+            fb_fstype = ex.get(2).cloned();
+        }
         if freebsd {
-            let ex: Vec<String> = idx
-                .and_then(|i| ls.get(i))
-                .map(|l| l.split_whitespace().map(String::from).collect())
-                .unwrap_or_default();
             if state == "absent" {
                 if let Some(i) = idx {
                     ls.remove(i);
@@ -312,7 +336,7 @@ pub(super) fn mount(a: &Args, ctx: &Ctx) -> Result<Res> {
                 }
                 let want_opts = st(a, "opts")
                     .or_else(|| ex.get(3).cloned())
-                    .unwrap_or_else(|| "defaults".into());
+                    .unwrap_or_else(|| default_opts.into());
                 let want_dump = st(a, "dump").unwrap_or_else(|| "0".into());
                 let want_pass = st(a, "passno").unwrap_or_else(|| "0".into());
                 fb_src = Some(want_src.clone());
@@ -342,9 +366,11 @@ pub(super) fn mount(a: &Args, ctx: &Ctx) -> Result<Res> {
                 ctx.conn.put(&fstab, new.as_bytes(), None)?;
             }
         } else {
+            let mut edited = false;
             if state == "absent" {
                 if let Some(i) = idx {
                     ls.remove(i);
+                    edited = true;
                 }
             } else {
                 let line = format!(
@@ -352,23 +378,39 @@ pub(super) fn mount(a: &Args, ctx: &Ctx) -> Result<Res> {
                     st(a, "src").ok_or_else(|| anyhow!("missing src"))?,
                     path,
                     st(a, "fstype").ok_or_else(|| anyhow!("missing fstype"))?,
-                    st(a, "opts").unwrap_or_else(|| "defaults".into()),
+                    st(a, "opts").unwrap_or_else(|| default_opts.into()),
                     st(a, "dump").unwrap_or_else(|| "0".into()),
                     st(a, "passno").unwrap_or_else(|| "0".into())
                 );
                 match idx {
-                    Some(i) => ls[i] = line,
-                    None => ls.push(line),
+                    Some(i) if ls[i] != line => {
+                        ls[i] = line;
+                        edited = true;
+                    }
+                    Some(_) => {}
+                    None => {
+                        ls.push(line);
+                        edited = true;
+                    }
                 }
             }
-            let new = ls.join("\n") + "\n";
-            if old.as_deref() != Some(new.as_str()) {
+            if edited {
+                let new = ls.join("\n") + "\n";
                 changed = true;
                 if !ctx.check {
                     ctx.conn.put(&fstab, new.as_bytes(), None)?;
                 }
             }
         }
+    }
+    if fb_opts.is_none() {
+        fb_opts = Some(default_opts.to_string());
+    }
+    if fb_dump.is_none() {
+        fb_dump = Some("0".into());
+    }
+    if fb_passno.is_none() {
+        fb_passno = Some("0".into());
     }
     let act = match (state.as_str(), mounted) {
         ("mounted", false) => Some(format!("mkdir -p {p} && mount {p}", p = q(&path))),
@@ -385,27 +427,27 @@ pub(super) fn mount(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
     }
     let mut r = res(changed);
-    if freebsd {
-        r.insert("name".into(), path.clone().into());
+    r.insert("name".into(), path.clone().into());
+    if matches!(state.as_str(), "present" | "mounted" | "remounted") {
         if let Some(s) = fb_src {
             r.insert("src".into(), s.into());
         }
         if let Some(f) = fb_fstype {
             r.insert("fstype".into(), f.into());
         }
-        if let Some(o) = fb_opts {
-            r.insert("opts".into(), o.into());
-        }
-        if let Some(d) = fb_dump {
-            r.insert("dump".into(), d.into());
-        }
-        if let Some(p) = fb_passno {
-            r.insert("passno".into(), p.into());
-        }
-        r.insert("boot".into(), "yes".into());
-        r.insert("fstab".into(), fstab.into());
-        r.insert("backup_file".into(), "".into());
     }
+    if let Some(o) = fb_opts {
+        r.insert("opts".into(), o.into());
+    }
+    if let Some(d) = fb_dump {
+        r.insert("dump".into(), d.into());
+    }
+    if let Some(p) = fb_passno {
+        r.insert("passno".into(), p.into());
+    }
+    r.insert("boot".into(), "yes".into());
+    r.insert("fstab".into(), fstab.into());
+    r.insert("backup_file".into(), "".into());
     Ok(r)
 }
 

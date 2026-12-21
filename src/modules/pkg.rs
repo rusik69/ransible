@@ -27,6 +27,15 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     if module == "package" && detect_pkg(ctx).is_ok_and(|m| m == "dnf" || m == "yum") {
         return super::dnf::dnf(a, ctx);
     }
+    if module == "apk" || (module == "package" && detect_pkg(ctx).is_ok_and(|m| m == "apk")) {
+        return apk_module(a, ctx);
+    }
+    if module == "pacman" || (module == "package" && detect_pkg(ctx).is_ok_and(|m| m == "pacman")) {
+        return pacman_module(a, ctx);
+    }
+    if module == "zypper" || (module == "package" && detect_pkg(ctx).is_ok_and(|m| m == "zypper")) {
+        return zypper_module(a, ctx);
+    }
     let mgr = match module {
         "apt" => "apt".to_string(),
         "yum" | "dnf" | "apk" | "pacman" | "zypper" | "pkg" => module.to_string(),
@@ -193,6 +202,1306 @@ pub(super) fn package(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
     }
     let mut r = res(changed);
     r.insert("msg".into(), msgs.join("; ").into());
+    Ok(r)
+}
+
+fn pacman_fail(
+    msg: &str,
+    cmd: &[String],
+    rc: i32,
+    out: &str,
+    err: &str,
+    extra: Map<String, Value>,
+) -> Res {
+    let mut r = fail(msg.to_string());
+    r.insert("cmd".into(), json!(cmd));
+    r.insert("rc".into(), rc.into());
+    for (k, v) in extra {
+        r.insert(k, v);
+    }
+    if !out.is_empty() {
+        r.insert("stdout".into(), out.into());
+        r.insert(
+            "stdout_lines".into(),
+            Value::Array(out.lines().map(Value::from).collect()),
+        );
+    }
+    if !err.is_empty() {
+        r.insert("stderr".into(), err.into());
+        r.insert(
+            "stderr_lines".into(),
+            Value::Array(err.lines().map(Value::from).collect()),
+        );
+    }
+    r
+}
+
+fn pacman_add_lines(mut r: Res, out: &str, err: &str) -> Res {
+    if !out.is_empty() {
+        r.insert("stdout".into(), out.into());
+        r.insert(
+            "stdout_lines".into(),
+            Value::Array(out.lines().map(Value::from).collect()),
+        );
+    }
+    if !err.is_empty() {
+        r.insert("stderr".into(), err.into());
+        r.insert(
+            "stderr_lines".into(),
+            Value::Array(err.lines().map(Value::from).collect()),
+        );
+    }
+    r
+}
+
+/// community.general.pacman (Arch): mirrors the collection's inventory,
+/// `--print-format` dry-run/check mode, diff and result keys.
+fn pacman_module(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let raw_names = if a.contains_key("name") {
+        list(a, "name")
+    } else {
+        list(a, "pkg")
+    };
+    let names: Vec<String> = raw_names.into_iter().filter(|n| !n.is_empty()).collect();
+    let state_raw = st(a, "state").unwrap_or_else(|| "present".into());
+    let state = match state_raw.as_str() {
+        "installed" => "present",
+        "removed" => "absent",
+        _ => state_raw.as_str(),
+    };
+    let exe = st(a, "executable").unwrap_or_else(|| "pacman".into());
+    let resolved = ctx.conn.exec(&format!("command -v {}", q(&exe)))?.stdout;
+    let resolved = resolved.trim();
+    let pacman_path = if resolved.is_empty() {
+        exe.clone()
+    } else {
+        resolved.to_string()
+    };
+    let mut base: Vec<String> = vec![pacman_path];
+    if let Some(cfg) = st(a, "config") {
+        base.extend(["--config".into(), cfg]);
+    }
+    if let Some(root) = st(a, "root") {
+        base.extend(["--root".into(), root]);
+        if let Some(cache) = st(a, "cachedir") {
+            base.extend(["--cachedir".into(), cache]);
+        }
+    }
+    let extra_args: Vec<String> = st(a, "extra_args")
+        .map(|s| s.split_whitespace().map(String::from).collect())
+        .unwrap_or_default();
+    let upgrade_extra: Vec<String> = st(a, "upgrade_extra_args")
+        .map(|s| s.split_whitespace().map(String::from).collect())
+        .unwrap_or_default();
+    let update_extra: Vec<String> = st(a, "update_cache_extra_args")
+        .map(|s| s.split_whitespace().map(String::from).collect())
+        .unwrap_or_default();
+    let exec_cmd = |cmd: &[String]| -> Result<crate::conn::Output> {
+        let s = cmd.iter().map(|x| q(x)).collect::<Vec<_>>().join(" ");
+        ctx.conn.exec(&format!("LANGUAGE=C LC_ALL=C {s}"))
+    };
+    let cmd_with = |args: &[&str]| -> Vec<String> {
+        let mut c = base.clone();
+        c.extend(args.iter().map(|s| s.to_string()));
+        c
+    };
+    let update_db = || -> Result<Option<(bool, Option<Res>)>> {
+        if !bo(a, "update_cache", false) {
+            return Ok(None);
+        }
+        if ctx.check {
+            return Ok(Some((true, None)));
+        }
+        let force = bo(a, "force", false);
+        let pre_state = if force {
+            vec![]
+        } else {
+            let mut c = base.clone();
+            c.extend(["--sync".into(), "--list".into()]);
+            let o = exec_cmd(&c)?;
+            let mut ls: Vec<String> = o.stdout.lines().map(String::from).collect();
+            ls.sort();
+            ls
+        };
+        let mut cmd = base.clone();
+        cmd.extend(["--sync".into(), "--refresh".into()]);
+        cmd.extend(update_extra.clone());
+        if force {
+            cmd.push("--refresh".into());
+        }
+        let o = exec_cmd(&cmd)?;
+        let cache_updated = if force {
+            true
+        } else {
+            let mut c = base.clone();
+            c.extend(["--sync".into(), "--list".into()]);
+            let o2 = exec_cmd(&c)?;
+            let mut ls: Vec<String> = o2.stdout.lines().map(String::from).collect();
+            ls.sort();
+            ls != pre_state
+        };
+        if o.rc != 0 {
+            let mut extra = Map::new();
+            extra.insert("cache_updated".into(), cache_updated.into());
+            return Ok(Some((
+                cache_updated,
+                Some(pacman_fail(
+                    "could not update package db",
+                    &cmd,
+                    o.rc,
+                    &o.stdout,
+                    &o.stderr,
+                    extra,
+                )),
+            )));
+        }
+        Ok(Some((cache_updated, None)))
+    };
+    // installed / available inventory
+    let query_installed = || -> Result<std::collections::BTreeMap<String, String>> {
+        let o = exec_cmd(&cmd_with(&["--query"]))?;
+        let mut map = std::collections::BTreeMap::new();
+        for l in o.stdout.lines() {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() >= 2 {
+                map.insert(f[0].to_string(), f[1].to_string());
+            }
+        }
+        Ok(map)
+    };
+    let installed = query_installed()?;
+    let mut changed = false;
+    let mut messages: Vec<String> = vec![];
+    let mut stdouts: Vec<String> = vec![];
+    let mut stderrs: Vec<String> = vec![];
+    let mut exit_params = Map::new();
+    // final result builder
+    fn pacman_result(
+        changed: bool,
+        messages: &[String],
+        stdouts: &[String],
+        stderrs: &[String],
+        exit_params: &Map<String, Value>,
+    ) -> Res {
+        let mut r = res(changed);
+        r.insert("msg".into(), messages.join("\n").into());
+        if !stdouts.is_empty() {
+            r.insert("stdout".into(), stdouts.join("\n").into());
+            r.insert(
+                "stdout_lines".into(),
+                Value::Array(stdouts.join("\n").lines().map(Value::from).collect()),
+            );
+        }
+        if !stderrs.is_empty() {
+            r.insert("stderr".into(), stderrs.join("\n").into());
+            r.insert(
+                "stderr_lines".into(),
+                Value::Array(stderrs.join("\n").lines().map(Value::from).collect()),
+            );
+        }
+        for (k, v) in exit_params {
+            r.insert(k.clone(), v.clone());
+        }
+        r
+    }
+    if let Some((cache_updated, failr)) = update_db()? {
+        if let Some(r) = failr {
+            return Ok(r);
+        }
+        if cache_updated {
+            changed = true;
+        }
+        if ctx.check {
+            messages.push("Would have updated the package db".into());
+            exit_params.insert("cache_updated".into(), true.into());
+        } else {
+            messages.push("Updated package db".into());
+            exit_params.insert("cache_updated".into(), cache_updated.into());
+        }
+        if names.is_empty() && !bo(a, "upgrade", false) {
+            return Ok(pacman_result(
+                changed,
+                &messages,
+                &stdouts,
+                &stderrs,
+                &exit_params,
+            ));
+        }
+    }
+    // query available packages database (used to validate names)
+    let sync_list = || -> Result<Vec<String>> {
+        let o = exec_cmd(&cmd_with(&["--sync", "--list"]))?;
+        Ok(o.stdout.lines().map(String::from).collect())
+    };
+    let db = sync_list()?;
+    let available: std::collections::BTreeMap<String, String> = db
+        .iter()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            if f.len() >= 3 {
+                Some((f[1].to_string(), f[2].to_string()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    // expand groups (sync --groups --groups) if needed
+    let mut expanded: Vec<String> = vec![];
+    if names.is_empty() && bo(a, "upgrade", false) {
+        // upgrade flow below
+    } else {
+        for pkg in &names {
+            if available.contains_key(pkg) || installed.contains_key(pkg) {
+                expanded.push(pkg.clone());
+            } else {
+                // maybe a group: fetch available groups if not yet
+                let c = cmd_with(&["--sync", "--groups", "--groups"]);
+                let og = exec_cmd(&c)?;
+                let mut members: Vec<String> = vec![];
+                for l in og.stdout.lines() {
+                    let f: Vec<&str> = l.split_whitespace().collect();
+                    if f.len() >= 2 && f[0] == pkg {
+                        members.push(f[1].to_string());
+                    }
+                }
+                if !members.is_empty() {
+                    members.sort();
+                    expanded.extend(members);
+                    continue;
+                }
+                let mut c = cmd_with(&["--sync", "--print-format", "%n", pkg]);
+                let o = exec_cmd(&c)?;
+                if o.rc == 0 {
+                    expanded.extend(
+                        o.stdout
+                            .lines()
+                            .map(|l| l.trim().to_string())
+                            .filter(|s| !s.is_empty()),
+                    );
+                    continue;
+                }
+                c = cmd_with(&["--upgrade", "--print-format", "%n", pkg]);
+                let o2 = exec_cmd(&c)?;
+                if o2.rc == 0 {
+                    expanded.extend(
+                        o2.stdout
+                            .lines()
+                            .map(|l| l.trim().to_string())
+                            .filter(|s| !s.is_empty()),
+                    );
+                    continue;
+                }
+                if state == "absent" {
+                    continue;
+                }
+                let mut extra = Map::new();
+                extra.insert("changed".into(), false.into());
+                return Ok(pacman_fail(
+                    &format!("Failed to list package {pkg}"),
+                    &c,
+                    o2.rc,
+                    &o2.stdout,
+                    &o2.stderr,
+                    extra,
+                ));
+            }
+        }
+    }
+    type PacmanUpgrades = std::collections::BTreeMap<String, (String, String)>;
+    let upgradable = || -> Result<Result<PacmanUpgrades, Res>> {
+        let o = exec_cmd(&cmd_with(&["--query", "--upgrades"]))?;
+        let mut map = std::collections::BTreeMap::new();
+        if o.rc == 1 && o.stdout.trim().is_empty() {
+            return Ok(Ok(map));
+        }
+        if o.rc == 0 {
+            let mut lines: Vec<&str> = o.stdout.lines().collect();
+            if lines.first().is_some_and(|l| l.contains("Avoid running")) {
+                lines.remove(0);
+            }
+            for l in lines {
+                let l = l.trim();
+                if l.is_empty() || l.contains("[ignored]") || l.contains("Avoid running") {
+                    continue;
+                }
+                let s: Vec<&str> = l.split_whitespace().collect();
+                let s = if s.len() == 5 && s[4].starts_with('[') && s[4].ends_with(']') {
+                    &s[..4]
+                } else {
+                    &s[..]
+                };
+                if s.len() != 4 {
+                    return Ok(Err(pacman_fail(
+                        &format!("Invalid line: {l}"),
+                        &[],
+                        0,
+                        "",
+                        "",
+                        Map::new(),
+                    )));
+                }
+                map.insert(s[0].to_string(), (s[1].to_string(), s[3].to_string()));
+            }
+            return Ok(Ok(map));
+        }
+        Ok(Err(pacman_fail(
+            "Couldn't get list of packages available for upgrade",
+            &cmd_with(&["--query", "--upgrades"]),
+            o.rc,
+            &o.stdout,
+            &o.stderr,
+            Map::new(),
+        )))
+    };
+    if bo(a, "upgrade", false) {
+        let up = match upgradable()? {
+            Ok(m) => m,
+            Err(r) => return Ok(r),
+        };
+        if up.is_empty() {
+            messages.push("Nothing to upgrade".into());
+        } else {
+            changed = true;
+            let mut before = String::new();
+            let mut after = String::new();
+            let mut pkgs: Vec<String> = vec![];
+            for (k, (cur, latest)) in &up {
+                pkgs.push(k.clone());
+                before.push_str(&format!("{k}-{cur}\n"));
+                after.push_str(&format!("{k}-{latest}\n"));
+            }
+            pkgs.sort();
+            exit_params.insert("packages".into(), json!(pkgs));
+            exit_params.insert("diff".into(), json!({"before": before, "after": after}));
+            if ctx.check {
+                messages.push(format!("{} packages would have been upgraded", up.len()));
+            } else {
+                let mut cmd = base.clone();
+                cmd.extend([
+                    "--sync".into(),
+                    "--sysupgrade".into(),
+                    "--quiet".into(),
+                    "--noconfirm".into(),
+                ]);
+                cmd.extend(upgrade_extra.clone());
+                let o = exec_cmd(&cmd)?;
+                if o.rc == 0 {
+                    messages.push("System upgraded".into());
+                    if !o.stdout.is_empty() {
+                        stdouts.push(o.stdout);
+                    }
+                    if !o.stderr.is_empty() {
+                        stderrs.push(o.stderr);
+                    }
+                } else {
+                    let mut extra = Map::new();
+                    extra.insert("changed".into(), true.into());
+                    return Ok(pacman_fail(
+                        "Could not upgrade",
+                        &cmd,
+                        o.rc,
+                        &o.stdout,
+                        &o.stderr,
+                        extra,
+                    ));
+                }
+            }
+        }
+        return Ok(pacman_result(
+            changed,
+            &messages,
+            &stdouts,
+            &stderrs,
+            &exit_params,
+        ));
+    }
+    if !names.is_empty() {
+        let up = if state == "latest" {
+            match upgradable()? {
+                Ok(m) => m,
+                Err(r) => return Ok(r),
+            }
+        } else {
+            std::collections::BTreeMap::new()
+        };
+        if state == "absent" {
+            let to_remove: Vec<String> = expanded
+                .iter()
+                .filter(|p| installed.contains_key(*p))
+                .cloned()
+                .collect();
+            if to_remove.is_empty() {
+                exit_params.insert("packages".into(), json!(Vec::<String>::new()));
+                messages.push("package(s) already absent".into());
+            } else {
+                changed = true;
+                let mut cmd = base.clone();
+                cmd.extend([
+                    "--remove".into(),
+                    "--noconfirm".into(),
+                    "--noprogressbar".into(),
+                ]);
+                cmd.extend(extra_args.clone());
+                if bo(a, "force", false) {
+                    cmd.extend(["--nodeps".into(), "--nodeps".into()]);
+                }
+                cmd.extend(["--print-format".into(), "%n-%v".into()]);
+                cmd.extend(to_remove.iter().cloned());
+                let o = exec_cmd(&cmd)?;
+                if o.rc != 0 {
+                    let mut extra = Map::new();
+                    extra.insert("changed".into(), false.into());
+                    return Ok(pacman_fail(
+                        "failed to list package(s) to remove",
+                        &cmd,
+                        o.rc,
+                        &o.stdout,
+                        &o.stderr,
+                        extra,
+                    ));
+                }
+                let removed: Vec<String> = o.stdout.split_whitespace().map(String::from).collect();
+                exit_params.insert("packages".into(), json!(removed));
+                exit_params.insert(
+                    "diff".into(),
+                    json!({"before": format!("{}\n", removed.join("\n")), "after": ""}),
+                );
+                if ctx.check {
+                    messages.push(format!("Would have removed {} packages", removed.len()));
+                } else {
+                    let mut rcmd = base.clone();
+                    rcmd.extend([
+                        "--remove".into(),
+                        "--noconfirm".into(),
+                        "--noprogressbar".into(),
+                    ]);
+                    rcmd.extend(extra_args.clone());
+                    if bo(a, "force", false) {
+                        rcmd.extend(["--nodeps".into(), "--nodeps".into()]);
+                    }
+                    if bo(a, "remove_nosave", false) {
+                        rcmd.push("--nosave".into());
+                    }
+                    rcmd.extend(to_remove.iter().cloned());
+                    let ro = exec_cmd(&rcmd)?;
+                    if ro.rc != 0 {
+                        let mut extra = Map::new();
+                        extra.insert("changed".into(), true.into());
+                        return Ok(pacman_fail(
+                            "failed to remove package(s)",
+                            &rcmd,
+                            ro.rc,
+                            &ro.stdout,
+                            &ro.stderr,
+                            extra,
+                        ));
+                    }
+                    if !ro.stdout.is_empty() {
+                        stdouts.push(ro.stdout);
+                    }
+                    if !ro.stderr.is_empty() {
+                        stderrs.push(ro.stderr);
+                    }
+                    messages.push(format!("Removed {} package(s)", removed.len()));
+                }
+            }
+        } else {
+            let to_install: Vec<String> = expanded
+                .iter()
+                .filter(|p| {
+                    !installed.contains_key(*p) || (state == "latest" && up.contains_key(*p))
+                })
+                .cloned()
+                .collect();
+            if to_install.is_empty() {
+                exit_params.insert("packages".into(), json!(Vec::<String>::new()));
+                messages.push("package(s) already installed".into());
+            } else {
+                let mut dry_base = base.clone();
+                dry_base.extend([
+                    "--noconfirm".into(),
+                    "--noprogressbar".into(),
+                    "--needed".into(),
+                ]);
+                dry_base.extend(extra_args.clone());
+                let mut cmd = dry_base.clone();
+                cmd.extend(["--sync".into(), "--print-format".into(), "%n %v".into()]);
+                cmd.extend(to_install.iter().cloned());
+                let o = exec_cmd(&cmd)?;
+                if o.rc != 0 {
+                    let mut extra = Map::new();
+                    extra.insert("changed".into(), false.into());
+                    return Ok(pacman_fail(
+                        "Failed to list package(s) to install",
+                        &cmd,
+                        o.rc,
+                        &o.stdout,
+                        &o.stderr,
+                        extra,
+                    ));
+                }
+                let mut installed_pkgs: Vec<String> = vec![];
+                let mut before: Vec<String> = vec![];
+                let mut after: Vec<String> = vec![];
+                for l in o.stdout.lines() {
+                    let l = l.trim();
+                    if l.is_empty()
+                        || l.contains("loading packages")
+                        || l.contains("there is nothing to do")
+                        || l.contains("Avoid running")
+                    {
+                        continue;
+                    }
+                    let f: Vec<&str> = l.split_whitespace().collect();
+                    if f.len() < 2 {
+                        continue;
+                    }
+                    let (name, ver) = (f[0], f[1]);
+                    if let Some(oldv) = installed.get(name) {
+                        before.push(format!("{name}-{oldv}"));
+                    }
+                    after.push(format!("{name}-{ver}"));
+                    installed_pkgs.push(name.to_string());
+                }
+                if installed_pkgs.is_empty() {
+                    exit_params.insert("packages".into(), json!(Vec::<String>::new()));
+                    messages.push("package(s) already installed".into());
+                } else {
+                    changed = true;
+                    before.sort();
+                    after.sort();
+                    exit_params.insert("diff".into(), json!({
+                        "before": if before.is_empty() { String::new() } else { format!("{}\n", before.join("\n")) },
+                        "after": if after.is_empty() { String::new() } else { format!("{}\n", after.join("\n")) },
+                    }));
+                    if ctx.check {
+                        messages.push(format!(
+                            "Would have installed {} packages",
+                            installed_pkgs.len()
+                        ));
+                        exit_params.insert("packages".into(), json!(installed_pkgs));
+                    } else {
+                        let mut icmd = dry_base;
+                        icmd.push("--sync".into());
+                        icmd.extend(to_install.iter().cloned());
+                        let io = exec_cmd(&icmd)?;
+                        if io.rc != 0 {
+                            let mut extra = Map::new();
+                            extra.insert("changed".into(), true.into());
+                            return Ok(pacman_fail(
+                                "Failed to install package(s)",
+                                &icmd,
+                                io.rc,
+                                &io.stdout,
+                                &io.stderr,
+                                extra,
+                            ));
+                        }
+                        if !io.stdout.is_empty() {
+                            stdouts.push(io.stdout);
+                        }
+                        if !io.stderr.is_empty() {
+                            stderrs.push(io.stderr);
+                        }
+                        installed_pkgs.sort();
+                        exit_params.insert("packages".into(), json!(installed_pkgs));
+                        messages.push(format!("Installed {} package(s)", installed_pkgs.len()));
+                    }
+                }
+            }
+        }
+    } else {
+        messages.push("Nothing to do".into());
+    }
+    let _ = pacman_add_lines;
+    Ok(pacman_result(
+        changed,
+        &messages,
+        &stdouts,
+        &stderrs,
+        &exit_params,
+    ))
+}
+
+fn py_list(items: &[String]) -> String {
+    format!(
+        "[{}]",
+        items
+            .iter()
+            .map(|s| format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'")))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+fn with_lines(mut r: Res, out_all: &str, err_all: &str) -> Res {
+    r.insert("stdout".into(), out_all.into());
+    r.insert(
+        "stdout_lines".into(),
+        Value::Array(out_all.lines().map(Value::from).collect()),
+    );
+    r.insert("stderr".into(), err_all.into());
+    r.insert(
+        "stderr_lines".into(),
+        Value::Array(err_all.lines().map(Value::from).collect()),
+    );
+    r
+}
+
+fn apk_fail(msg: &str, out: &str, err: &str, packages: Option<&[String]>) -> Res {
+    let mut r = fail(msg.to_string());
+    if let Some(pk) = packages {
+        r.insert("packages".into(), json!(pk));
+    }
+    with_lines(r, out, err)
+}
+
+fn apk_packages(stdout: &str) -> Vec<String> {
+    let re = regex::Regex::new(r"^\(\s*\d+/\d+\)\s+\S+\s+(\S+)").unwrap();
+    stdout
+        .lines()
+        .filter_map(|l| re.captures(l).map(|c| c[1].to_string()))
+        .collect()
+}
+
+/// community.general.apk (Alpine): mirrors the collection's exact result keys,
+/// messages, check-mode simulation and world-top-level semantics.
+fn apk_module(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let names = list(a, "name");
+    if names.iter().any(|n| n.trim().is_empty()) {
+        return Ok(fail("Package name(s) cannot be empty or whitespace-only"));
+    }
+    let state_raw = st(a, "state").unwrap_or_else(|| "present".into());
+    let state = match state_raw.as_str() {
+        "installed" => "present",
+        "removed" => "absent",
+        _ => state_raw.as_str(),
+    };
+    let mut cmd = String::from("apk");
+    if bo(a, "no_cache", false) {
+        cmd.push_str(" --no-cache");
+    }
+    for r in list(a, "repository") {
+        cmd.push_str(&format!(
+            " --repository {} --repositories-file /dev/null",
+            q(&r)
+        ));
+    }
+    let run = |args: &str| -> Result<crate::conn::Output> {
+        ctx.conn.exec(&format!("LANGUAGE=C LC_ALL=C {cmd} {args}"))
+    };
+    let update = |exit: bool| -> Result<Option<Res>> {
+        let o = run("update")?;
+        if o.rc != 0 {
+            return Ok(Some(apk_fail(
+                "could not update package db",
+                &o.stdout,
+                &o.stderr,
+                None,
+            )));
+        }
+        if exit {
+            let mut r = res(true);
+            r.insert("msg".into(), "updated repository indexes".into());
+            return Ok(Some(with_lines(r, &o.stdout, &o.stderr)));
+        }
+        Ok(None)
+    };
+    let world = st(a, "world").unwrap_or_else(|| "/etc/apk/world".into());
+    let query_toplevel = |name: &str| -> Result<Result<bool, Res>> {
+        let o = ctx.conn.exec(&format!("cat {}", q(&world)))?;
+        if o.rc != 0 {
+            let mut r = fail(format!(
+                "Cannot read world file {world}: [Errno 2] No such file or directory: '{}'",
+                world
+            ));
+            r.insert("exception".into(), "".into());
+            return Ok(Err(r));
+        }
+        let re = regex::Regex::new(&format!("^{}([@=<>~].+)?$", regex::escape(name))).unwrap();
+        Ok(Ok(o.stdout.split_whitespace().any(|p| re.is_match(p))))
+    };
+    let query_package = |name: &str| -> Result<bool> {
+        Ok(run(&format!("-v info --installed {}", q(name)))?.rc == 0)
+    };
+    let query_latest = |name: &str| -> Result<bool> {
+        let o = run(&format!("version {}", q(name)))?;
+        let re = regex::Regex::new(&format!(
+            "({})-([\\d\\.\\w]+-[\\d\\w]+)\\s+(.)\\s+",
+            regex::escape(name)
+        ))
+        .unwrap();
+        Ok(!(o.stdout.lines().any(|l| {
+            re.captures(l)
+                .map(|c| c.get(3).map(|m| m.as_str() == "<").unwrap_or(false))
+                .unwrap_or(false)
+        })))
+    };
+    let query_virtual = |name: &str| -> Result<bool> {
+        let o = run(&format!("-v info --description {}", q(name)))?;
+        let prefix = format!("{name}: virtual meta package");
+        Ok(o.stdout.lines().any(|l| l.starts_with(&prefix)))
+    };
+    let dependencies = |name: &str| -> Result<Vec<String>> {
+        let o = run(&format!("-v info --depends {}", q(name)))?;
+        let mut it = o.stdout.split_whitespace();
+        it.next();
+        Ok(it.map(String::from).collect())
+    };
+    let update_cache = bo(a, "update_cache", false);
+    let upgrade_all = bo(a, "upgrade", false);
+    if update_cache && let Some(r) = update(names.is_empty() && !upgrade_all)? {
+        return Ok(r);
+    }
+    if upgrade_all {
+        let mut args = String::from("upgrade");
+        if ctx.check {
+            args.push_str(" --simulate");
+        }
+        if bo(a, "available", false) {
+            args.push_str(" --available");
+        }
+        let o = run(&args)?;
+        let pk = apk_packages(&o.stdout);
+        if o.rc != 0 {
+            return Ok(apk_fail(
+                "failed to upgrade packages",
+                &o.stdout,
+                &o.stderr,
+                Some(&pk),
+            ));
+        }
+        let mut r = res(!pk.is_empty());
+        r.insert(
+            "msg".into(),
+            if pk.is_empty() {
+                "packages already upgraded".into()
+            } else {
+                "upgraded packages".into()
+            },
+        );
+        r.insert("packages".into(), json!(pk));
+        return Ok(with_lines(r, &o.stdout, &o.stderr));
+    }
+    if state == "present" || state == "latest" {
+        let mut to_install: Vec<String> = vec![];
+        let mut to_upgrade: Vec<String> = vec![];
+        for name in &names {
+            if query_virtual(name)? {
+                for dep in dependencies(name)? {
+                    if state == "latest" && !query_latest(&dep)? {
+                        to_upgrade.push(dep);
+                    }
+                }
+            } else {
+                match query_toplevel(name)? {
+                    Err(r) => return Ok(r),
+                    Ok(false) => to_install.push(name.clone()),
+                    Ok(true) if state == "latest" && !query_latest(name)? => {
+                        to_upgrade.push(name.clone())
+                    }
+                    Ok(true) => {}
+                }
+            }
+        }
+        let upgrade = !to_upgrade.is_empty();
+        if to_install.is_empty() && !upgrade {
+            let mut r = res(false);
+            r.insert("msg".into(), "package(s) already installed".into());
+            return Ok(r);
+        }
+        let mut packages = to_install;
+        packages.extend(to_upgrade);
+        let mut args = String::from("add");
+        if upgrade {
+            args.push_str(" --upgrade");
+        }
+        if ctx.check {
+            args.push_str(" --simulate");
+        }
+        args.push(' ');
+        args.push_str(&packages.iter().map(|p| q(p)).collect::<Vec<_>>().join(" "));
+        let o = run(&args)?;
+        let pk = apk_packages(&o.stdout);
+        if o.rc != 0 {
+            return Ok(apk_fail(
+                &format!("failed to install {}", py_list(&packages)),
+                &o.stdout,
+                &o.stderr,
+                Some(&pk),
+            ));
+        }
+        let mut r = res(true);
+        r.insert(
+            "msg".into(),
+            format!("installed {} package(s)", py_list(&packages)).into(),
+        );
+        r.insert("packages".into(), json!(pk));
+        return Ok(with_lines(r, &o.stdout, &o.stderr));
+    }
+    if state == "absent" {
+        let installed: Vec<String> = names
+            .iter()
+            .filter_map(|n| query_package(n).ok().filter(|b| *b).map(|_| n.clone()))
+            .collect();
+        if installed.is_empty() {
+            let mut r = res(false);
+            r.insert("msg".into(), "package(s) already removed".into());
+            return Ok(r);
+        }
+        let mut args = String::from("del --purge");
+        if ctx.check {
+            args.push_str(" --simulate");
+        }
+        args.push(' ');
+        args.push_str(&installed.iter().map(|p| q(p)).collect::<Vec<_>>().join(" "));
+        let o = run(&args)?;
+        let pk = apk_packages(&o.stdout);
+        let mut rc = o.rc;
+        for name in &installed {
+            if query_package(name)? {
+                rc = 1;
+                break;
+            }
+        }
+        if rc != 0 {
+            return Ok(apk_fail(
+                &format!("failed to remove {} package(s)", py_list(&installed)),
+                &o.stdout,
+                &o.stderr,
+                Some(&pk),
+            ));
+        }
+        let mut r = res(true);
+        r.insert(
+            "msg".into(),
+            format!("removed {} package(s)", py_list(&installed)).into(),
+        );
+        r.insert("packages".into(), json!(pk));
+        return Ok(with_lines(r, &o.stdout, &o.stderr));
+    }
+    Ok(fail(format!(
+        "value of state must be one of: present, installed, absent, removed, latest, got: {state_raw}"
+    )))
+}
+
+fn glob_match_simple(pat: &str, val: &str) -> bool {
+    if !pat.contains('*') && !pat.contains('?') {
+        return pat == val;
+    }
+    let p: Vec<char> = pat.chars().collect();
+    let v: Vec<char> = val.chars().collect();
+    let (mut pi, mut vi, mut star, mut mark) = (0usize, 0usize, None, 0usize);
+    while vi < v.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == v[vi]) {
+            pi += 1;
+            vi += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            pi += 1;
+            mark = vi;
+        } else if let Some(sp) = star {
+            pi = sp + 1;
+            mark += 1;
+            vi = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+fn xml_unescape(s: &str) -> String {
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+fn zypper_last_error(xml: &str) -> Option<String> {
+    let re = regex::Regex::new(r"(?s)<message\b[^>]*>(.*?)</message>").ok()?;
+    re.captures_iter(xml)
+        .last()
+        .map(|c| xml_unescape(c[1].trim()))
+}
+
+fn zypper_has_solvable(xml: &str) -> bool {
+    regex::Regex::new(r"<solvable\b")
+        .map(|r| r.is_match(xml))
+        .unwrap_or(false)
+}
+
+fn zypper_split_spec(name: &str) -> (String, String, String) {
+    // prefix, package name, version constraint (including operator)
+    let (prefix, rest) = match name.chars().next() {
+        Some(c @ ('-' | '~' | '+')) => (
+            if c == '~' {
+                "-".to_string()
+            } else {
+                c.to_string()
+            },
+            &name[1..],
+        ),
+        _ => (String::new(), name),
+    };
+    let idx = rest.find(['<', '>', '=']);
+    match idx {
+        Some(i) => (prefix, rest[..i].to_string(), rest[i..].to_string()),
+        None => (prefix, rest.to_string(), String::new()),
+    }
+}
+
+fn zypper_fail(
+    msg: &str,
+    cmd: &[String],
+    rc: i32,
+    out: &str,
+    err: &str,
+    extra_change: bool,
+) -> Res {
+    let mut r = fail(msg.to_string());
+    r.insert("changed".into(), extra_change.into());
+    r.insert("cmd".into(), json!(cmd));
+    r.insert("rc".into(), rc.into());
+    r.insert("stdout".into(), out.into());
+    r.insert(
+        "stdout_lines".into(),
+        Value::Array(out.lines().map(Value::from).collect()),
+    );
+    r.insert("stderr".into(), err.into());
+    r.insert(
+        "stderr_lines".into(),
+        Value::Array(err.lines().map(Value::from).collect()),
+    );
+    r
+}
+
+/// community.general.zypper (openSUSE/SLES): mirrors the module's XML command
+/// construction, installed-state filter, dry-run check mode and result keys.
+fn zypper_module(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let raw_names = if a.contains_key("name") {
+        list(a, "name")
+    } else {
+        list(a, "pkg")
+    };
+    let names: Vec<String> = raw_names
+        .into_iter()
+        .filter(|n| !n.trim().is_empty())
+        .collect();
+    let state_raw = st(a, "state").unwrap_or_else(|| "present".into());
+    let state = match state_raw.as_str() {
+        "installed" => "present",
+        "removed" => "absent",
+        _ => state_raw.as_str(),
+    };
+    let ptype = st(a, "type").unwrap_or_else(|| "package".into());
+    let update_cache = bo(a, "update_cache", false) || bo(a, "refresh", false);
+    let quiet = bo(a, "quiet", true);
+    let zbin = ctx
+        .conn
+        .exec("command -v zypper")?
+        .stdout
+        .trim()
+        .to_string();
+    let zbin = if zbin.is_empty() {
+        "zypper".to_string()
+    } else {
+        zbin
+    };
+    let split_extra = |key: &str| -> Vec<String> {
+        st(a, key)
+            .map(|s| s.split_whitespace().map(String::from).collect())
+            .unwrap_or_default()
+    };
+    let build_cmd = |sub: &str| -> Vec<String> {
+        let is_install = matches!(sub, "install" | "update" | "patch" | "dist-upgrade");
+        let is_refresh = sub == "refresh";
+        let mut c = vec![zbin.clone(), "--non-interactive".into(), "--xmlout".into()];
+        if quiet && !is_refresh {
+            c.push("--quiet".into());
+        }
+        if sub == "search" {
+            c.push("--disable-repositories".into());
+        }
+        c.extend(split_extra("extra_args_precommand"));
+        if (is_install || is_refresh) && bo(a, "disable_gpg_check", false) {
+            c.push("--no-gpg-checks".into());
+        }
+        if is_install && bo(a, "auto_import_keys", false) {
+            c.push("--gpg-auto-import-keys".into());
+        }
+        c.push(sub.to_string());
+        if sub != "patch" && sub != "dist-upgrade" && !is_refresh {
+            c.push("--type".into());
+            c.push(ptype.clone());
+        }
+        if ctx.check && sub != "search" {
+            c.push("--dry-run".into());
+        }
+        if is_install {
+            c.push("--auto-agree-with-licenses".into());
+            match a.get("install_recommends").and_then(loose_bool) {
+                Some(true) => c.push("--recommends".into()),
+                Some(false) => c.push("--no-recommends".into()),
+                None => {
+                    if bo(a, "disable_recommends", true) {
+                        c.push("--no-recommends".into())
+                    }
+                }
+            }
+            if bo(a, "force", false) {
+                c.push("--force".into());
+            }
+            if bo(a, "force_resolution", false) {
+                c.push("--force-resolution".into());
+            }
+            if bo(a, "oldpackage", false) {
+                c.push("--oldpackage".into());
+            }
+            if bo(a, "replacefiles", false) {
+                c.push("--replacefiles".into());
+            }
+        }
+        if sub == "remove" && bo(a, "clean_deps", false) {
+            c.push("--clean-deps".into());
+        }
+        if is_install && bo(a, "allow_vendor_change", false) {
+            c.push("--allow-vendor-change".into());
+        }
+        if sub != "search" {
+            c.extend(split_extra("extra_args"));
+        }
+        c
+    };
+    let exec_cmd = |cmd: &[String]| -> Result<crate::conn::Output> {
+        let s = cmd.iter().map(|x| q(x)).collect::<Vec<_>>().join(" ");
+        ctx.conn.exec(&format!("LANGUAGE=C LC_ALL=C {s}"))
+    };
+    let xml_packages = |xml: &str| -> Vec<String> {
+        let re = regex::Regex::new(r#"<solvable\b[^>]*\bname="([^"]+)""#).unwrap();
+        re.captures_iter(xml).map(|c| c[1].to_string()).collect()
+    };
+    let installed_state = |names_in: &[String]| -> Result<Vec<String>> {
+        let mut out = vec![];
+        for spec in names_in {
+            let (_, pname, _) = zypper_split_spec(spec);
+            if pname.contains('*') || pname.contains('?') {
+                let all = ctx.conn.exec("rpm -qa --qf '%{NAME}\\n'")?.stdout;
+                if all.lines().any(|l| glob_match_simple(&pname, l.trim())) {
+                    out.push(spec.clone());
+                }
+            } else if ctx.conn.exec(&format!("rpm -q --quiet {}", q(&pname)))?.rc == 0 {
+                out.push(spec.clone());
+            }
+        }
+        Ok(out)
+    };
+    let mut metadata_downloaded = false;
+    if update_cache && !ctx.check {
+        let cmd = build_cmd("refresh");
+        let o = exec_cmd(&cmd)?;
+        if !matches!(o.rc, 0 | 102 | 103 | 106 | 107) {
+            let mut r = fail("Zypper refresh run failed.".to_string());
+            r.insert("cmd".into(), json!(cmd));
+            r.insert("rc".into(), o.rc.into());
+            r.insert("stdout".into(), o.stdout.into());
+            r.insert("stderr".into(), o.stderr.into());
+            return Ok(r);
+        }
+        metadata_downloaded = o.stdout.contains("id=\"raw-refresh\"");
+    }
+    if names.is_empty() {
+        let mut r = res(metadata_downloaded);
+        r.insert("update_cache".into(), update_cache.into());
+        r.insert("reboot_required".into(), false.into());
+        return Ok(r);
+    }
+    if names != ["*"] && state == "dist-upgrade" {
+        return Ok(fail("Can not dist-upgrade specific packages."));
+    }
+    let mut retvals: Option<(Vec<String>, crate::conn::Output, Vec<String>)> = None;
+    let mut packages_changed = false;
+    if names == ["*"] && matches!(state, "latest" | "dist-upgrade") {
+        let sub = if ptype == "patch" {
+            "patch"
+        } else if state == "dist-upgrade" {
+            "dist-upgrade"
+        } else {
+            "update"
+        };
+        let cmd = build_cmd(sub);
+        let o = exec_cmd(&cmd)?;
+        packages_changed = zypper_has_solvable(&o.stdout);
+        retvals = Some((cmd, o, vec![]));
+    } else if state == "absent" {
+        for spec in &names {
+            let (prefix, _, _) = zypper_split_spec(spec);
+            if prefix == "+" {
+                return Ok(fail("Can not combine '+' prefix with state=remove/absent."));
+            }
+            if spec.contains("://") || spec.ends_with(".rpm") {
+                return Ok(fail("Can not remove via URL."));
+            }
+        }
+        if ptype == "patch" {
+            return Ok(fail("Can not remove patches."));
+        }
+        let pre: Vec<(String, String)> = names
+            .iter()
+            .map(|s| {
+                let (_, p, v) = zypper_split_spec(s);
+                (p, v)
+            })
+            .collect();
+        let nover: Vec<String> = pre
+            .iter()
+            .filter(|(_, v)| v.is_empty())
+            .map(|(p, _)| p.clone())
+            .collect();
+        let installed = installed_state(&nover)?;
+        let mut chosen = vec![];
+        for (p, v) in &pre {
+            let is_inst = if p.contains('*') || p.contains('?') {
+                ctx.conn
+                    .exec(&format!("rpm -qa --qf '%{{NAME}}\\n' | grep -qx {}", q(p)))
+                    .map(|o| o.rc == 0)
+                    .unwrap_or(false)
+            } else {
+                installed.iter().any(|s| s == p)
+                    || ctx
+                        .conn
+                        .exec(&format!("rpm -q --quiet {}", q(p)))
+                        .map(|o| o.rc == 0)
+                        .unwrap_or(false)
+            };
+            if is_inst {
+                chosen.push(format!("{p}{v}"));
+            }
+        }
+        if !chosen.is_empty() {
+            let mut cmd = build_cmd("remove");
+            cmd.extend(chosen);
+            let o = exec_cmd(&cmd)?;
+            packages_changed = zypper_has_solvable(&o.stdout);
+            retvals = Some((cmd, o, vec![]));
+        }
+    } else {
+        // present / latest
+        if matches!(state, "present" | "latest") {
+            let mut url_specs = vec![];
+            let mut pkg_specs: Vec<(String, String, String, Option<String>)> = vec![];
+            for spec in &names {
+                if spec.contains("://") || spec.ends_with(".rpm") {
+                    url_specs.push(spec.clone());
+                    continue;
+                }
+                let (mut prefix, pname, version) = zypper_split_spec(spec);
+                if prefix.is_empty() {
+                    prefix = "+".to_string();
+                }
+                pkg_specs.push((prefix, pname, version, None));
+            }
+            let want_latest = state == "latest";
+            if !want_latest {
+                let nover: Vec<String> = pkg_specs
+                    .iter()
+                    .filter(|(_, _, v, _)| v.is_empty())
+                    .map(|(_, p, _, _)| p.clone())
+                    .collect();
+                let installed = installed_state(&nover)?;
+                let mut kept = vec![];
+                for (prefix, pname, version, _) in pkg_specs {
+                    if !version.is_empty() {
+                        kept.push((prefix, pname, version, None));
+                        continue;
+                    }
+                    let should_install = prefix == "+";
+                    let is_inst = if pname.contains('*') || pname.contains('?') {
+                        let all = ctx.conn.exec("rpm -qa --qf '%{NAME}\\n'")?.stdout;
+                        all.lines().any(|l| glob_match_simple(&pname, l.trim()))
+                    } else {
+                        installed.contains(&pname)
+                    };
+                    if should_install != is_inst {
+                        kept.push((prefix, pname, version, None));
+                    }
+                }
+                pkg_specs = kept;
+            }
+            if !pkg_specs.is_empty() || !url_specs.is_empty() {
+                let mut cmd = build_cmd("install");
+                if pkg_specs.iter().any(|(_, _, v, _)| !v.is_empty()) || !url_specs.is_empty() {
+                    // oldpackage is default false; version handlers need it via options,
+                    // leave user options as provided (zypper itself resolves versions too)
+                }
+                cmd.push("--".into());
+                cmd.extend(url_specs);
+                for (prefix, pname, version, _) in pkg_specs {
+                    cmd.push(format!("{prefix}{pname}{version}"));
+                }
+                let o = exec_cmd(&cmd)?;
+                packages_changed = zypper_has_solvable(&o.stdout);
+                retvals = Some((cmd, o, vec![]));
+            }
+        }
+    }
+    if let Some((cmd, o, _)) = retvals {
+        if o.rc == 104 {
+            let msg = zypper_last_error(&o.stdout)
+                .unwrap_or_else(|| format!("Zypper run command failed with return code {}.", o.rc));
+            return Ok(zypper_fail(&msg, &cmd, o.rc, &o.stdout, &o.stderr, false));
+        }
+        if !matches!(o.rc, 0 | 102 | 103 | 106 | 107) {
+            return Ok(zypper_fail(
+                &format!("Zypper run command failed with return code {}.", o.rc),
+                &cmd,
+                o.rc,
+                &o.stdout,
+                &o.stderr,
+                false,
+            ));
+        }
+        let changed = matches!(o.rc, 0 | 102) && packages_changed;
+        let reboot = o.rc == 102;
+        let mut r = res(changed);
+        r.insert("name".into(), json!(names));
+        r.insert("state".into(), state.to_string().into());
+        r.insert("update_cache".into(), update_cache.into());
+        r.insert("reboot_required".into(), reboot.into());
+        r.insert("cmd".into(), json!(cmd));
+        r.insert("rc".into(), o.rc.into());
+        if changed {
+            r.insert("stdout".into(), o.stdout.clone().into());
+            r.insert(
+                "stdout_lines".into(),
+                Value::Array(o.stdout.lines().map(Value::from).collect()),
+            );
+            r.insert("stderr".into(), o.stderr.clone().into());
+            r.insert(
+                "stderr_lines".into(),
+                Value::Array(o.stderr.lines().map(Value::from).collect()),
+            );
+            if ctx.diff {
+                let pk = xml_packages(&o.stdout);
+                r.insert(
+                    "diff".into(),
+                    json!({"prepared": format!("installed: {}", pk.join(", "))}),
+                );
+            }
+        }
+        return Ok(r);
+    }
+    // nothing to do: no cmd/stdout/stderr keys, rc 0
+    let mut r = res(false);
+    r.insert("name".into(), json!(names));
+    r.insert("state".into(), state.to_string().into());
+    r.insert("update_cache".into(), update_cache.into());
+    r.insert("reboot_required".into(), false.into());
+    r.insert("rc".into(), 0.into());
     Ok(r)
 }
 
@@ -1441,50 +2750,64 @@ fn apt_inner(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         if !to_install.is_empty() {
             changed = true;
-            if !ctx.check {
-                let args = format!(
-                    "{}install {}",
-                    if bo(a, "only_upgrade", false) {
-                        "--only-upgrade "
-                    } else {
-                        ""
-                    },
-                    to_install
-                        .iter()
-                        .map(|n| q(n))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                );
-                let o = apt_get(ctx, &args)?;
-                if o.rc != 0 {
-                    return Ok(apt_failed(&format!("apt-get {args}"), &o, &stdout, &stderr));
-                }
-                stdout += &o.stdout;
-                stderr += &o.stderr;
-                ran = true;
+            let quoted = to_install
+                .iter()
+                .map(|n| format!("'{}'", n))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let args = format!(
+                "{}{}install {}",
+                if bo(a, "only_upgrade", false) {
+                    "--only-upgrade "
+                } else {
+                    ""
+                },
+                if ctx.check { "--simulate " } else { "" },
+                quoted
+            );
+            let o = apt_get(ctx, &args)?;
+            if o.rc != 0 {
+                return Ok(apt_failed(&format!("apt-get {args}"), &o, &stdout, &stderr));
             }
+            stdout += &o.stdout;
+            stderr += &o.stderr;
+            ran = true;
         }
         if !to_remove.is_empty() {
             changed = true;
-            if !ctx.check {
-                let args = format!(
-                    "{}{} {}",
-                    if purge { "purge" } else { "remove" },
-                    if bo(a, "autoremove", false) {
-                        " --auto-remove"
-                    } else {
-                        ""
-                    },
-                    to_remove.iter().map(|n| q(n)).collect::<Vec<_>>().join(" ")
-                );
-                let o = apt_get(ctx, &args)?;
-                if o.rc != 0 {
-                    return Ok(apt_failed(&format!("apt-get {args}"), &o, &stdout, &stderr));
-                }
-                stdout += &o.stdout;
-                stderr += &o.stderr;
-                ran = true;
+            let quoted = to_remove
+                .iter()
+                .map(|n| format!("'{}'", n))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let args = format!(
+                "{}{}{} {}",
+                if ctx.check { "--simulate " } else { "" },
+                if purge { "purge" } else { "remove" },
+                if bo(a, "autoremove", false) {
+                    " --auto-remove"
+                } else {
+                    ""
+                },
+                quoted
+            );
+            let o = apt_get(ctx, &args)?;
+            if o.rc != 0 {
+                let mut r = fail(format!(
+                    "'apt-get remove {}' failed: {}",
+                    quoted,
+                    o.stderr.trim()
+                ));
+                r.insert("rc".into(), o.rc.into());
+                r.insert("stdout".into(), o.stdout.clone().into());
+                r.insert("stdout_lines".into(), lines(&o.stdout));
+                r.insert("stderr".into(), o.stderr.clone().into());
+                r.insert("stderr_lines".into(), lines(&o.stderr));
+                return Ok(r);
             }
+            stdout += &o.stdout;
+            stderr += &o.stderr;
+            ran = true;
         } else if bo(a, "autoremove", false) && state == "absent" && !names.is_empty() {
             let n = ctx
                 .conn

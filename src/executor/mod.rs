@@ -32,6 +32,8 @@ pub struct Opts {
     pub list_hosts: bool,
     pub list_tags: bool,
     pub start_at_task: Option<String>,
+    /// `--step`: prompt before each task (y/n/c)
+    pub step: bool,
 }
 
 #[derive(Default, Clone)]
@@ -97,6 +99,9 @@ pub struct Runner {
     /// (None = probed and no Python found)
     pub discovered_interpreters:
         std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
+    /// `--step` continue-all latch and prompt serialization
+    pub step_continue: std::sync::atomic::AtomicBool,
+    pub step_lock: std::sync::Mutex<()>,
 }
 
 impl PlayState<'_> {

@@ -18,6 +18,8 @@ pub struct Config {
     pub become_flags: Option<String>,
     pub ssh_args: Option<String>,
     pub interpreter_python: Option<String>,
+    /// DEFAULT_GATHERING: implicit | explicit | smart (ANSIBLE_GATHERING)
+    pub gathering: Option<String>,
     pub timeout: Option<u64>,
     pub path: Option<PathBuf>,
     pub stdout_callback: Option<String>,
@@ -134,6 +136,7 @@ pub fn load() -> Config {
     c.become_flags = get("privilege_escalation", "become_flags");
     c.ssh_args = get("ssh_connection", "ssh_args");
     c.interpreter_python = get("defaults", "interpreter_python");
+    c.gathering = get("defaults", "gathering");
     c.stdout_callback = get("defaults", "stdout_callback");
     c.callbacks_enabled =
         get("defaults", "callbacks_enabled").or_else(|| get("defaults", "callback_whitelist"));
@@ -204,22 +207,32 @@ pub fn load() -> Config {
     if let Some(v) = env("ANSIBLE_PYTHON_INTERPRETER") {
         c.interpreter_python = Some(v);
     }
+    if let Some(v) = env("ANSIBLE_GATHERING") {
+        c.gathering = Some(v);
+    }
     // fact caching (item 58): ansible.cfg [defaults] fact_caching_* and the
     // ANSIBLE_FACT_CACHING_* / CACHE_PLUGIN_* environment overrides
     c.fact_caching = get("defaults", "fact_caching");
     c.fact_caching_connection = get("defaults", "fact_caching_connection");
     c.fact_caching_prefix = get("defaults", "fact_caching_prefix");
     c.fact_caching_timeout = get("defaults", "fact_caching_timeout").and_then(|v| v.parse().ok());
-    if let Some(v) = env("ANSIBLE_FACT_CACHING") {
+    if let Some(v) = env("ANSIBLE_CACHE_PLUGIN").or_else(|| env("ANSIBLE_FACT_CACHING")) {
         c.fact_caching = Some(v);
     }
-    if let Some(v) = env("ANSIBLE_FACT_CACHING_CONNECTION") {
+    if let Some(v) =
+        env("ANSIBLE_CACHE_PLUGIN_CONNECTION").or_else(|| env("ANSIBLE_FACT_CACHING_CONNECTION"))
+    {
         c.fact_caching_connection = Some(v);
     }
-    if let Some(v) = env("ANSIBLE_FACT_CACHING_PREFIX") {
+    if let Some(v) =
+        env("ANSIBLE_CACHE_PLUGIN_PREFIX").or_else(|| env("ANSIBLE_FACT_CACHING_PREFIX"))
+    {
         c.fact_caching_prefix = Some(v);
     }
-    if let Some(v) = env("ANSIBLE_FACT_CACHING_TIMEOUT").and_then(|v| v.parse().ok()) {
+    if let Some(v) = env("ANSIBLE_CACHE_PLUGIN_TIMEOUT")
+        .or_else(|| env("ANSIBLE_FACT_CACHING_TIMEOUT"))
+        .and_then(|v| v.parse().ok())
+    {
         c.fact_caching_timeout = Some(v);
     }
     c

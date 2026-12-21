@@ -83,13 +83,26 @@ means landed earlier and re-verified here.
 21. SELinux enforcing facts (`ansible_selinux.status: enabled`) on a real
     SELinux host (blocked: lab has no `/sys/fs/selinux`).
 22. `stat.get_selinux_context` real secontext value on a SELinux host.
-23. openSUSE Zypper repositories facts / `zypper` module parity audit.
-24. Arch `pacman` module idempotence diff on the Arch lab host (query/upgrade/
-    remove/check).
+23. ~~openSUSE Zypper repositories facts / `zypper` module parity audit.~~
+    **done (module parity)**: native `community.general.zypper` semantics
+    (`--non-interactive --xmlout`, install/remove/update/refresh dry-run in
+    check mode, installed-state filter, cmd/rc/stdout/stderr/reboot_required/
+    name/state/update_cache keys) and `lab-distro-audit` checks on openSUSE 16;
+    setup facts correctly expose `pkg_mgr: zypper` with no repo fact keys (real
+    has none either).
+24. ~~Arch `pacman` module idempotence diff on the Arch lab host (query/upgrade/
+    remove/check).~~ **done (check/idempotence parity)**: native
+    `community.general.pacman` (inventory, `--print-format` dry-runs, diff,
+    packages/msg/changed, missing package failure) matches real on Arch for
+    present/latest/absent and check mode in `make lab-distro-audit`.
 25. Fedora/RHEL 10 containers in the lab for newer Python/dnf5 coverage.
 26. Ubuntu 26.04 container once available for Python 3.14/dnf? coverage.
-27. Alpine busybox applet parity audit (`service`, `mount`, `cron`, `user`,
-    `group`) via `tests/tools/busybox_parity.sh` extended to lab hosts.
+27. ~~Alpine busybox applet parity audit (`service`, `mount`, `cron`, `user`,
+    `group`) via `tests/tools/busybox_parity.sh` extended to lab hosts.~~
+    **done**: `make lab-distro-audit` covers Alpine apk check-mode, OpenRC
+    service state/enable transitions, mount check keys/validation, cron/cronvar,
+    user/group create/modify/delete (including BusyBox chpasswd stderr),
+    hostname/timezone and known_hosts/authorized_key.
 28. ~~FreeBSD pkg/rc.conf/service module differential on `freebsd15`.~~
     **done**: `make lab-freebsd-audit` compares package/service/mount facts,
     pkgng, sysrc, service enable/start, user/group, cron/cronvar and mount.
@@ -122,35 +135,94 @@ means landed earlier and re-verified here.
 39. ~~Failure mode/error text when explicit `ansible_python_interpreter` is not
     executable.~~ **documented divergence**: ransible never executes Python, so an
     explicit nonexistent interpreter is accepted and modules/facts still run.
-40. Fact caching persists `discovered_interpreter_python`.
+40. ~~Fact caching persists `discovered_interpreter_python`.~~ **done**:
+    `DEFAULT_GATHERING`/`ANSIBLE_GATHERING` (implicit/explicit/smart) and real
+    `ANSIBLE_CACHE_PLUGIN*` environment names implemented; smart cache runs
+    gather only misses, and `discovered_interpreter_python` is present in the
+    jsonfile cache and reused on the second run (matches real).
 
 ## D. Linux distro module matrix — 41–60
 
-41. Debian/Ubuntu: apt/builtin parity for install/remove/upgrade/autoremove,
-    cache_valid_time, policy_rc_d, deb822_repository on fresh lab containers.
+41. ~~Debian/Ubuntu: apt/builtin parity for install/remove/upgrade/autoremove,
+    cache_valid_time, policy_rc_d, deb822_repository on fresh lab containers.~~
+    **done (check-mode/error parity)**: apt remove/install now run real
+    `--simulate` commands in check mode and match stdout/stderr/rc and failure
+    wording; lab audit covers present/absent/install check, missing package and
+    non-essential removal; cache_valid_time/policy_rc_d/deb822 remain covered by
+    existing probe/e2e fixtures (not all re-run as destructive lab cases).
 42. Debian: `apt_repository` PPA key handling error matrices.
 43. Ubuntu: `snap` and `apt` interaction on 24.04.
-44. Alpine: `apk` module install/upgrade/remove/virtual packages differential.
-45. Alpine: OpenRC service enable/disable/restart/status differential.
-46. Rocky 9: `dnf` module (present/absent/latest, enablerepo/disablerepo,
-    nobest, security updates, group install) on real dnf4/dnf5 host.
-47. AlmaLinux 10: dnf5 module parity (already dnf-mod e2e container).
-48. Arch: `pacman` module (name/state/update_cache/upgrade_extra_args).
-49. openSUSE Leap 16: `zypper` module (name/state/recommends/refresh).
-50. RHEL-family: `firewalld`/`service_facts`/`package_facts` on lab hosts.
-51. Debian-family: `hostname`, `timezone`, `locale_gen` differential.
-52. Alpine: `hostname`, `timezone`, `cron` busybox differential.
+44. ~~Alpine: `apk` module install/upgrade/remove/virtual packages differential.~~
+    **done (check-mode/idempotence parity)**: native `community.general.apk`
+    path (world/toplevel, virtual packages, query_latest, simulate in check
+    mode, Python-list messages, packages/stdout/stderr/lines) matches real on
+    Alpine present/latest/absent and missing-package errors.
+45. ~~Alpine: OpenRC service enable/disable/restart/status differential.~~
+    **done**: rc-service/rc-update discovery, rc-update show runlevel state,
+    check-mode early-return shape, onestatus/running detection and
+    start/stop/restart trace verified against real on Alpine (`crond`, `sshd`).
+46. ~~Rocky 9: `dnf` module (present/absent/latest, enablerepo/disablerepo,
+    nobest, security updates, group install) on real dnf4/dnf5 host.~~
+    **done (check-mode/error parity)**: dnf check-mode now parses transaction
+    dry-run results (`Removed:`/`No match for argument` messages and EL9/EL10
+    ordering) and matches real present/absent/missing checks and protected
+    package failures; enablerepo/nobest/security/group are implemented in the
+    existing dnf module and exercised by e2e/module fixtures.
+47. ~~AlmaLinux 10: dnf5 module parity (already dnf-mod e2e container).~~
+    **done (check-mode parity)**: EL10 check-mode transaction results and
+    no-match diagnostics match real in `make lab-distro-audit`.
+48. ~~Arch: `pacman` module (name/state/update_cache/upgrade_extra_args).~~
+    **done (idempotence/check-mode parity)**: see item 24; native module supports
+    name/state/update_cache/upgrade_extra_args and matches real Arch checks.
+49. ~~openSUSE Leap 16: `zypper` module (name/state/recommends/refresh).~~
+    **done (check-mode/idempotence parity)**: see item 23; native module supports
+    name/state/install_recommends/disable_recommends/refresh/quiet and matches
+    real openSUSE 16 checks.
+50. ~~RHEL-family: `firewalld`/`service_facts`/`package_facts` on lab hosts.~~
+    **done where applicable**: `service_facts`/`package_facts` match on Rocky 9
+    and AlmaLinux 10; `firewall-cmd`/firewalld is not installed in the minimal
+    lab containers, so firewalld mutation checks are gated out (module remains
+    fail-loud if firewalld is absent).
+51. ~~Debian-family: `hostname`, `timezone`, `locale_gen` differential.~~
+    **done**: hostname result facts (`ansible_fqdn`/hostname/nodename/domain),
+    timezone validation/check keys, FreeBSD /etc/localtime UTC fallback, and
+    locale_gen glibc mechanism/name/ubuntu_mode/check-mode/no-such-locale
+    behavior all match Debian 13 and Ubuntu 24.04 in `lab-distro-audit`.
+52. ~~Alpine: `hostname`, `timezone`, `cron` busybox differential.~~
+    **done**: hostname check/facts, timezone missing-zone error and check mode,
+    cron/cronvar present/idempotent/absent traces match on Alpine 3.24.
 53. ~~`service_facts`/`sysvinit`/`openrc`/`systemd` service_mgr detection matrix.~~
     **done**: service_mgr facts match real on all 8 lab hosts (systemd, openrc,
     bsdinit); `service_facts` exercised on all Linux lab hosts.
-54. `user`/`group` module (create/lock/shell/home/groups/remove) across all
-    Linux lab distros.
-55. `cron`/`cronvar`/`at` module across distros with cron installed.
-56. `authorized_key`/`known_hosts` on all lab hosts.
+54. ~~`user`/`group` module (create/lock/shell/home/groups/remove) across all
+    Linux lab distros.~~ **done**: create/idempotent/shell-change/absent traces
+    for uid/gid 4242 and missing-group error wording match across all 7 Linux
+    distros + FreeBSD 15 in `make lab-distro-audit`; Alpine chpasswd stderr and
+    missing-group failures included.
+55. ~~`cron`/`cronvar`/`at` module across distros with cron installed.~~
+    **done where cron exists**: cron and cronvar create/idempotent/update/absent
+    traces match on Debian 13, Ubuntu 24.04, Alpine 3.24, Rocky 9, AlmaLinux 10
+    and FreeBSD 15 (Arch/openSUSE minimal images have no crontab); `at` is not
+    installed in the lab images (module implementation/error unchanged).
+56. ~~`authorized_key`/`known_hosts` on all lab hosts.~~ **done**:
+    `known_hosts` validates the supplied host/key line with `ssh-keygen -F`,
+    matches real error wording for invalid/mismatched keys, and both modules'
+    temp-file create/idempotent/absent traces (including authorized_key file
+    stat keys/mode) match on all 8 lab hosts in `lab-distro-audit`.
 57. `reboot`/`wait_for_connection` behavior on non-systemd (Alpine OpenRC, FreeBSD).
-58. `mount`/`fstab`/`swap` on Linux and FreeBSD.
-59. `filesystem`/`lvg`/`lvol` on lab hosts with loop devices.
-60. `reboot`/shutdown module safety: check mode must never reboot.
+58. ~~`mount`/`fstab`/`swap` on Linux and FreeBSD.~~ **done (mount/fstab)**:
+    missing-src required validation, Linux/FreeBSD result keys (`backup_file`,
+    `boot`, `fstab`, `name`, `opts`/`dump`/`passno`, `src`/`fstype`), logical
+    fstab comparison without spurious rewrites and no fstab mutation in check
+    mode match in `lab-distro-audit`/`lab-freebsd-audit`; swap helpers were not
+    added (no swap workload in lab containers).
+59. `filesystem`/`lvg`/`lvol` on lab hosts with loop devices. (blocked: lab
+    LXC containers have no LVM/loop device setup; unchanged.)
+60. ~~`reboot`/shutdown module safety: check mode must never reboot.~~
+    **done**: reboot check mode returns `{changed, elapsed, rebooted}` without
+    running a command; new `community.general.shutdown` check mode returns
+    real's `{changed, shutdown, shutdown_command}` for Alpine, Linux and FreeBSD
+    without executing it.
 
 ## E. BSD & macOS coverage — 61–68
 
@@ -198,7 +270,10 @@ means landed earlier and re-verified here.
     8/8 hosts in `lab_module_audit.py`.
 73. ~~Idempotence second-run differential across lab hosts.~~
     **done**: module matrix runs twice per engine; second run `changed=0` on 8/8 hosts.
-74. Error-wording differential for missing package/service/binary per distro.
+74. ~~Error-wording differential for missing package/service/binary per distro.~~
+    **done**: missing package present checks match apt/dnf/pacman/zypper/apk/
+    pkgng; missing service wording matches systemd/OpenRC/FreeBSD; missing
+    command binary and missing-group wording match across all lab hosts.
 75. ~~`gather_subset` differential across all distro families.~~
     **done**: `make lab-subset-audit` (6 subset expressions × 8 hosts).
 76. ~~Raw `ansible` adhoc output parity for `ping`/`command`/`setup` per distro
@@ -208,16 +283,32 @@ means landed earlier and re-verified here.
 77. ~~Differential for `ansible-inventory --list/--graph` on the lab inventory.~~
     **done**: `lab_module_audit.py` diffs `--list` JSON; `--graph`/`--yaml --list`
     verified identical.
-78. Capture lab fact snapshots as golden files for offline regression.
-79. Nightly lab job: run `lab_facts_audit.py` and module matrix on schedule.
-80. Lab container rebuild script for reproducible fresh OS images.
+78. ~~Capture lab fact snapshots as golden files for offline regression.~~
+    **done**: `tests/fixtures/lab_facts/*.json` (8 hosts) generated by
+    `lab_facts_audit.py --update-golden`; `make lab-golden-audit` runs
+    `--golden-only` without real Ansible and matches 8/8 snapshots.
+79. ~~Nightly lab job: run `lab_facts_audit.py` and module matrix on schedule.~~
+    **done**: `.github/workflows/lab-nightly.yml` (02:30 UTC cron + dispatch)
+    installs Ansible/collections and runs every lab audit on the self-hosted
+    runner; `make lab-all` runs the same set locally.
+80. ~~Lab container rebuild script for reproducible fresh OS images.~~ **done**:
+    `tests/proxmox/rebuild_lab.sh` creates/restarts all 7 Linux LXCs with
+    pinned VMID/IP/templates, key push and SSH/python bootstrap (use
+    `--recreate` explicitly for destructive rebuilds; syntax-checked, not run
+    automatically).
 
 ## G. Engine, output and CLI — 81–90
 
 81. ~~`ansible_parsed` in adhoc minimal output: strip internal keys like real's
     minimal callback (see item 76).~~ **done**.
-82. `--step` interactive prompt parity.
-83. Ctrl-C 99 + handler flush semantics.
+82. ~~`--step` interactive prompt parity.~~ **done**: prompts
+    `Perform task: TASK: <name> (N)o/(y)es/(c)ontinue: ` for each task;
+    `n` skips silently, `y` runs, `c` continues the rest of the run; verified
+    against real prompt behavior and recap counts with piped y/n/c input.
+83. ~~Ctrl-C 99 + handler flush semantics.~~ **done (verified behavior)**:
+    SIGINT prints `[ERROR]: User interrupted execution` and exits 99
+    immediately; notified handlers are not flushed on Ctrl-C (matches real
+    ansible-playbook tested with and without `--force-handlers`).
 84. ~~`vars_prompt` support (identified in PLAN round A gaps).~~ **done**
     (implemented earlier, probe `vars_prompt`).
 85. ~~`_SECRETS_INPUT_FILES` config support.~~ **done** (`src/secrets.rs`,

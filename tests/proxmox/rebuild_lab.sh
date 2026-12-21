@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Rebuild the Proxmox Linux LXC test lab described in AGENTS.md/CLAUDE.md.
+# Run on the Proxmox host (root), or via:
+#   ssh root@192.168.178.41 bash -s < tests/proxmox/rebuild_lab.sh
+# Existing containers with the same VMIDs are left untouched unless --recreate
+# is passed (destructive). The BSD/Windows VMs are managed separately.
+set -euo pipefail
+
+RECREATE=0
+if [[ "${1:-}" == "--recreate" ]]; then RECREATE=1; fi
+
+# VMID|hostname|IP|template
+LAB=(
+  "120|test-debian13|192.168.178.221|local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst"
+  "121|test-ubuntu2404|192.168.178.222|local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst"
+  "122|test-alpine324|192.168.178.223|local:vztmpl/alpine-3.24-default_20250612_amd64.tar.xz"
+  "123|test-rocky9|192.168.178.224|local:vztmpl/rockylinux-9-default_20240912_amd64.tar.xz"
+  "124|test-almalinux10|192.168.178.225|local:vztmpl/almalinux-10-default_20250617_amd64.tar.xz"
+  "125|test-arch|192.168.178.226|local:vztmpl/archlinux-base_20250601_amd64.tar.zst"
+  "126|test-opensuse16|192.168.178.227|local:vztmpl/opensuse-16.0-default_20250618_amd64.tar.xz"
+)
+
+if ! command -v pct >/dev/null 2>&1; then
+  echo "pct not found: run this script on the Proxmox host" >&2
+  exit 2
+fi
+
+KEY_FILE="${LAB_AUTHORIZED_KEYS:-/root/.ssh/authorized_keys}"
+if [[ ! -f "$KEY_FILE" ]]; then
+  echo "authorized_keys not found: $KEY_FILE" >&2
+  exit 2
+fi
+
+# Prefer the local pveam template if the pinned filename is absent.
+resolve_template() {
+  local wanted="$1"
+  if [[ -f "/var/lib/vz/template/cache/$(basename "$wanted")" ||
+        -f "/var/lib/vz/template/cache/$(basename "${wanted%.tar.*}").tar.zst" ||
+        -f "/var/lib/vz/template/cache/$(basename "${wanted%.tar.*}").tar.xz" ]]; then
+    echo "$wanted"
+    return
+  fi
+  local stem
+  stem="$(basename "$wanted" | sed -E 's/-standard.*|-[0-9].*//')"
+  local found
+  found="$(find /var/lib/vz/template/cache -maxdepth 1 -type f -name "${stem}*" | sort | tail -1)"
+  if [[ -z "$found" ]]; then
+    echo "missing template for $wanted (and no fallback matching $stem*)" >&2
+    return 1
+  fi
+  echo "local:vztmpl/$(basename "$found")"
+}
+
+for row in "${LAB[@]}"; do
+  IFS='|' read -r vmid hostname ip wanted_tpl <<<"$row"
+  if pct status "$vmid" >/dev/null 2>&1; then
+    if [[ "$RECREATE" == "1" ]]; then
+      echo "destroying existing CT $vmid ($hostname)"
+      pct stop "$vmid" >/dev/null 2>&1 || true
+      pct destroy "$vmid" --force 1
+    else
+      echo "CT $vmid ($hostname) already exists; starting if stopped"
+      pct status "$vmid" | grep -q running || pct start "$vmid"
+      continue
+    fi
+  fi
+  tpl="$(resolve_template "$wanted_tpl")"
+  echo "creating CT $vmid $hostname ($ip) from $tpl"
+  pct create "$vmid" "$tpl" \
+    --hostname "$hostname" --cores 1 --memory 512 --swap 256 \
+    --rootfs local-lvm:4 --net0 "name=eth0,bridge=vmbr0,ip=$ip/24,gw=192.168.178.1,type=veth" \
+    --nameserver 1.1.1.1 --unprivileged 1 --features nesting=1,keyctl=1 \
+    --onboot 1 --tags "test;linux"
+  pct push "$vmid" "$KEY_FILE" /root/.ssh/authorized_keys --perms 600
+  pct start "$vmid"
+  for _ in $(seq 1 30); do
+    if pct exec "$vmid" -- true >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  # Ensure SSH is installed/enabled; python3 is present for real Ansible targets.
+  case "$hostname" in
+    test-alpine324)
+      pct exec "$vmid" -- sh -c 'apk add --no-cache openssh python3 >/dev/null && rc-update add sshd default >/dev/null && /etc/init.d/sshd start >/dev/null' || true
+      ;;
+    test-arch)
+      pct exec "$vmid" -- sh -c 'pacman -Sy --needed --noconfirm openssh python >/dev/null && systemctl enable --now sshd >/dev/null' || true
+      ;;
+    test-debian13|test-ubuntu2404)
+      pct exec "$vmid" -- sh -c 'systemctl enable --now ssh >/dev/null 2>&1 || systemctl enable --now sshd >/dev/null 2>&1 || true' || true
+      ;;
+    *)
+      pct exec "$vmid" -- sh -c 'systemctl enable --now sshd >/dev/null 2>&1 || true' || true
+      ;;
+  esac
+done
+echo "Linux lab rebuild complete."

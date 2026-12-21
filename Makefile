@@ -1,4 +1,4 @@
-.PHONY: ui-smoke check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci keyaudit erraudit checkaudit idemaudit lab-audit lab-module-audit lab-subset-audit lab-windows-audit lab-freebsd-audit
+.PHONY: ui-smoke check-targets dist all build release test e2e e2e-case fmt fmt-check lint audit deny security check clean install ci keyaudit erraudit checkaudit idemaudit lab-audit lab-module-audit lab-subset-audit lab-windows-audit lab-freebsd-audit lab-distro-audit lab-golden-audit lab-all
 CARGO ?= cargo
 all: build
 
@@ -93,6 +93,17 @@ lab-windows-audit: build
 # Differential FreeBSD module audit (facts/service/pkgng/sysrc/user/group/mount/cron)
 lab-freebsd-audit: build
 	python3 tests/tools/lab_freebsd_audit.py
+
+# Cross-distro differential audit (packages/user/group/service/hostname/timezone/mount/cron/reboot)
+lab-distro-audit: build
+	python3 tests/tools/lab_distro_audit.py
+
+# Offline regression: ransible facts vs captured golden snapshots (no real ansible)
+lab-golden-audit: build
+	python3 tests/tools/lab_facts_audit.py --golden-only
+
+# Run every lab differential audit (nightly CI)
+lab-all: lab-audit lab-golden-audit lab-subset-audit lab-module-audit lab-freebsd-audit lab-distro-audit lab-windows-audit
 
 # Wall-clock comparison vs ansible-playbook (tests/bench/bench.sh HOSTS="1 50 500")
 bench: release

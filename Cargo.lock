@@ -947,6 +947,7 @@ dependencies = [
  "hmac",
  "indexmap",
  "jmespath",
+ "libc",
  "md-5",
  "minijinja",
  "minijinja-contrib",

@@ -92,11 +92,26 @@ pub(super) fn known_hosts(a: &Args, ctx: &Ctx) -> Result<Res> {
         ls.retain(|l| !present(l));
     } else {
         let key = st(a, "key").ok_or_else(|| anyhow!("missing key"))?;
-        let want = if key.starts_with(&name) {
-            key.clone()
-        } else {
-            format!("{name} {}", key.trim())
-        };
+        // Real known_hosts validates the supplied key line against the host via
+        // `ssh-keygen -F <name> -f <tempfile>` before editing.
+        if name.contains(',') {
+            return Ok(fail(
+                "Comma separated list of names is not supported. Please pass a single name to lookup in the known_hosts file.",
+            ));
+        }
+        let tmp = format!("/tmp/ransible-kh-check.{}", std::process::id());
+        ctx.conn.put(&tmp, format!("{key}\n").as_bytes(), None)?;
+        let chk = run_sh(
+            ctx,
+            &format!("ssh-keygen -F {} -f {} 2>/dev/null", q(&name), q(&tmp)),
+        )?;
+        let _ = run_sh(ctx, &format!("rm -f {}", q(&tmp)));
+        if chk.stdout.trim().is_empty() {
+            let mut r = fail("Host parameter does not match hashed host field in supplied key");
+            r.insert("rc".into(), chk.rc.into());
+            return Ok(r);
+        }
+        let want = key.trim().to_string();
         let want = if bo(a, "hash_host", false) {
             // hash the host name with ssh-keygen (-H on a scratch file)
             let tmp = format!("/tmp/ransible-kh.{}", std::process::id());
@@ -191,7 +206,10 @@ pub(super) fn known_hosts(a: &Args, ctx: &Ctx) -> Result<Res> {
 
 pub(super) fn reboot(a: &Args, ctx: &Ctx) -> Result<Res> {
     if ctx.check {
-        return Ok(res(true));
+        let mut r = res(true);
+        r.insert("elapsed".into(), 0.into());
+        r.insert("rebooted".into(), true.into());
+        return Ok(r);
     }
     let boot_cmd = st(a, "boot_time_command").unwrap_or_else(|| {
         "cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.boottime".into()
@@ -256,4 +274,96 @@ pub(super) fn reboot(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         std::thread::sleep(std::time::Duration::from_secs(5));
     }
+}
+
+// ---------- community.general.shutdown (action plugin semantics) ----------
+
+pub(super) fn shutdown(a: &Args, ctx: &Ctx) -> Result<Res> {
+    let raw_delay = a.get("delay").and_then(|v| v.as_i64()).unwrap_or(0);
+    let delay_sec = raw_delay.max(0);
+    let delay_min = delay_sec / 60;
+    let msg = st(a, "msg").unwrap_or_else(|| "Shut down initiated by Ansible".into());
+    let paths = {
+        let l = list(a, "search_paths");
+        if l.is_empty() {
+            vec![
+                "/sbin".to_string(),
+                "/usr/sbin".to_string(),
+                "/usr/local/sbin".to_string(),
+            ]
+        } else {
+            l
+        }
+    };
+    let uname = ctx.conn.exec("uname -s")?.stdout.trim().to_string();
+    let alpine = ctx.conn.exec("test -f /etc/alpine-release")?.rc == 0;
+    let bsd = uname.contains("BSD");
+    let (bin, template) = if alpine {
+        ("poweroff", "")
+    } else if uname == "FreeBSD" {
+        ("shutdown", "-p +{delay_sec}s \"{message}\"")
+    } else if uname == "OpenBSD" || uname == "NetBSD" {
+        ("shutdown", "-h +{delay_min} \"{message}\"")
+    } else {
+        ("shutdown", "-h {delay_min} \"{message}\"")
+    };
+    if ctx.conn.local && !ctx.check {
+        let mut r = fail(
+            "Running community.general.shutdown with local connection would shutdown the control node.",
+        );
+        r.insert("changed".into(), false.into());
+        r.insert("elapsed".into(), 0.into());
+        r.insert("shutdown".into(), false.into());
+        return Ok(r);
+    }
+    let mut found = None;
+    for dir in &paths {
+        let cand = format!("{}/{}", dir.trim_end_matches('/'), bin);
+        if ctx.conn.exec(&format!("test -e {}", q(&cand)))?.rc == 0 {
+            found = Some(cand);
+            break;
+        }
+    }
+    let cmd = match found {
+        Some(p) => format!(
+            "{p} {}",
+            template
+                .replace("{delay_sec}", &delay_sec.to_string())
+                .replace("{delay_min}", &delay_min.to_string())
+                .replace("{message}", &msg.replace('"', "\\\""))
+        ),
+        None => {
+            let mut sysctl = None;
+            for dir in ["/bin", "/usr/bin"] {
+                let cand = format!("{}/systemctl", dir);
+                if ctx.conn.exec(&format!("test -e {}", q(&cand)))?.rc == 0 {
+                    sysctl = Some(cand);
+                    break;
+                }
+            }
+            match sysctl {
+                Some(p) => format!("{p} poweroff"),
+                None => {
+                    return Ok(fail(format!(
+                        "Could not find command \"{bin}\" in search paths: {:?} or systemctl command in search paths: [\"/bin\", \"/usr/bin\"], unable to shutdown.",
+                        paths
+                    )));
+                }
+            }
+        }
+    };
+    if ctx.check {
+        let mut r = res(true);
+        r.insert("shutdown".into(), true.into());
+        r.insert("shutdown_command".into(), cmd.into());
+        return Ok(r);
+    }
+    let _ = ctx
+        .conn
+        .exec(&format!("nohup sh -c {} >/dev/null 2>&1 &", q(&cmd)));
+    let _ = bsd;
+    let mut r = res(true);
+    r.insert("shutdown".into(), true.into());
+    r.insert("shutdown_command".into(), cmd.into());
+    Ok(r)
 }

@@ -120,10 +120,9 @@ pub struct Play {
     pub handlers: Vec<Task>,
     pub roles: Vec<RoleRef>,
     pub gather_facts: bool,
-    /// `gather_facts: smart` — gather only when facts are not already cached for
-    /// the host (real ansible's DEFAULT_GATHERING=smart path). Distinct from
-    /// `gather_facts: true`, which always gathers.
-    pub gather_facts_smart: bool,
+    /// Whether `gather_facts` was set explicitly in the play (needed for
+    /// DEFAULT_GATHERING=explicit, where only explicit requests gather).
+    pub gather_facts_explicit: bool,
     pub serial: Vec<Value>,
     pub kw: Map<String, Value>,
     pub dir: PathBuf,
@@ -693,17 +692,20 @@ fn parse_play(m: &Map<String, Value>, dir: &Path) -> Result<Play> {
     p.tasks = parse_tasks(m.get("tasks").unwrap_or(&empty), dir)?;
     p.post_tasks = parse_tasks(m.get("post_tasks").unwrap_or(&empty), dir)?;
     p.handlers = parse_tasks(m.get("handlers").unwrap_or(&empty), dir)?;
-    match m.get("gather_facts") {
-        Some(Value::String(s)) if s.eq_ignore_ascii_case("smart") => {
-            p.gather_facts = true;
-            p.gather_facts_smart = true;
-        }
-        Some(g) => {
-            if let Some(b) = loose_bool(g) {
-                p.gather_facts = b;
-            }
-        }
-        None => {}
+    if let Some(g) = m.get("gather_facts") {
+        // ansible's play `gather_facts` is a boolean; `smart` is a config-only
+        // value (`DEFAULT_GATHERING`) and is rejected here like real ansible-core.
+        let b = loose_bool(g).ok_or_else(|| {
+            anyhow!(
+                "The value '{}' could not be converted to 'bool'.",
+                match g {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                }
+            )
+        })?;
+        p.gather_facts = b;
+        p.gather_facts_explicit = true;
     }
     p.vars_prompt = as_list(m.get("vars_prompt"));
     p.serial = as_list(m.get("serial"));

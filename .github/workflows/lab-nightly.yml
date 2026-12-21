@@ -1,0 +1,37 @@
+name: Nightly lab differential audit
+on:
+  schedule:
+    # 02:30 UTC every night
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lab-nightly
+  cancel-in-progress: false
+jobs:
+  lab-audit:
+    if: github.repository == 'rusik69/ransible'
+    runs-on: [self-hosted, linux, x64, ransible]
+    timeout-minutes: 90
+    env:
+      PIPX_HOME: ${{ github.workspace }}/.pipx
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ansible and collections
+        run: |
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          pipx install ansible-core
+          pipx inject ansible-core jmespath
+          ansible-galaxy collection install community.general ansible.posix
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
+          ansible --version | head -2
+      - run: make lab-audit
+      - run: make lab-golden-audit
+      - run: make lab-module-audit
+      - run: make lab-freebsd-audit
+      - run: make lab-distro-audit
+      - run: make lab-windows-audit

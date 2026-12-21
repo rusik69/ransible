@@ -137,7 +137,7 @@ enum Cmd {
         /// Only run plays and tasks tagged with these values
         #[arg(short = 't', long = "tags")]
         tags: Vec<String>,
-        /// Accepted for compatibility (no effect)
+        /// Prompt before each task (N)o/(y)es/(c)ontinue
         #[arg(long = "step")]
         step: bool,
     },
@@ -607,6 +607,8 @@ fn build_runner(c: &Common, dir: &Path, style: Option<events::Style>) -> Result<
             }
         },
         discovered_interpreters: Default::default(),
+        step_continue: std::sync::atomic::AtomicBool::new(false),
+        step_lock: Default::default(),
     })
 }
 
@@ -699,6 +701,25 @@ fn vault_cmd(
         other => return Err(anyhow!("unknown vault action '{other}'")),
     }
     Ok(0)
+}
+
+extern "C" fn handle_sigint(_: libc::c_int) {
+    // Match ansible-playbook's KeyboardInterrupt path: print the error line and
+    // exit 99 immediately (notified handlers are NOT flushed on Ctrl-C).
+    const MSG: &[u8] = b"[ERROR]: User interrupted execution\n";
+    unsafe {
+        libc::write(2, MSG.as_ptr() as *const libc::c_void, MSG.len());
+        libc::_exit(99);
+    }
+}
+
+fn install_sigint_handler() {
+    unsafe {
+        libc::signal(
+            libc::SIGINT,
+            handle_sigint as *const () as libc::sighandler_t,
+        );
+    }
 }
 
 fn run() -> Result<i32> {
@@ -1351,8 +1372,10 @@ fn run() -> Result<i32> {
             list_tags,
             start_at_task,
             tags,
+            step,
             ..
         } => {
+            install_sigint_handler();
             if pbs.is_empty() {
                 return Err(anyhow!("no playbook given"));
             }
@@ -1403,6 +1426,7 @@ fn run() -> Result<i32> {
                 .filter(|s| !s.is_empty())
                 .collect();
             runner.opts.list_tasks = list_tasks;
+            runner.opts.step = step;
             runner.opts.list_hosts = list_hosts;
             runner.opts.list_tags = list_tags;
             runner.opts.start_at_task = start_at_task;
@@ -1485,6 +1509,7 @@ fn run() -> Result<i32> {
             tree,
             list_hosts,
         } => {
+            install_sigint_handler();
             // ansible adhoc: default stdout callback is `minimal`, `-o` switches to
             // `oneline` (both already implemented as playbook styles); no PLAY/TASK
             // banners or recap.

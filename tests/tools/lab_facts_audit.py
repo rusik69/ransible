@@ -155,6 +155,21 @@ def main() -> int:
         action="store_true",
         help="also compare gather_subset key sets across the lab",
     )
+    ap.add_argument(
+        "--golden-dir",
+        default="tests/fixtures/lab_facts",
+        help="directory for normalized fact snapshots",
+    )
+    ap.add_argument(
+        "--update-golden",
+        action="store_true",
+        help="write normalized ransible fact snapshots to --golden-dir",
+    )
+    ap.add_argument(
+        "--golden-only",
+        action="store_true",
+        help="offline regression: compare ransible facts to golden snapshots without real ansible",
+    )
     args = ap.parse_args()
 
     ransible = os.path.abspath(args.ransible)
@@ -174,20 +189,21 @@ def main() -> int:
     try:
         # Unreachable hosts make either runner exit non-zero; keep whatever was
         # collected and report one-sided hosts as skipped.
-        run(
-            [
-                args.ansible,
-                "-i",
-                args.inventory,
-                args.pattern,
-                "-m",
-                "setup",
-                "--tree",
-                real_dir,
-            ],
-            env=env,
-            allow_fail=True,
-        )
+        if not args.golden_only:
+            run(
+                [
+                    args.ansible,
+                    "-i",
+                    args.inventory,
+                    args.pattern,
+                    "-m",
+                    "setup",
+                    "--tree",
+                    real_dir,
+                ],
+                env=env,
+                allow_fail=True,
+            )
         run(
             [
                 ransible,
@@ -203,14 +219,56 @@ def main() -> int:
             env=env,
             allow_fail=True,
         )
-        real_hosts = set(os.listdir(real_dir))
         mine_hosts = set(os.listdir(mine_dir))
+        failures = 0
+        if args.golden_only:
+            golden_dir = os.path.abspath(args.golden_dir)
+            checked = 0
+            for host in sorted(mine_hosts):
+                with open(os.path.join(mine_dir, host)) as fh:
+                    mine_raw = json.load(fh)
+                if "ansible_facts" not in mine_raw:
+                    print(f"SKIP {host} (no facts gathered: unreachable/failed)")
+                    continue
+                path = os.path.join(golden_dir, host + ".json")
+                if not os.path.exists(path):
+                    failures += 1
+                    print(f"FAIL {host} (missing golden snapshot {path})")
+                    continue
+                with open(path) as fh:
+                    golden = json.load(fh)
+                mine = {
+                    k: v
+                    for k, v in norm(mine_raw["ansible_facts"]).items()
+                    if k not in VOLATILE_TOP
+                }
+                checked += 1
+                missing = sorted(set(golden) - set(mine))
+                extra = sorted(set(mine) - set(golden))
+                diffs = [
+                    k
+                    for k in sorted(set(golden) & set(mine))
+                    if golden[k] != mine[k]
+                ]
+                if missing or extra or diffs:
+                    failures += 1
+                    print(f"FAIL {host} (golden mismatch)")
+                    if missing:
+                        print(f"  missing keys: {missing}")
+                    if extra:
+                        print(f"  extra keys:   {extra}")
+                    for k in diffs[:10]:
+                        print(f"  value diff: {k}")
+                else:
+                    print(f"OK   {host} ({len(mine)} fact keys vs golden)")
+            print(f"\n{checked - failures}/{checked} hosts matched golden snapshots")
+            return 1 if failures or checked == 0 else 0
+        real_hosts = set(os.listdir(real_dir))
         hosts = sorted(real_hosts & mine_hosts)
         skipped = sorted(real_hosts ^ mine_hosts)
         if not hosts:
             sys.stderr.write("no hosts had facts collected by both runners\n")
             return 2
-        failures = 0
         for host in skipped:
             print(f"SKIP {host} (reachable by only one runner)")
         checked = 0
@@ -226,6 +284,15 @@ def main() -> int:
             checked += 1
             real = norm(real_raw["ansible_facts"])
             mine = norm(mine_raw["ansible_facts"])
+            if args.update_golden:
+                gdir = os.path.abspath(args.golden_dir)
+                os.makedirs(gdir, exist_ok=True)
+                snap = {
+                    k: v for k, v in mine.items() if k not in VOLATILE_TOP
+                }
+                with open(os.path.join(gdir, host + ".json"), "w") as fh:
+                    json.dump(snap, fh, sort_keys=True, separators=(",", ":"))
+                    fh.write("\n")
             missing = sorted(set(real) - set(mine))
             extra = sorted(set(mine) - set(real))
             diffs = [

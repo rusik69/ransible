@@ -889,3 +889,53 @@ identical to the normal run; only `ansible_python`, `ansible_python_version` and
   ansible.windows.win_ping. Windows fact gathering stays out of scope: real
   Ansible over SSH needs target Python and its winrm path needs pywinrm, neither
   present in the lab.
+
+
+### Round 7 continued: cross-distro module audits + CLI/ops (2026-12-21)
+
+- Package modules:
+  - native `community.general.apk`: `/etc/apk/world` top-level checks, virtual
+    package dependencies, `apk version` latest check, `--simulate` in check
+    mode, Python-list messages (`installed ['busybox'] package(s)`), packages/
+    stdout/stderr/lines and failure wording; matches real on Alpine 3.24.
+  - native `community.general.pacman`: inventory (`pacman --query`,
+    `--sync --list`, `--upgrades`), `--print-format` dry-runs, diff,
+    packages/msg/changed, missing package failure, check-mode idempotence.
+  - native `community.general.zypper`: `--non-interactive --xmlout` commands
+    with `--dry-run` in check mode, installed filter, recommends/refresh/quiet
+    options, exact cmd/rc/name/state/update_cache/reboot_required keys and XML
+    error messages.
+  - apt remove/install now execute real `--simulate` commands in check mode and
+    report stdout/stderr; dnf check mode parses dry-run transactions (including
+    EL9/EL10 result ordering and `No match for argument` no-op results).
+- Service/OpenRC/FreeBSD: service failure messages use raw stderr/stdout (no
+  command prefix); Alpine OpenRC uses `rc-service`/`rc-update` with `show`
+  runlevel detection, check-mode early return and start/stop/restart parity.
+- Fact gathering/timezone/hostname: `DEFAULT_GATHERING` (`ANSIBLE_GATHERING`)
+  implicit/explicit/smart semantics and `ANSIBLE_CACHE_PLUGIN*` env names;
+  smart cache gathers only misses and persists `discovered_interpreter_python`;
+  hostname emits facts (`ansible_hostname`/`ansible_nodename`/`ansible_fqdn`/
+  `ansible_domain`) and `name`; timezone validates `/usr/share/zoneinfo` on
+  Linux, uses `setup-timezone` on Alpine and assumes UTC when FreeBSD
+  `/etc/localtime` is absent; `locale_gen` returns real mechanism/name/
+  ubuntu_mode keys, validation failure shape and check-mode behavior.
+- Mount/keys: mount required-src errors and full result keys on Linux/FreeBSD
+  without spurious fstab rewrites; `known_hosts` validates the supplied key
+  host via `ssh-keygen -F`; `authorized_key` adds file stat keys (mode padded
+  to 4 digits, owner/group/uid/gid/size/state=file).
+- Reboot/shutdown: reboot check mode returns `{changed, elapsed:0,
+  rebooted:true}`; `community.general.shutdown` added with check-safe
+  platform-specific `shutdown_command`.
+- CLI/signals: `--step` prompts per task (`y`/`n`/`c`), skipping without
+  changing recap counts; SIGINT prints `[ERROR]: User interrupted execution`
+  and exits 99 without flushing notified handlers (matches real).
+- Lab harnesses:
+  - `make lab-distro-audit` (`tests/tools/lab_distro_audit.py`): package,
+    user/group, service, command, hostname, timezone, locale_gen, mount,
+    known_hosts/authorized_key, cron/cronvar, reboot/shutdown checks across all
+    8 lab hosts (4 workers; retries transient connection hiccups).
+  - `make lab-golden-audit`: 8 normalized fact snapshots in
+    `tests/fixtures/lab_facts/*.json` compared offline without real Ansible.
+  - `make lab-all` and `.github/workflows/lab-nightly.yml` (nightly 02:30 UTC)
+    run every lab audit; `tests/proxmox/rebuild_lab.sh` re-provisions the Linux
+    LXC lab.

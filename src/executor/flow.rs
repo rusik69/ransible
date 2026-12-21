@@ -183,6 +183,25 @@ impl Runner {
             Some(r) if title.is_none() => format!("{r} : {name}"),
             _ => name,
         };
+        if self.opts.step {
+            use std::io::Write;
+            use std::sync::atomic::Ordering;
+            let _guard = self.step_lock.lock().unwrap_or_else(|e| e.into_inner());
+            if !self.step_continue.load(Ordering::Relaxed) {
+                print!("Perform task: TASK: {name} (N)o/(y)es/(c)ontinue: ");
+                let _ = std::io::stdout().flush();
+                let mut line = String::new();
+                let _ = std::io::stdin().read_line(&mut line);
+                let ans = line.trim().to_lowercase();
+                if ans == "n" || ans == "no" {
+                    return Ok(());
+                }
+                if ans == "c" || ans == "continue" {
+                    self.step_continue.store(true, Ordering::Relaxed);
+                }
+                println!();
+            }
+        }
         let free_mode = ps.play.strategy_free || ps.play.strategy_pinned;
         let banner_id = t as *const Task as usize;
         // Real's DefaultCallback prints the banner eagerly only when both display

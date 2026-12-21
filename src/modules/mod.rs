@@ -806,10 +806,10 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
             );
             Ok(r)
         }
-        "ini_file" | "sysctl" | "known_hosts" | "reboot" | "set_stats" | "assemble" | "archive"
-        | "npm" | "gem" | "debconf" | "ufw" | "yum_repository" | "alternatives" | "mount"
-        | "snap" | "firewalld" | "rpm_key" | "modprobe" | "selinux" | "git_config"
-        | "lineinfile_multi" | "crypttab" | "pids" | "usb_facts" | "rhel_facts" => {
+        "ini_file" | "sysctl" | "known_hosts" | "reboot" | "shutdown" | "set_stats"
+        | "assemble" | "archive" | "npm" | "gem" | "debconf" | "ufw" | "yum_repository"
+        | "alternatives" | "mount" | "snap" | "firewalld" | "rpm_key" | "modprobe" | "selinux"
+        | "git_config" | "lineinfile_multi" | "crypttab" | "pids" | "usb_facts" | "rhel_facts" => {
             crate::modules_extra::run(module, a, ctx)
         }
         "async_status" => async_status(a, ctx),

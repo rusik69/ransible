@@ -43,6 +43,7 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
             .exec("test \"$(uname -s)\" = FreeBSD")
             .map(|o| o.rc == 0)
             .unwrap_or(false);
+    let openrc = !systemd && !freebsd && ctx.conn.exec("command -v rc-service")?.rc == 0;
     let mut changed = false;
     let n = q(&name);
     let run = |cmd: String| -> Result<()> {
@@ -100,7 +101,58 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
                 }
             }
         } else if !systemd {
-            if ctx.conn.exec("command -v update-rc.d")?.rc == 0 && !ctx.check {
+            if openrc {
+                let runlevel = st(a, "runlevel").unwrap_or_else(|| "default".into());
+                let show = ctx.conn.exec("rc-update show")?;
+                let mut need = true;
+                let mut listed = false;
+                for l in show.stdout.lines() {
+                    let Some((svc, levels)) = l.split_once('|') else {
+                        continue;
+                    };
+                    if svc.trim() != name {
+                        continue;
+                    }
+                    listed = true;
+                    let levels: Vec<&str> = levels.split_whitespace().collect();
+                    if en == levels.contains(&runlevel.as_str()) {
+                        need = false;
+                    }
+                    break;
+                }
+                if !listed && !en {
+                    need = false;
+                }
+                if need {
+                    changed = true;
+                    if ctx.check {
+                        // LinuxService.service_enable exits from the rc-update
+                        // branch via module.exit_json(changed=...) in check mode.
+                        return Ok(res(true));
+                    }
+                    if !ctx.check {
+                        let action = if en { "add" } else { "delete" };
+                        let cmd = format!("rc-update {action} {n} {}", q(&runlevel));
+                        let o = ctx.conn.exec(&cmd)?;
+                        if o.rc != 0 {
+                            let msg = if !o.stderr.is_empty() {
+                                format!(
+                                    "Error when trying to {action} {name}: rc={} {}",
+                                    o.rc,
+                                    o.stderr.trim()
+                                )
+                            } else {
+                                format!(
+                                    "Failure for {action} {name}: rc={} {}",
+                                    o.rc,
+                                    o.stdout.trim()
+                                )
+                            };
+                            return Ok(fail(msg));
+                        }
+                    }
+                }
+            } else if ctx.conn.exec("command -v update-rc.d")?.rc == 0 && !ctx.check {
                 let _ = ctx.conn.exec(&format!(
                     "update-rc.d {n} {}",
                     if en { "defaults" } else { "disable" }
@@ -140,10 +192,10 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
                 .trim()
                 == "active"
         } else if freebsd {
-            ctx.conn
-                .exec(&format!("service {} onestatus", q(&name)))?
-                .rc
-                == 0
+            ctx.conn.exec(&format!("service {n} onestatus"))?.rc == 0
+        } else if openrc {
+            let o = ctx.conn.exec(&format!("rc-service {n} status"))?;
+            o.stdout.contains("started")
         } else {
             ctx.conn.exec(&format!("service {n} status"))?.rc == 0
         };
@@ -157,25 +209,35 @@ pub(super) fn service(a: &Args, ctx: &Ctx) -> Result<Res> {
         if let Some(act) = action {
             changed = true;
             if !ctx.check {
-                run(if systemd {
-                    format!("systemctl {act} {n}")
-                } else if freebsd {
-                    let act = match act {
-                        "start" => "onestart",
-                        "stop" => "onestop",
-                        "reload" => "onereload",
-                        other => other,
-                    };
-                    let args = st(a, "arguments")
-                        .map(|x| format!(" {x}"))
-                        .unwrap_or_default();
-                    format!("service{args} {} {act}", q(&name))
+                if systemd {
+                    run(format!("systemctl {act} {n}"))?;
                 } else {
                     let args = st(a, "arguments")
                         .map(|x| format!(" {x}"))
                         .unwrap_or_default();
-                    format!("service {n} {act}{args}")
-                })?;
+                    let cmd = if freebsd {
+                        let act = match act {
+                            "start" => "onestart",
+                            "stop" => "onestop",
+                            "reload" => "onereload",
+                            other => other,
+                        };
+                        format!("service{args} {} {act}", q(&name))
+                    } else if openrc {
+                        format!("rc-service {n} {act}{args}")
+                    } else {
+                        format!("service {n} {act}{args}")
+                    };
+                    let o = ctx.conn.exec(&cmd)?;
+                    if o.rc != 0 {
+                        let msg = if !o.stderr.is_empty() {
+                            o.stderr
+                        } else {
+                            o.stdout
+                        };
+                        return Ok(fail(msg));
+                    }
+                }
             }
         }
     }
@@ -573,15 +635,27 @@ pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
                 if o.rc != 0 {
                     return Ok(failed(&cmd, &o));
                 }
-                out.insert("stderr".into(), o.stderr.clone().into());
-                out.insert("stderr_lines".into(), lines(&o.stderr));
+                if !o.stderr.is_empty() {
+                    out.insert("stderr".into(), o.stderr.clone().into());
+                    out.insert("stderr_lines".into(), lines(&o.stderr));
+                }
             }
             out.insert("changed".into(), true.into());
         }
         return Ok(out);
     }
-    let non_unique = bo(a, "non_unique", false);
+    if let Some(g) = st(a, "group")
+        && getent_rec(ctx, "group", &g)?.is_none()
+    {
+        return Ok(fail(format!("Group {g} does not exist")));
+    }
     let groups = list(a, "groups");
+    for g in &groups {
+        if getent_rec(ctx, "group", g)?.is_none() {
+            return Ok(fail(format!("Group {g} does not exist")));
+        }
+    }
+    let non_unique = bo(a, "non_unique", false);
     let append = bo(a, "append", false);
     let system = bo(a, "system", false);
     let create_home = bo(a, "create_home", true);
@@ -955,6 +1029,11 @@ pub(super) fn user(a: &Args, ctx: &Ctx) -> Result<Res> {
     if a.get("password").is_some() {
         out.insert("password".into(), "NOT_LOGGING_PASSWORD".into());
     }
+    if created && busybox {
+        let msg = format!("chpasswd: password for '{name}' changed\n");
+        out.insert("stderr".into(), msg.clone().into());
+        out.insert("stderr_lines".into(), lines(&msg));
+    }
     out.insert("changed".into(), changed.into());
     Ok(out)
 }
@@ -1119,8 +1198,10 @@ fn freebsd_user(a: &Args, ctx: &Ctx, name: &str) -> Result<Res> {
                 if o.rc != 0 {
                     return Ok(failed(&cmd, &o));
                 }
-                out.insert("stderr".into(), o.stderr.clone().into());
-                out.insert("stderr_lines".into(), lines(&o.stderr));
+                if !o.stderr.is_empty() {
+                    out.insert("stderr".into(), o.stderr.clone().into());
+                    out.insert("stderr_lines".into(), lines(&o.stderr));
+                }
             }
             out.insert("changed".into(), true.into());
         }
@@ -1129,9 +1210,7 @@ fn freebsd_user(a: &Args, ctx: &Ctx, name: &str) -> Result<Res> {
     if let Some(g) = st(a, "group")
         && getent_rec(ctx, "group", &g)?.is_none()
     {
-        let mut r = fail(format!("Group {g} does not exist"));
-        r.insert("name".into(), name.into());
-        return Ok(r);
+        return Ok(fail(format!("Group {g} does not exist")));
     }
     let groups = list(a, "groups");
     for g in &groups {
@@ -1447,7 +1526,6 @@ fn freebsd_group(a: &Args, ctx: &Ctx, name: &str) -> Result<Res> {
                 r.insert("name".into(), name.into());
                 return Ok(r);
             }
-            out.insert("force".into(), false.into());
             if !ctx.check {
                 let cmd = format!("pw groupdel {}", q(name));
                 let o = ctx.conn.exec(&cmd)?;
@@ -1534,23 +1612,98 @@ fn freebsd_group(a: &Args, ctx: &Ctx, name: &str) -> Result<Res> {
 pub(super) fn hostname(a: &Args, ctx: &Ctx) -> Result<Res> {
     let name = st(a, "name").ok_or_else(|| anyhow!("missing name"))?;
     let cur = ctx.conn.exec("hostname")?.stdout.trim().to_string();
-    if cur == name {
-        return Ok(res(false));
-    }
-    if !ctx.check {
+    let fqdn = {
+        let f = ctx
+            .conn
+            .exec("hostname -f 2>/dev/null")
+            .map(|o| o.stdout.trim().to_string())
+            .unwrap_or_default();
+        if f.is_empty() { cur.clone() } else { f }
+    };
+    let changed = cur != name;
+    if changed && !ctx.check {
         let o = ctx.conn.exec(&format!(
             "hostname {n} && echo {n} > /etc/hostname",
             n = q(&name)
         ))?;
         if o.rc != 0 {
-            return Ok(fail(o.stderr.trim().to_string()));
+            return Ok(fail(if o.stderr.trim().is_empty() {
+                o.stdout.trim().to_string()
+            } else {
+                o.stderr.trim().to_string()
+            }));
         }
     }
-    Ok(res(true))
+    let mut r = res(changed);
+    r.insert("name".into(), name.clone().into());
+    let hostname_short = name.split('.').next().unwrap_or(&name).to_string();
+    let domain = fqdn
+        .split_once('.')
+        .map(|(_, d)| d.to_string())
+        .unwrap_or_default();
+    r.insert(
+        "ansible_facts".into(),
+        json!({
+            "ansible_hostname": hostname_short,
+            "ansible_nodename": name,
+            "ansible_fqdn": fqdn,
+            "ansible_domain": domain,
+        }),
+    );
+    Ok(r)
 }
 
 pub(super) fn timezone(a: &Args, ctx: &Ctx) -> Result<Res> {
     let name = st(a, "name").ok_or_else(|| anyhow!("missing name"))?;
+    let linux = ctx.conn.exec("uname -s")?.stdout.trim() == "Linux";
+    if linux
+        && ctx
+            .conn
+            .exec(&format!("test -f /usr/share/zoneinfo/{}", q(&name)))?
+            .rc
+            != 0
+    {
+        return Ok(fail(format!(
+            "Error message:\ngiven timezone \"{name}\" is not available"
+        )));
+    }
+    if !linux {
+        // BSD/macOS timezone path: /etc/localtime symlink under /usr/share/zoneinfo;
+        // a missing /etc/localtime means UTC (real BSDTimezone assumption).
+        let cur = if ctx.conn.exec("test -e /etc/localtime")?.rc != 0 {
+            eprintln!("[WARNING]: Could not read /etc/localtime. Assuming UTC.");
+            "UTC".to_string()
+        } else {
+            let target = ctx
+                .conn
+                .exec("readlink -f /etc/localtime 2>/dev/null")?
+                .stdout
+                .trim()
+                .to_string();
+            if let Some(rest) = target.strip_prefix("/usr/share/zoneinfo/") {
+                rest.to_string()
+            } else {
+                "UTC".to_string()
+            }
+        };
+        if cur == name {
+            return Ok(res(false));
+        }
+        if !ctx.check {
+            let zonefile = format!("/usr/share/zoneinfo/{name}");
+            if ctx.conn.exec(&format!("test -f {}", q(&zonefile)))?.rc != 0 {
+                return Ok(fail(format!("{name} is not a recognized timezone")));
+            }
+            let o = ctx.conn.exec(&format!(
+                "ln -s {z} /etc/localtime.ransible.tmp && mv -f /etc/localtime.ransible.tmp /etc/localtime",
+                z = q(&zonefile)
+            ))?;
+            if o.rc != 0 {
+                return Ok(fail("Could not update /etc/localtime"));
+            }
+        }
+        return Ok(res(true));
+    }
     if ctx
         .conn
         .exec("command -v timedatectl >/dev/null && timedatectl >/dev/null 2>&1")?
@@ -1616,9 +1769,24 @@ pub(super) fn timezone(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
     }
     if !ctx.check {
-        let o = ctx.conn.exec(&format!("test -f /usr/share/zoneinfo/{n} && ln -sf /usr/share/zoneinfo/{n} /etc/localtime && echo {n} > /etc/timezone", n = q(&name)))?;
-        if o.rc != 0 {
-            return Ok(fail(format!("unknown timezone {name}")));
+        let alpine = ctx.conn.exec("test -f /etc/alpine-release")?.rc == 0;
+        if alpine {
+            let o = ctx.conn.exec(&format!("setup-timezone -z {}", q(&name)))?;
+            if o.rc != 0 {
+                return Ok(fail(if o.stderr.trim().is_empty() {
+                    o.stdout.trim().to_string()
+                } else {
+                    o.stderr.trim().to_string()
+                }));
+            }
+        } else {
+            let o = ctx.conn.exec(&format!(
+                "ln -sf /usr/share/zoneinfo/{n} /etc/localtime && echo {n} > /etc/timezone",
+                n = q(&name)
+            ))?;
+            if o.rc != 0 {
+                return Ok(fail(format!("unknown timezone {name}")));
+            }
         }
     }
     Ok(res(true))
@@ -1774,7 +1942,7 @@ pub(super) fn authorized_key(a: &Args, ctx: &Ctx) -> Result<Res> {
         "key_options".into(),
         key_options.map(Value::from).unwrap_or(Value::Null),
     );
-    r.insert("keyfile".into(), path.into());
+    r.insert("keyfile".into(), path.clone().into());
     r.insert("manage_dir".into(), manage_dir.into());
     r.insert(
         "path".into(),
@@ -1789,6 +1957,29 @@ pub(super) fn authorized_key(a: &Args, ctx: &Ctx) -> Result<Res> {
         "validate_certs".into(),
         bo(a, "validate_certs", true).into(),
     );
+    // ansible.builtin.authorized_key merges the stat result of the target file
+    // when it exists (overwriting state with "file", adding owner/mode/size).
+    if let Ok(o) = ctx.conn.exec(&format!(
+        "stat -c '%u|%g|%U|%G|%a|%s' {p} 2>/dev/null || stat -f '%u|%g|%Su|%Sg|%Lp|%z' {p} 2>/dev/null",
+        p = q(&path)
+    )) && o.rc == 0
+    {
+        let f: Vec<&str> = o.stdout.trim().split('|').collect();
+        if f.len() == 6 {
+            r.insert("state".into(), "file".into());
+            r.insert("uid".into(), num_or(f[0]));
+            r.insert("gid".into(), num_or(f[1]));
+            r.insert("owner".into(), f[2].into());
+            r.insert("group".into(), f[3].into());
+            let mode = if f[4].len() < 4 {
+                format!("0{}", f[4])
+            } else {
+                f[4].to_string()
+            };
+            r.insert("mode".into(), mode.into());
+            r.insert("size".into(), num_or(f[5]));
+        }
+    }
     Ok(r)
 }
 
@@ -2223,37 +2414,111 @@ pub(super) fn getent(a: &Args, ctx: &Ctx) -> Result<Res> {
 }
 
 pub(super) fn locale_gen(a: &Args, ctx: &Ctx) -> Result<Res> {
-    let name = st(a, "name").ok_or_else(|| anyhow!("missing name"))?;
-    let absent = st(a, "state").as_deref() == Some("absent");
-    let norm = name.to_lowercase().replace("utf-8", "utf8");
-    let have = ctx
-        .conn
-        .exec("locale -a")?
-        .stdout
-        .lines()
-        .any(|l| l.trim().to_lowercase().replace("utf-8", "utf8") == norm);
-    if have != absent {
-        return Ok(res(false));
+    let names = list(a, "name");
+    if names.is_empty() {
+        return Ok(fail("missing required arguments: name"));
     }
-    if !ctx.check {
-        let cmd = if absent {
-            format!(
-                "sed -i 's/^{n}/# {n}/' /etc/locale.gen && locale-gen",
-                n = name.replace('.', "\\.")
-            )
-        } else {
-            format!(
-                "(grep -qE '^# *{n}' /etc/locale.gen && sed -i -E 's/^# *({n})/\\1/' /etc/locale.gen || grep -qE '^{n}' /etc/locale.gen || echo '{full} UTF-8' >> /etc/locale.gen) && locale-gen",
-                n = name.replace('.', "\\."),
-                full = name.trim_end_matches(" UTF-8")
-            )
-        };
-        let o = ctx.conn.exec(&cmd)?;
-        if o.rc != 0 {
-            return Ok(fail(format!("locale-gen failed: {}", o.stderr.trim())));
+    let absent = st(a, "state").as_deref() == Some("absent");
+    // ansible community.general.locale_gen: glibc mechanism with /etc/locale.gen
+    if ctx.conn.exec("test -f /etc/locale.gen")?.rc != 0 {
+        return Ok(fail(
+            "/etc/locale.gen is missing. Is the package \"locales\" installed?",
+        ));
+    }
+    let normalize = |x: &str| -> String {
+        let mut s = x.trim().to_lowercase();
+        for (from, to) in [
+            (".utf8", ".utf-8"),
+            (".eucjp", ".euc-jp"),
+            (".iso885915", ".iso-8859-15"),
+            (".cp1251", ".cp1251"),
+            (".koi8r", ".koi8-r"),
+            (".armscii8", ".armscii-8"),
+            (".euckr", ".euc-kr"),
+            (".gbk", ".gbk"),
+            (".gb18030", ".gb18030"),
+            (".euctw", ".euc-tw"),
+        ] {
+            s = s.replace(from, to);
+        }
+        s
+    };
+    let locale_out = ctx.conn.exec("locale -a")?.stdout;
+    let installed: Vec<String> = locale_out.lines().map(normalize).collect();
+    let supported = ctx
+        .conn
+        .exec("cat /usr/share/i18n/SUPPORTED 2>/dev/null || cat /usr/local/share/i18n/SUPPORTED 2>/dev/null")?
+        .stdout;
+    let supp_locales: Vec<String> = supported
+        .lines()
+        .filter_map(|l| l.split_whitespace().next().map(String::from))
+        .collect();
+    let mut not_found = vec![];
+    for n in &names {
+        let nn = normalize(n);
+        if !installed.contains(&nn) && !supp_locales.iter().any(|x| normalize(x) == nn) {
+            not_found.push(n.clone());
         }
     }
-    Ok(res(true))
+    if !not_found.is_empty() {
+        let mut r = fail(format!(
+            "The following locales you have entered are not available on your system: {}",
+            not_found.join(", ")
+        ));
+        let inner = json!({
+            "mechanism": "glibc",
+            "name": names,
+            "ubuntu_mode": false,
+        });
+        r.insert("mechanism".into(), "glibc".into());
+        r.insert("name".into(), json!(names));
+        r.insert("ubuntu_mode".into(), false.into());
+        r.insert("output".into(), inner.clone());
+        r.insert("vars".into(), inner);
+        return Ok(r);
+    }
+    let all_present = names.iter().all(|n| {
+        let nn = normalize(n);
+        installed.contains(&nn)
+    });
+    // Community.general's StateModuleHelper skips apply_change in check mode,
+    // leaving changed=false (observed on Debian/Ubuntu).
+    if ctx.check {
+        let mut r = res(false);
+        r.insert("mechanism".into(), "glibc".into());
+        r.insert("name".into(), json!(names));
+        r.insert("ubuntu_mode".into(), false.into());
+        return Ok(r);
+    }
+    let have = if absent { !all_present } else { all_present };
+    let mut changed = false;
+    if !have {
+        changed = true;
+        for name in &names {
+            let escaped = name.replace('.', "\\.");
+            let cmd = if absent {
+                format!(
+                    "sed -i 's/^{n}/# {n}/' /etc/locale.gen && locale-gen",
+                    n = escaped
+                )
+            } else {
+                format!(
+                    "(grep -qE '^# *{n}' /etc/locale.gen && sed -i -E 's/^# *({n})/\\1/' /etc/locale.gen || grep -qE '^{n}' /etc/locale.gen || echo '{full} UTF-8' >> /etc/locale.gen) && locale-gen",
+                    n = escaped,
+                    full = name.trim_end_matches(" UTF-8")
+                )
+            };
+            let o = ctx.conn.exec(&cmd)?;
+            if o.rc != 0 {
+                return Ok(fail(format!("locale-gen failed: {}", o.stderr.trim())));
+            }
+        }
+    }
+    let mut r = res(changed);
+    r.insert("mechanism".into(), "glibc".into());
+    r.insert("name".into(), json!(names));
+    r.insert("ubuntu_mode".into(), false.into());
+    Ok(r)
 }
 
 /// `systemctl show <unit>` as a dict of strings (the `status` result of the systemd module).
