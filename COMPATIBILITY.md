@@ -4,7 +4,14 @@ Status is *measured*: `make e2e` runs each case with real `ansible-playbook` and
 against fresh systemd containers (podman) and compares changed/failed/unreachable counts,
 remote state and idempotence (second run = 0 changes).
 
-## Unreleased
+## Release v0.6.2 (2026-12-21)
+
+- Native `ansible.utils.validate` JSON-schema filter: drafts 4/6/7/2019-09/2020-12,
+  `draft`/`check_format` options, task vars/env, Python jsonschema 4.x error
+  dictionaries, `$ref` evaluation-path schema paths, and oneOf ordering.
+  Matches real Ansible across 18 schemas in the `ansible_validate` probe fixture.
+- Allowed MIT-0 transitive dependency license in `cargo-deny`.
+
 
 - **`ansible.utils.validate` filter**: native JSON-schema validation via the
   `jsonschema` crate (Draft 4/6/7/2019-09/2020-12), `draft`/`check_format`
