@@ -1,6 +1,6 @@
 # ransible: 100 improvements (round 7)
 
-Status snapshot (2026-12-20, v0.5.0): 132 supported modules, 54 probe playbooks,
+Status at round start (2026-12-20, v0.5.0; released as v0.6.0 on 2026-12-21): 132 supported modules, 54 probe playbooks,
 40 container e2e cases, plus the Proxmox OS lab (`tests/proxmox/inventory.ini`,
 7 Linux distros + FreeBSD + Windows). Round 6 closed the remaining compatibility
 ledger except for items blocked on SELinux hosts or multi-day plugin work.
@@ -337,4 +337,6 @@ means landed earlier and re-verified here.
 99. ~~README/docs refresh: remove stale "not yet supported" list, document
     interpreter discovery, lab audit workflow, supported OS matrix.~~ **done**:
     README + PLAN + COMPATIBILITY round 7 updated.
-100. Release v0.6.0 with round-7 notes, all-target build check and security scan.
+100. ~~Release v0.6.0 with round-7 notes, all-target build check and security
+    scan.~~ **done**: Cargo version 0.6.0, release notes in `COMPATIBILITY.md`,
+    `make check`, `make check-targets`, `make security`, annotated tag `v0.6.0`.

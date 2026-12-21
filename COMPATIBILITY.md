@@ -4,6 +4,28 @@ Status is *measured*: `make e2e` runs each case with real `ansible-playbook` and
 against fresh systemd containers (podman) and compares changed/failed/unreachable counts,
 remote state and idempotence (second run = 0 changes).
 
+## Release v0.6.0 (2026-12-21)
+
+Cross-distro compatibility release (Round 7). Validated across the Proxmox lab
+(Debian 13, Ubuntu 24.04, Alpine 3.24, Rocky 9, AlmaLinux 10, Arch, openSUSE
+Leap 16, FreeBSD 15, plus the Windows error matrix).
+
+- **Facts & interpreter discovery**: Python-free fact probes on targets; real
+  `discovered_interpreter_python` metadata, override precedence and warning
+  wording when Python is present; ansible-core 2.22 OSDIST_LIST distribution
+  facts; complete FreeBSD hardware/network/mount/devices/service facts; Linux
+  network, mounts, block devices, capability and virtualization parity.
+- **Modules**: native `community.general.apk`/`pacman`/`zypper`/`pkgng`/`sysrc`,
+  apt/dnf check-mode simulation and error parity, OpenRC/FreeBSD service and
+  user/group paths, FreeBSD package/service facts, mount/fstab and
+  known_hosts/authorized_key result parity, check-safe
+  `community.general.shutdown`.
+- **CLI/ops**: `--step` prompts, SIGINT exit 99 without flushing handlers,
+  fact-cache/gathering environment parity, hostname/timezone/locale_gen parity.
+- **Lab & CI**: `make lab-distro-audit` (8 hosts), golden fact snapshots
+  (`make lab-golden-audit`), `make lab-all`, nightly lab workflow, Linux lab
+  rebuild script.
+
 ## e2e matrix (tests/e2e/cases)
 | Case | Role / playbook | Status |
 |---|---|---|

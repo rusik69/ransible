@@ -703,6 +703,7 @@ fn vault_cmd(
     Ok(0)
 }
 
+#[cfg(unix)]
 extern "C" fn handle_sigint(_: libc::c_int) {
     // Match ansible-playbook's KeyboardInterrupt path: print the error line and
     // exit 99 immediately (notified handlers are NOT flushed on Ctrl-C).
@@ -713,6 +714,7 @@ extern "C" fn handle_sigint(_: libc::c_int) {
     }
 }
 
+#[cfg(unix)]
 fn install_sigint_handler() {
     unsafe {
         libc::signal(
@@ -721,6 +723,9 @@ fn install_sigint_handler() {
         );
     }
 }
+
+#[cfg(not(unix))]
+fn install_sigint_handler() {}
 
 fn run() -> Result<i32> {
     let cli = Cli::parse_from(dispatch_args());
