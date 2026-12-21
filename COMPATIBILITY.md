@@ -4,6 +4,28 @@ Status is *measured*: `make e2e` runs each case with real `ansible-playbook` and
 against fresh systemd containers (podman) and compares changed/failed/unreachable counts,
 remote state and idempotence (second run = 0 changes).
 
+## Release v0.6.1 (2026-12-21)
+
+Round-7 follow-up release.
+
+- **New lab coverage**: Fedora 43 (dnf5/Python 3.14), Rocky Linux 10.0,
+  Ubuntu 26.04 LTS added to the Proxmox lab (11 hosts total including
+  FreeBSD 15) with golden fact snapshots and full audit passes.
+- **Facts / package managers**: Fedora distribution codename and `dnf5`
+  `pkg_mgr`; Fedora dnf5 failure result shape; Rocky 10 depsolve error
+  wording; `apt_repository` PPA apt-key/gpg checks, Launchpad HTTP 404 wording,
+  and apt-key export failure/result parity across Debian 13, Ubuntu 24.04
+  and 26.04.
+- **Modules & filters**: `no_log` module option secrets (result retains values,
+  display masks `$REDACTED$`); native `community.general.merge_variables`,
+  `dependent`, `to_prettytable`, `hashids_encode`/`hashids_decode`,
+  `random_pet`, and `json_query` backtick-plain literals.
+- **CLI**: shared `--inventory-file`, password-file (`--connection-password-file`,
+  `--become-password-file`) and `--sftp-extra-args`/`--scp-extra-args`/`-J`
+  compatibility flags; `--version` propagated to subcommands.
+- **Portability**: Unix-only SIGINT handling/libc dependency, verified across
+  all 8 release build targets.
+
 ## Release v0.6.0 (2026-12-21)
 
 Cross-distro compatibility release (Round 7). Validated across the Proxmox lab
