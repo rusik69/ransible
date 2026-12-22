@@ -469,9 +469,8 @@ impl Inventory {
             std::fs::read_to_string(f).with_context(|| format!("reading {}", f.display()))?;
         let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("");
         if ext == "toml" {
-            let t: toml::Value = text
-                .parse()
-                .with_context(|| format!("parsing {}", f.display()))?;
+            let t: toml::Value =
+                toml::from_str(&text).with_context(|| format!("parsing {}", f.display()))?;
             let v: Value = serde_json::to_value(t)?;
             if let Value::Object(m) = v {
                 for (g, body) in m {
