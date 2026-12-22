@@ -133,14 +133,18 @@ on `vmbr0`, `root` SSH key auth, `python3` installed for real-Ansible targets,
 | 130 | `test-lvm` | Debian 13 (privileged, loop/LVM) | 192.168.178.233 |
 | 131 | `test-ubuntu2404-vm` | Ubuntu 24.04 Cloud VM (snapd) | 192.168.178.234 |
 | 132 | `test-fedora43-vm` | Fedora 43 Cloud VM (SELinux enforcing) | 192.168.178.235 |
+| 133 | `test-gentoo` | Gentoo (OpenRC, Portage 3.0.67) | 192.168.178.236 |
 
+`test-gentoo` is an unprivileged Gentoo OpenRC LXC used for real Portage and
+package-module parity (`community.general.portage`); its static IP is
+192.168.178.236 (the earlier .233 conflicted with `test-lvm`).
 `test-lvm` is privileged with loop/dmsetup cgroup allows and udev-less LVM
 config (`udev_sync=0`, `udev_rules=0`, `obtain_device_list_from_udev=0`), used by
 `make lab-storage-audit`. `test-ubuntu2404-vm` is provisioned from the Ubuntu
 24.04 cloud qcow2 with cloud-init (`root` SSH key, static IP); `test-fedora43-vm`
 is provisioned from Fedora 43 Cloud Base qcow2 similarly and boots SELinux
 targeted/enforcing. Lab groups in `tests/proxmox/inventory.ini`: `linux`,
-`freebsd`, `windows`, `storage`, `snap`, `selinux`.
+`freebsd`, `windows`, `storage`, `gentoo`, `snap`, `selinux`.
 
 Templates on `local` (`pveam available --section system`): Debian 12/13,
 Ubuntu 24.04/26.04/26.10, Alpine 3.23/3.24, Rocky 9/10, AlmaLinux 9/10,
