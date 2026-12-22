@@ -27,7 +27,7 @@ sec cpuinfo; cat /proc/cpuinfo 2>/dev/null
 sec nproc; nproc 2>/dev/null
 sec dmi; for f in bios_date bios_vendor bios_version board_asset_tag board_name board_serial board_vendor board_version chassis_asset_tag chassis_serial chassis_type chassis_vendor chassis_version product_name product_serial product_uuid product_version sys_vendor; do printf '%s=%s\n' $f "$(cat /sys/devices/virtual/dmi/id/$f 2>/dev/null)"; done
 sec resolv; cat /etc/resolv.conf 2>/dev/null
-sec env; env
+sec env; awk 'BEGIN { for (k in ENVIRON) { v = ENVIRON[k]; gsub(/\\/, "\\\\\\\\", v); gsub(/\n/, "\\n", v); printf "%s=%s\n", k, v } }'
 sec fips; cat /proc/sys/crypto/fips_enabled 2>/dev/null
 sec hostnqn; cat /etc/nvme/hostnqn 2>/dev/null
 sec iqn; grep -h '^InitiatorName=' /etc/iscsi/initiatorname.iscsi 2>/dev/null
@@ -1037,7 +1037,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
         }
         put("dns", Value::Object(m));
     }
-    // environment of the connection
+    // environment of the connection (awk emits one escaped line per variable)
     {
         let mut env = Map::new();
         for l in sec("env") {
@@ -1045,7 +1045,24 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                 && !k.is_empty()
                 && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
             {
-                env.insert(k.to_string(), v.into());
+                let mut val = String::new();
+                let mut it = v.chars();
+                while let Some(c) = it.next() {
+                    if c == '\\' {
+                        match it.next() {
+                            Some('n') => val.push('\n'),
+                            Some('\\') => val.push('\\'),
+                            Some(o) => {
+                                val.push('\\');
+                                val.push(o);
+                            }
+                            None => val.push('\\'),
+                        }
+                    } else {
+                        val.push(c);
+                    }
+                }
+                env.insert(k.to_string(), val.into());
             }
         }
         put("env", Value::Object(env));
