@@ -1664,6 +1664,14 @@ pub(super) fn hostname(a: &Args, ctx: &Ctx) -> Result<Res> {
 
 pub(super) fn timezone(a: &Args, ctx: &Ctx) -> Result<Res> {
     let name = st(a, "name").ok_or_else(|| anyhow!("missing name"))?;
+    let mk = |changed: bool, before: &str, after: &str| -> Res {
+        let mut r = res(changed);
+        r.insert(
+            "diff".into(),
+            serde_json::json!({"before": {"name": before}, "after": {"name": after}}),
+        );
+        r
+    };
     let linux = ctx.conn.exec("uname -s")?.stdout.trim() == "Linux";
     if linux
         && ctx
@@ -1696,7 +1704,7 @@ pub(super) fn timezone(a: &Args, ctx: &Ctx) -> Result<Res> {
             }
         };
         if cur == name {
-            return Ok(res(false));
+            return Ok(mk(false, &cur, &cur));
         }
         if !ctx.check {
             let zonefile = format!("/usr/share/zoneinfo/{name}");
@@ -1711,7 +1719,7 @@ pub(super) fn timezone(a: &Args, ctx: &Ctx) -> Result<Res> {
                 return Ok(fail("Could not update /etc/localtime"));
             }
         }
-        return Ok(res(true));
+        return Ok(mk(true, &cur, &name));
     }
     if ctx
         .conn
@@ -1726,7 +1734,7 @@ pub(super) fn timezone(a: &Args, ctx: &Ctx) -> Result<Res> {
             .trim()
             .to_string();
         if cur == name {
-            return Ok(res(false));
+            return Ok(mk(false, &cur, &cur));
         }
         if !ctx.check {
             let o = ctx
@@ -1742,7 +1750,7 @@ pub(super) fn timezone(a: &Args, ctx: &Ctx) -> Result<Res> {
                 q(&name)
             ))?;
         }
-        return Ok(res(true));
+        return Ok(mk(true, &cur, &name));
     }
     // Debian-style: /etc/timezone holds the literal name (Ansible compares it verbatim);
     // otherwise fall back to the /etc/localtime symlink target.
@@ -1761,7 +1769,7 @@ pub(super) fn timezone(a: &Args, ctx: &Ctx) -> Result<Res> {
             .to_string()
     };
     if cur == name {
-        return Ok(res(false));
+        return Ok(mk(false, &cur, &cur));
     }
     if !has_file {
         let want = ctx
@@ -1774,7 +1782,7 @@ pub(super) fn timezone(a: &Args, ctx: &Ctx) -> Result<Res> {
             .trim()
             .to_string();
         if !want.is_empty() && cur == want {
-            return Ok(res(false));
+            return Ok(mk(false, &cur, &cur));
         }
     }
     if !ctx.check {
@@ -1798,7 +1806,7 @@ pub(super) fn timezone(a: &Args, ctx: &Ctx) -> Result<Res> {
             }
         }
     }
-    Ok(res(true))
+    Ok(mk(true, &cur, &name))
 }
 
 /// Split an authorized_keys line into (options, type, base64, comment).

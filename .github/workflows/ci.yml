@@ -91,7 +91,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: cd tests/ui && npm install --no-audit --no-fund
-      - run: cd tests/ui && npx playwright install --with-deps chromium
+      # Self-hosted runner has no sudo; Chromium system libraries are
+      # preinstalled on ci-runner (npx playwright install-deps chromium as root).
+      - run: cd tests/ui && npx playwright install chromium
       - run: make ui-smoke
       - run: make ui-e2e
   cross-check:
@@ -159,8 +161,8 @@ jobs:
         run: |
           export PATH="$PIPX_BIN_DIR:$PATH"
           pipx install ansible-core==2.21.1
-          pipx inject ansible-core jmespath
-          ansible-galaxy collection install community.general ansible.posix
+          pipx inject ansible-core jmespath netaddr pexpect
+          ansible-galaxy collection install community.general ansible.posix ansible.utils
           ansible --version | head -2
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
       - run: tests/tools/probe_drift.py
@@ -185,8 +187,8 @@ jobs:
         run: |
           export PATH="$PIPX_BIN_DIR:$PATH"
           pipx install ansible-core
-          pipx inject ansible-core jmespath
-          ansible-galaxy collection install community.general ansible.posix
+          pipx inject ansible-core jmespath netaddr pexpect
+          ansible-galaxy collection install community.general ansible.posix ansible.utils
           ansible --version | head -2
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
       - run: tests/tools/probe_drift.py

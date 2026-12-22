@@ -96,6 +96,12 @@ Primary development and all OS-matrix testing happen in the Proxmox lab at
   labels `self-hosted`, `Linux`, `X64`, `ransible`. Toolchain: Rust stable
   (rustup with rustfmt/clippy), Node.js/npm, pipx, musl-tools, build-essential,
   `pkg-config`, `libssl-dev`, `expect`, `sshpass`, `rsync`, `socat`.
+- Playwright UI jobs need Chromium and its shared libraries preinstalled on
+  `ci-runner` (jobs run as `ghrunner` and have no `sudo`):
+  `su - ghrunner -c 'cd <repo>/tests/ui && npm install && npx playwright install chromium'`
+  and, once as root, `cd <repo>/tests/ui && npx playwright install-deps chromium`.
+  The probe-drift jobs install `ansible.utils`, `netaddr` and `pexpect`
+  themselves via `ansible-galaxy`/`pipx inject`.
 - `.github/workflows/release.yml` also runs only this runner; never add GitHub-hosted
   runners (`ubuntu-latest`, `macos-*`, `windows-*`) to the release workflow.
 - `.github/workflows/ci.yml` runs Linux jobs on this runner; every job has an
