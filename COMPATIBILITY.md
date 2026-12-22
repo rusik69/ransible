@@ -6,6 +6,9 @@ remote state and idempotence (second run = 0 changes).
 
 ## Release v0.7.0 (2026-12-22)
 
+- **Release pipeline**: `.github/workflows/release.yml` runs only on the self-hosted
+  Proxmox runner and publishes Linux x86_64 glibc + static musl archives with
+  `SHA256SUMS` and build provenance; macOS/Windows/aarch64 remain source builds.
 - **Native package modules**: `community.general.sysupgrade`, `opkg`,
   `slackpkg`, `xbps` and `portage` with result-key/message/argv/check-mode/
   idempotence parity; verified against real Gentoo/Portage 3.0.67 on the new

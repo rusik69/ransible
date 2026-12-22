@@ -27,8 +27,10 @@ automation runner in Rust. Goal: run existing Ansible inventories/playbooks/role
 
 ## Releases
 - A release is triggered by pushing an annotated `v*` tag; `.github/workflows/release.yml`
-  builds Linux (glibc/musl, x86_64/aarch64), macOS (x86_64/aarch64), Windows (x86_64/aarch64),
-  writes `SHA256SUMS` + build provenance and publishes the GitHub Release.
+  runs **only** on the self-hosted Proxmox runner (`runs-on: [self-hosted, linux, x64, ransible]`),
+  never GitHub-hosted runners. It builds Linux x86_64 glibc and static musl archives, writes
+  `SHA256SUMS` + build provenance and publishes the GitHub Release. macOS, Windows and Linux
+  aarch64 remain source-build targets (checked with `make check-targets`), not published binaries.
 - From the `omp` container (SSH key already authorized for `git@github.com:rusik69/ransible.git`):
   1. `git pull --ff-only`; bump `version` in `Cargo.toml` (and `Cargo.lock` if needed),
      update `COMPATIBILITY.md`/release notes.
@@ -94,6 +96,8 @@ Primary development and all OS-matrix testing happen in the Proxmox lab at
   labels `self-hosted`, `Linux`, `X64`, `ransible`. Toolchain: Rust stable
   (rustup with rustfmt/clippy), Node.js/npm, pipx, musl-tools, build-essential,
   `pkg-config`, `libssl-dev`, `expect`, `sshpass`, `rsync`, `socat`.
+- `.github/workflows/release.yml` also runs only this runner; never add GitHub-hosted
+  runners (`ubuntu-latest`, `macos-*`, `windows-*`) to the release workflow.
 - `.github/workflows/ci.yml` runs Linux jobs on this runner; every job has an
   owner guard (`github.repository == 'rusik69/ransible'` and
   `github.actor == 'rusik69'`, plus push `head_commit.author.username ==

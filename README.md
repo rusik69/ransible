@@ -45,7 +45,7 @@ Open the printed URL. On first start an `admin` user is created (generated passw
 - **Built-in OIDC** (authorization code + PKCE, `--oidc-issuer/--oidc-client-id/--oidc-client-secret`) and **LDAP bind login** (`--ldap-url/--ldap-bind-dn/--ldap-password`, needs the OpenLDAP client tools). Object-level grants cover execute/admin per object; reads are open to every authenticated user.
 
 ## Platforms
-Release binaries (GitHub Releases, with SHA256SUMS and build provenance): Linux x86_64/aarch64 (glibc and static musl), macOS x86_64/aarch64, Windows x86_64/aarch64 (SSH controller; the `local` connection needs a POSIX `sh`). Targets must pass `make check-targets`.
+Release binaries (GitHub Releases, with SHA256SUMS and build provenance): Linux x86_64, glibc and static musl, built only on the self-hosted Proxmox runner. macOS, Windows and Linux aarch64 remain source-build targets (Windows SSH controller; the `local` connection needs a POSIX `sh`); all targets must pass `make check-targets`.
 
 Managed targets tested in the Proxmox lab: Debian 13, Ubuntu 24.04, Alpine 3.24, Rocky Linux 9/10, AlmaLinux 10, Arch Linux, openSUSE Leap 16, Fedora 43, Ubuntu 26.04 LTS, FreeBSD 15, plus a privileged Debian LVM/loop container and Fedora 43 SELinux/Ubuntu 24.04 snap cloud VMs (facts + module differentials green across all 14 hosts; FreeBSD additionally covers pkgng/sysrc/service/user/group/cron/mount/mount_facts; SELinux enforcing facts/stat context, snap/apt and LVM storage create+idempotence are covered by dedicated lab audits). Windows targets (winrm/psrp/`win_*`) are not supported and fail loudly (error matrix enforced by `make lab-windows-audit` on win2025).
 

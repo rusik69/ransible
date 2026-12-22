@@ -1,6 +1,6 @@
 # Install
 
-Download a release binary from the GitHub releases page (Linux gnu/musl, macOS, Windows), or build:
+Download a Linux x86_64 release binary from the GitHub releases page (glibc or static musl; built on the self-hosted Proxmox runner), or build:
 
 ```sh
 cargo build --release          # full binary incl. web UI
