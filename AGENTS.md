@@ -104,7 +104,8 @@ Primary development and all OS-matrix testing happen in the Proxmox lab at
   themselves via `ansible-galaxy`/`pipx inject`.
 - `.github/workflows/release.yml` also runs only this runner; never add GitHub-hosted
   runners (`ubuntu-latest`, `macos-*`, `windows-*`) to the release workflow.
-- `.github/workflows/ci.yml` runs Linux jobs on this runner; every job has an
+- `.github/workflows/ci.yml` runs Linux jobs and cross-target `make check-targets`
+  on this runner; every job has an
   owner guard (`github.repository == 'rusik69/ransible'` and
   `github.actor == 'rusik69'`, plus push `head_commit.author.username ==
   'rusik69'` or `workflow_dispatch`). CI has no `pull_request` trigger so fork

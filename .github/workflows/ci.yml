@@ -97,31 +97,22 @@ jobs:
       - run: make ui-smoke
       - run: make ui-e2e
   cross-check:
-    # Make sure the non-Linux release targets at least compile (Linux musl is
-    # cross-checked below on the self-hosted runner).
+    # Type-check every release target (CLI-only, no linker needed) on the
+    # self-hosted Linux runner; native macOS tests stay in test-macos.
     if: >-
       github.repository == 'rusik69/ransible' &&
       github.actor == 'rusik69' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' &&
         github.event.head_commit.author.username == 'rusik69'))
-    name: check ${{ matrix.target }}
-    runs-on: ${{ matrix.os }}
+    name: check release targets
+    runs-on: [self-hosted, linux, x64, ransible]
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
-          - { os: macos-15-intel,   target: x86_64-apple-darwin }
-          - { os: windows-latest,   target: x86_64-pc-windows-msvc }
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "${{ matrix.target }}" }
       - uses: Swatinem/rust-cache@v2
-        with: { key: "${{ matrix.target }}" }
-      - run: cargo build --locked --target ${{ matrix.target }}
+      - run: make check-targets
   check-musl:
     if: >-
       github.repository == 'rusik69/ransible' &&
