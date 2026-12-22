@@ -703,6 +703,8 @@ pub fn run(kind: &str, args: &[Value], kw: &Map<String, Value>, cx: &Ctx) -> Res
         "dependent" => dependent_lookup(args, cx),
         "merge_variables" => merge_variables_lookup(args, kw, cx),
         "dig" => crate::dig::lookup(args, kw),
+        "passwordstore" => crate::passwordstore::lookup(args, kw),
+        "keyring" => crate::keyring::lookup(args, kw),
         other => Err(format!("unsupported lookup plugin '{other}'")),
     }
 }

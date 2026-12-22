@@ -72,6 +72,28 @@ impl Runner {
                         .find(|(_, v)| self.templar.render_value(v, vars).is_err())
                         .map(|(k, _)| k.clone())
                         .unwrap_or_default();
+                    let mut msg = msg;
+                    if let Some(raw) = argmap.get(&arg).and_then(|v| v.as_str()) {
+                        let short = msg
+                            .strip_prefix("The lookup plugin '")
+                            .and_then(|s| s.split('\'').next())
+                            .unwrap_or("");
+                        if let Ok(re) =
+                            regex::Regex::new(r#"(?:lookup|query)\(\s*['"]([\w.]+)['"]"#)
+                        {
+                            for c in re.captures_iter(raw) {
+                                let full = &c[1];
+                                if full.rsplit('.').next() == Some(short) {
+                                    msg = msg.replacen(
+                                        &format!("'{short}'"),
+                                        &format!("'{full}'"),
+                                        1,
+                                    );
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     let fq =
                         t.kw.get("_fqcn")
                             .and_then(|v| v.as_str())
@@ -657,8 +679,7 @@ fn lookup_error_message(text: &str) -> Option<String> {
     let inner = inner.split(" (in ").next().unwrap_or(inner).trim();
     let plugin = |t: &str| -> Option<String> {
         let re = regex::Regex::new(r#"(?:lookup|query)\(\s*['"]([\w.]+)['"]"#).ok()?;
-        re.captures(t)
-            .map(|c| c[1].rsplit('.').next().unwrap_or("").to_string())
+        re.captures(t).map(|c| c[1].to_string())
     };
     if let Some(p) = inner.strip_prefix("unsupported lookup plugin '") {
         let name = p.trim_end_matches('\'');

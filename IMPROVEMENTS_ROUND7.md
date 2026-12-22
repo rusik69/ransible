@@ -411,8 +411,13 @@ means landed earlier and re-verified here.
     `zpool`, `sysupgrade`, `pkgng`, `opkg`, `portage`, `slackpkg`, `xbps`.
     **done (subset)**: `sysrc`/`pkgng` earlier; `json_query` verified with
     backtick-plain literals against real (jmespath installed), probe
-    `random_pet_query`; remaining `xml`/`zfs`/`zpool`/`sysupgrade`/`opkg`/
-    `portage`/`slackpkg`/`xbps` tracked.
+    `random_pet_query`. Native `sysupgrade`, `opkg`, `slackpkg`, `xbps`,
+    `portage`, `zfs` and `zpool` now match real Ansible on module result keys,
+    messages, check mode, command argv and idempotence (deterministic fake
+    package commands; real Gentoo/Portage 3.0.67 on `test-gentoo`; real OpenZFS
+    file-vdev pools on `freebsd15`, including property/child/vdev diffs).
+    Remaining: `xml` (lxml-backed XPath tree editing) still fails loudly as
+    unsupported.
 92. ~~`ansible.utils.validate` JSON-schema filter.~~ **done**: native filter
     backed by the `jsonschema` crate (Draft 4/6/7/2019-09/2020-12) with
     `check_format`, `draft`, env/vars options, Python jsonschema 4.x error
@@ -440,15 +445,21 @@ means landed earlier and re-verified here.
     Ansible on A/AAAA/MX/TXT/NS/SOA/PTR/CAA/CNAME queries and flat=0 output;
     deterministic UDP/TCP/parser unit tests added. Fixed `lookup()` `wantlist`
     being forwarded to plugin option validation and empty lookup results
-    returning a list instead of an empty string. Remaining from this item:
-    `passwordstore`, `keyring` and rarer record types.
+    returning a list instead of an empty string. Added native
+    `community.general.passwordstore` (`pass`/`gopass`, subkeys, returnall/
+    trailing newline, missing modes, create/overwrite, preserve/timestamp/
+    backup, umask validation, secret redaction) and native
+    `community.general.keyring` (Linux `secret-tool`, macOS `security`, Windows
+    Credential Manager via PowerShell/CredRead; missing-library error parity).
+    Lookup error messages now preserve the FQCN spelling from the template.
+    Remaining from this item: rarer `dig` record types.
 94. Kubernetes/docker/podman plugin matrix completion (podman_pod/play, k8s
     wait/diff). **done (container subset)**: native `containers.podman`
     aliases (`podman_image`/`network`/`volume`/`container` via podman engine),
     `podman_pod` lifecycle and `podman_play` (kube play/down); connection argv
     tests cover docker/podman `exec` and kubectl context/namespace/container.
     Kubernetes `k8s` wait/diff modules remain outside the built-in set and fail
-    loudly if requested.
+    loudly if requested (the remaining item-94 gap).
 95. ~~Server: OIDC/LDAP end-to-end CI containers, RBAC/audit polish.~~
     **done**: existing server tests exercise full OIDC PKCE mock-IdP and LDAP
     bind/group-role login flows in CI (`make check`); added activity-stream

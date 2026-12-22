@@ -47,6 +47,13 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "usb_facts" => usb_facts(a, ctx),
         "rhel_facts" => rhel_facts(a, ctx),
         "launchd" => launchd(a, ctx),
+        "sysupgrade" => sysupgrade(a, ctx),
+        "opkg" => opkg(a, ctx),
+        "slackpkg" => slackpkg(a, ctx),
+        "xbps" => xbps(a, ctx),
+        "zfs" => zfs(a, ctx),
+        "zpool" => zpool(a, ctx),
+        "portage" => portage(a, ctx),
         other => Err(anyhow!("unsupported module '{other}'")),
     }
 }
@@ -72,8 +79,12 @@ mod crypttab;
 mod ini;
 mod langpkg;
 mod pids;
+mod pkgmgr;
+mod portage;
 mod sysmisc;
 mod system;
+mod zfs;
+mod zpool;
 
 #[allow(unused_imports)]
 use archive::*;
@@ -85,10 +96,14 @@ use ini::*;
 use langpkg::*;
 #[allow(unused_imports)]
 use pids::*;
+use pkgmgr::*;
+use portage::*;
 #[allow(unused_imports)]
 use sysmisc::*;
 #[allow(unused_imports)]
 pub(crate) use system::*;
+use zfs::*;
+use zpool::*;
 
 #[cfg(test)]
 mod tests {

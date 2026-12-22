@@ -1099,3 +1099,24 @@ identical to the normal run; only `ansible_python`, `ansible_python_version` and
   `random_pet` (generated petname word lists), and `json_query` (including
   backtick-plain jmespath literals), verified against real with the new
   `extra_lookups`/`extra_filters`/`random_pet_query` probe fixtures.
+
+### Round 7 modules, lookups and ZFS follow-up (2026-12-22)
+
+- Added native package modules `community.general.sysupgrade`, `opkg`,
+  `slackpkg`, `xbps` and `portage`; result keys, messages, check mode, argv and
+  idempotence match real Ansible (deterministic fake package managers for
+  sysupgrade/opkg/slackpkg/xbps and real Gentoo/Portage 3.0.67 on the new
+  `test-gentoo` LXC).
+- Added native `community.general.zfs` and `zpool` backed by the target's
+  `zfs`/`zpool` commands: dataset/snapshot/clone/volume CRUD, create-only
+  property validation, property diffs, pool create/destroy/add/remove, vdev
+  layout normalization and check-mode dry runs. Compared byte-for-byte on
+  result diff JSON against real Ansible on `freebsd15` with file-backed ZFS
+  pools (normal and check-mode create/update/add/destroy, properties and
+  idempotence).
+- Added native lookup plugins `community.general.passwordstore` (pass/gopass)
+  and `community.general.keyring` (OS credential stores); FQCN spelling is
+  preserved in lookup failure messages, and `userpass` values are registered
+  as redactable secrets like real Ansible.
+- Remaining explicitly gated compatibility gaps: `community.general.xml`
+  (requires lxml XPath/tree editing) and Kubernetes `k8s` wait/diff modules.
