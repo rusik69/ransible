@@ -1,5 +1,7 @@
 name: CI
-# Temporary placeholder to cancel the queued CI run while the release builds.
+# Self-hosted runner safety: fork PRs are never triggered by this workflow
+# (no pull_request event), and every job additionally requires a push whose
+# author is rusik69 by actor rusik69, or a manual dispatch by rusik69.
 on:
   push:
     branches: ["**"]
@@ -9,8 +11,318 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
 jobs:
-  placeholder:
+  lint:
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
     runs-on: [self-hosted, linux, x64, ransible]
+    timeout-minutes: 30
     steps:
-      - run: echo "release builds priority"
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "rustfmt, clippy" }
+      - uses: Swatinem/rust-cache@v2
+      - run: make fmt-check
+      - run: make lint
+  test-linux:
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    runs-on: [self-hosted, linux, x64, ransible]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - run: cargo test --locked --all-targets
+  test-macos:
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked
+      - run: cargo test --locked --all-targets
+      - name: Install ansible for macOS differential audits
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible-venv"
+          "$RUNNER_TEMP/ansible-venv/bin/pip" install -q ansible-core==2.22.1 jmespath
+          echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/ansible-venv/bin/ansible-galaxy" collection install -p "$RUNNER_TEMP/collections" community.general ansible.posix
+          echo "ANSIBLE_COLLECTIONS_PATH=$RUNNER_TEMP/collections" >> "$GITHUB_ENV"
+      - name: macOS/native fact differential
+        run: make local-facts-audit
+      - name: Homebrew services differential
+        run: make homebrew-services-audit
+      - name: launchd differential
+        run: make launchd-audit
+  ui-smoke:
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    runs-on: [self-hosted, linux, x64, ransible]
+    timeout-minutes: 30
+    needs: [lint]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: cd tests/ui && npm install --no-audit --no-fund
+      - run: cd tests/ui && npx playwright install --with-deps chromium
+      - run: make ui-smoke
+      - run: make ui-e2e
+  cross-check:
+    # Make sure the non-Linux release targets at least compile (Linux musl is
+    # cross-checked below on the self-hosted runner).
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    name: check ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+          - { os: macos-15-intel,   target: x86_64-apple-darwin }
+          - { os: windows-latest,   target: x86_64-pc-windows-msvc }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "${{ matrix.target }}" }
+      - uses: Swatinem/rust-cache@v2
+        with: { key: "${{ matrix.target }}" }
+      - run: cargo build --locked --target ${{ matrix.target }}
+  check-musl:
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    name: check x86_64-unknown-linux-musl
+    runs-on: [self-hosted, linux, x64, ransible]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: "x86_64-unknown-linux-musl" }
+      - uses: Swatinem/rust-cache@v2
+        with: { key: "x86_64-unknown-linux-musl" }
+      - run: cargo build --locked --target x86_64-unknown-linux-musl
+  probe-drift:
+    # Previous-version drift monitor: frozen probe fixtures (ansible-core 2.22.1, frozen on macOS)
+    # vs ansible-core 2.21.1 on Linux. Informational until per-version expectations exist
+    # (see COMPATIBILITY.md): ansible-core builds differ in result keys and defaults.
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    runs-on: [self-hosted, linux, x64, ransible]
+    continue-on-error: true
+    timeout-minutes: 20
+    env:
+      PIPX_HOME: ${{ github.workspace }}/.pipx
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install ansible and collections
+        run: |
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          pipx install ansible-core==2.21.1
+          pipx inject ansible-core jmespath
+          ansible-galaxy collection install community.general ansible.posix
+          ansible --version | head -2
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
+      - run: tests/tools/probe_drift.py
+  probe-drift-latest:
+    # Parity monitor: the newest compatible ansible-core from PyPI vs the frozen expectations.
+    # Should be fully green; a failure means a new ansible-core release changed behaviour.
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    runs-on: [self-hosted, linux, x64, ransible]
+    continue-on-error: true
+    timeout-minutes: 20
+    env:
+      PIPX_HOME: ${{ github.workspace }}/.pipx
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install ansible and collections
+        run: |
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          pipx install ansible-core
+          pipx inject ansible-core jmespath
+          ansible-galaxy collection install community.general ansible.posix
+          ansible --version | head -2
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
+      - run: tests/tools/probe_drift.py
+  erraudit:
+    # Error-text differential audit: every invalid-argument case in
+    # tests/tools/erraudit.cases must fail with the same msg on both engines
+    # (known non-deterministic classes normalised; whitelisted in erraudit.baseline).
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    runs-on: [self-hosted, linux, x64, ransible]
+    timeout-minutes: 20
+    env:
+      PIPX_HOME: ${{ github.workspace }}/.pipx
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ansible
+        run: |
+          pipx install ansible-core
+          pipx inject ansible-core jmespath
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          ansible-galaxy collection install community.general ansible.posix
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
+      - run: cargo build
+      - run: python3 tests/tools/erraudit.py
+  checkaudit:
+    # Check-mode differential audit: every case in tests/tools/checkaudit.cases
+    # must produce the same result shape (changed/skipped/key set) in --check on
+    # both engines (whitelisted in checkaudit.baseline).
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    runs-on: [self-hosted, linux, x64, ransible]
+    timeout-minutes: 20
+    env:
+      PIPX_HOME: ${{ github.workspace }}/.pipx
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ansible
+        run: |
+          pipx install ansible-core
+          pipx inject ansible-core jmespath
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          ansible-galaxy collection install community.general ansible.posix
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
+      - run: cargo build
+      - run: python3 tests/tools/checkaudit.py
+  idemaudit:
+    # Idempotence differential audit: every case in tests/tools/idemaudit.cases
+    # runs twice; the second run must report changed=false with the same result
+    # shape on both engines (whitelisted in idemaudit.baseline).
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    runs-on: [self-hosted, linux, x64, ransible]
+    timeout-minutes: 20
+    env:
+      PIPX_HOME: ${{ github.workspace }}/.pipx
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ansible
+        run: |
+          pipx install ansible-core
+          pipx inject ansible-core jmespath
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          ansible-galaxy collection install community.general ansible.posix
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
+      - run: cargo build
+      - run: python3 tests/tools/idemaudit.py
+  keyaudit:
+    # Return-key differential audit: every module in tests/tools/keyaudit.cases is
+    # run through real ansible-playbook and ransible on the local connection; the
+    # sorted result-key sets must match (whitelisted drift in keyaudit.baseline).
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    runs-on: [self-hosted, linux, x64, ransible]
+    timeout-minutes: 20
+    env:
+      PIPX_HOME: ${{ github.workspace }}/.pipx
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ansible
+        run: |
+          pipx install ansible-core
+          pipx inject ansible-core jmespath
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          ansible-galaxy collection install community.general ansible.posix
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
+      - run: cargo build
+      - run: python3 tests/tools/keyaudit.py
+  e2e:
+    # Differential tests against real ansible-playbook using podman containers.
+    # Kept on GitHub-hosted Ubuntu: rootless podman/newuidmap cannot map user
+    # namespaces inside the unprivileged LXC runner.
+    if: >-
+      github.repository == 'rusik69/ransible' &&
+      github.actor == 'rusik69' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' &&
+        github.event.head_commit.author.username == 'rusik69'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    needs: [lint, test-linux, test-macos]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install ansible and podman
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq podman openssh-client rsync
+          pipx install ansible-core
+      - name: Run e2e (core cases)
+        run: tests/e2e/run.sh app git-pip nginx security-ntp apache redis postgresql users apt-mod systemd-mod uri-mod modules2 archive-mod stat-mod legacy-mod facts-keys pkg-misc accounts-cron systemd-results net-facts nodejs g-pip g-ruby
