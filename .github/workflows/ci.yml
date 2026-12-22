@@ -327,6 +327,6 @@ jobs:
           sudo apt-get install -y -qq podman openssh-client rsync
           pipx install ansible-core
           pipx inject ansible-core jmespath
-          ansible-galaxy collection install community.general ansible.posix community.postgresql
+          ansible-galaxy collection install community.general ansible.posix community.postgresql ansible.windows
       - name: Run e2e (core cases)
         run: tests/e2e/run.sh app git-pip nginx security-ntp apache redis postgresql users apt-mod systemd-mod uri-mod modules2 archive-mod stat-mod legacy-mod facts-keys pkg-misc accounts-cron systemd-results net-facts nodejs g-pip g-ruby
