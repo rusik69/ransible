@@ -5,6 +5,10 @@ Use in CI on Linux to catch fixtures that were frozen on another platform and ar
 Usage: tests/tools/probe_drift.py [name ...]"""
 import os, subprocess, sys, tempfile, shutil
 
+# Probe expectations are frozen with the usual 022 umask; keep non-interactive
+# CI runners (often 002) deterministic.
+os.umask(0o022)
+
 root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 probe = os.path.join(root, 'tests', 'fixtures', 'probe')
 inv = os.path.join(root, 'tests', 'fixtures', 'compat', 'inv_local.ini')

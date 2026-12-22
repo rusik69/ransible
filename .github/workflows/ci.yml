@@ -152,7 +152,7 @@ jobs:
         run: |
           export PATH="$PIPX_BIN_DIR:$PATH"
           pipx install ansible-core==2.21.1
-          pipx inject ansible-core jmespath netaddr pexpect
+          pipx inject ansible-core jmespath netaddr pexpect jsonschema hashids prettytable petname
           ansible-galaxy collection install community.general ansible.posix ansible.utils
           ansible --version | head -2
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
@@ -178,7 +178,7 @@ jobs:
         run: |
           export PATH="$PIPX_BIN_DIR:$PATH"
           pipx install ansible-core
-          pipx inject ansible-core jmespath netaddr pexpect
+          pipx inject ansible-core jmespath netaddr pexpect jsonschema hashids prettytable petname
           ansible-galaxy collection install community.general ansible.posix ansible.utils
           ansible --version | head -2
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
