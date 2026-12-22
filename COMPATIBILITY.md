@@ -4,7 +4,20 @@ Status is *measured*: `make e2e` runs each case with real `ansible-playbook` and
 against fresh systemd containers (podman) and compares changed/failed/unreachable counts,
 remote state and idempotence (second run = 0 changes).
 
-## Unreleased
+## Release v0.7.0 (2026-12-22)
+
+- **Native package modules**: `community.general.sysupgrade`, `opkg`,
+  `slackpkg`, `xbps` and `portage` with result-key/message/argv/check-mode/
+  idempotence parity; verified against real Gentoo/Portage 3.0.67 on the new
+  `test-gentoo` LXC and deterministic package-manager doubles.
+- **Native ZFS modules**: `community.general.zfs` and `zpool` backed by target
+  `zfs`/`zpool`: dataset/snapshot/clone/volume CRUD, create-only properties,
+  property diffs, pool/vdev lifecycle and check-mode dry runs; verified against
+  real Ansible on FreeBSD 15 with file-backed ZFS pools.
+- **Native lookups**: `community.general.passwordstore` (pass/gopass, subkeys,
+  create/overwrite/preserve/timestamp/backup, secret redaction) and
+  `community.general.keyring` (OS credential stores); lookup failure messages
+  preserve FQCN spelling.
 
 - **SELinux + cloud VM lab coverage**: Fedora 43 Cloud VM `test-fedora43-vm`
   (targeted/enforcing) and Ubuntu 24.04 Cloud VM `test-ubuntu2404-vm` (snapd
