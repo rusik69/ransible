@@ -17,7 +17,7 @@ jobs:
           - { target: x86_64-unknown-linux-musl, musl: true }
     runs-on: [self-hosted, linux, x64, ransible]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "${{ matrix.target }}" }
       - uses: Swatinem/rust-cache@v2
