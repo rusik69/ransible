@@ -12,6 +12,7 @@ Usage: tests/tools/keyaudit.py            # full audit, exit 1 on unwhitelisted 
        tests/tools/keyaudit.py stat copy  # audit only the named modules
 """
 import os
+import shutil
 import subprocess
 import sys
 
@@ -23,6 +24,25 @@ BASELINE = os.path.join(ROOT, 'tests/tools/keyaudit.baseline')
 # Keys the executor/callback layer adds or strips regardless of module; they are
 # not module return keys and are never compared.
 NOISE = {'ansible_facts', 'warnings', 'invocation', 'ansible_parsed', 'deprecations'}
+
+# Paths created by stateful cases in keyaudit.cases. Both engines must see the
+# same initial state (otherwise the engine that runs second sees an existing
+# destination and reports different return keys).
+STATE_PATHS = (
+    '/tmp/ransible-keyaudit',
+    '/tmp/ransible-keyaudit-copy',
+    '/tmp/ransible-keyaudit-line',
+    '/tmp/ransible-keyaudit-block',
+    '/tmp/ransible-keyaudit-crypttab',
+)
+
+
+def reset_state():
+    for path in STATE_PATHS:
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        elif os.path.lexists(path):
+            os.unlink(path)
 
 
 def load_cases():
@@ -103,7 +123,9 @@ def main():
         with open(tmp, 'w') as f:
             f.write(play(module, args))
         try:
+            reset_state()
             a = keys_from(run('ansible', tmp))
+            reset_state()
             r = keys_from(run('ransible', tmp))
         except subprocess.TimeoutExpired:
             findings.append((module, 'TIMEOUT', '-'))

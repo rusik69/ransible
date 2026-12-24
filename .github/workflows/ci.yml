@@ -70,9 +70,8 @@ jobs:
           export PATH="$PIPX_BIN_DIR:$PATH"
           pipx install ansible-core==2.22.1
           pipx inject ansible-core jmespath
-          rm -rf "$RUNNER_TEMP/collections"
-          ansible-galaxy collection install -p "$RUNNER_TEMP/collections" community.general ansible.posix
-          echo "ANSIBLE_COLLECTIONS_PATH=$RUNNER_TEMP/collections" >> "$GITHUB_ENV"
+          ansible-galaxy collection install community.general ansible.posix
+          echo "ANSIBLE_COLLECTIONS_PATH=$HOME/.ansible/collections" >> "$GITHUB_ENV"
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
       - name: Local/native fact differential
         run: make local-facts-audit
