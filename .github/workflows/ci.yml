@@ -57,8 +57,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, ransible]
     timeout-minutes: 40
     env:
-      PIPX_HOME: ${{ runner.temp }}/pipx-macos-audit
-      PIPX_BIN_DIR: ${{ runner.temp }}/pipx-macos-audit/bin
+      PIPX_HOME: ${{ github.workspace }}/.pipx-macos-audit
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx-macos-audit/bin
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -150,8 +150,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, ransible]
     timeout-minutes: 20
     env:
-      PIPX_HOME: ${{ runner.temp }}/pipx-probe-drift
-      PIPX_BIN_DIR: ${{ runner.temp }}/pipx-probe-drift/bin
+      PIPX_HOME: ${{ github.workspace }}/.pipx-probe-drift
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx-probe-drift/bin
     steps:
       - uses: actions/checkout@v7
       - name: Install ansible and collections
@@ -180,8 +180,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, ransible]
     timeout-minutes: 20
     env:
-      PIPX_HOME: ${{ runner.temp }}/pipx-probe-drift-latest
-      PIPX_BIN_DIR: ${{ runner.temp }}/pipx-probe-drift-latest/bin
+      PIPX_HOME: ${{ github.workspace }}/.pipx-probe-drift-latest
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx-probe-drift-latest/bin
     steps:
       - uses: actions/checkout@v7
       - name: Install ansible and collections
@@ -319,8 +319,8 @@ jobs:
     timeout-minutes: 90
     needs: [lint, test-linux, macos-audit]
     env:
-      PIPX_HOME: ${{ runner.temp }}/pipx-e2e
-      PIPX_BIN_DIR: ${{ runner.temp }}/pipx-e2e/bin
+      PIPX_HOME: ${{ github.workspace }}/.pipx-e2e
+      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx-e2e/bin
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
