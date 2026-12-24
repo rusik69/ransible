@@ -31,7 +31,17 @@ sec env; awk 'BEGIN { for (k in ENVIRON) { v = ENVIRON[k]; gsub(/\\/, "\\\\\\\\"
 sec fips; cat /proc/sys/crypto/fips_enabled 2>/dev/null
 sec hostnqn; cat /etc/nvme/hostnqn 2>/dev/null
 sec iqn; grep -h '^InitiatorName=' /etc/iscsi/initiatorname.iscsi 2>/dev/null
-sec chroot; if [ "$(stat -c %d:%i / 2>/dev/null)" = "$(stat -c %d:%i /proc/1/root/. 2>/dev/null)" ]; then echo false; else echo true; fi
+sec chroot
+if [ -n "${debian_chroot:-}" ]; then echo true; else
+  a=$(stat -c %d:%i / 2>/dev/null); b=$(stat -c %d:%i /proc/1/root/. 2>/dev/null)
+  if [ -n "$b" ]; then [ "$a" != "$b" ] && echo true || echo false
+  else
+    ino=$(stat -c %i / 2>/dev/null); rootino=2
+    fst=$(stat -f -c %T / 2>/dev/null)
+    case "$fst" in btrfs*) rootino=256;; xfs*) rootino=128;; esac
+    [ -n "$ino" ] && [ "$ino" != "$rootino" ] && echo true || echo false
+  fi
+fi
 sec apparmor; [ -d /sys/kernel/security/apparmor ] && echo enabled || echo disabled
 sec selinux
 libok=0
@@ -52,7 +62,7 @@ if [ "$libok" = 1 ]; then
   fi
 fi
 sec date; date '+%Y|%m|%d|%H|%M|%S|%s|%Z|%z|%A|%u|%V|%j|%y'; date -u '+%Y%m%dT%H%M%SZ|%Y-%m-%dT%H:%M:%SZ'
-sec capsh; command -v capsh >/dev/null 2>&1 && capsh --print 2>/dev/null
+sec capsh; cap=$(command -v capsh 2>/dev/null); [ -n "$cap" ] || for p in /sbin/capsh /usr/sbin/capsh; do [ -x "$p" ] && { cap=$p; break; }; done; [ -n "$cap" ] && "$cap" --print 2>/dev/null
 sec virt; systemd-detect-virt 2>/dev/null; systemd-detect-virt --container 2>/dev/null; systemd-detect-virt --vm 2>/dev/null; [ -f /.dockerenv ] && echo dockerenv; [ -f /run/.containerenv ] && echo containerenv; grep -qa 'container=' /proc/1/environ 2>/dev/null && tr '\0' '\n' </proc/1/environ | sed -n 's/^container=//p'
 sec bsdvirt; for k in kern.vm_guest hw.hv_vendor security.jail.jailed hw.model; do printf '%s=%s\n' "$k" "$(sysctl -n "$k" 2>/dev/null)"; done; kldstat -q -m vmm 2>/dev/null && echo vmm=1
 sec pkgmgr; for m in apt-get dnf yum zypper apk pacman brew pkg pkgng; do if command -v $m >/dev/null 2>&1; then if [ "$m" = dnf ] && [ "$(readlink -f /usr/bin/dnf 2>/dev/null)" = /usr/bin/dnf5 ]; then echo dnf5; else echo $m; fi; break; fi; done
@@ -1180,12 +1190,7 @@ pub(super) fn setup(a: &Args, ctx: &Ctx) -> Result<Res> {
                     } else {
                         enforced = "True";
                         if let Some((_, rhs)) = l.split_once('=') {
-                            caps = rhs
-                                .split(',')
-                                .map(|x| x.trim())
-                                .filter(|x| !x.is_empty())
-                                .map(Value::from)
-                                .collect();
+                            caps = rhs.split(',').map(|x| x.trim()).map(Value::from).collect();
                         }
                     }
                 }
