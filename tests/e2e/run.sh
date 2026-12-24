@@ -23,12 +23,28 @@ fi
 
 reset() {
   for i in $(seq 1 $N); do
-    podman rm -f "rt$i" >/dev/null 2>&1
-    podman run -d --systemd=always --name "rt$i" -p "$((BASEPORT+i)):22" $IMAGE >/dev/null
+    podman rm -f "rt$i" >/dev/null 2>&1 || true
+    for _ in $(seq 1 60); do
+      podman run -d --systemd=always --name "rt$i" -p "$((BASEPORT+i)):22" $IMAGE >/dev/null 2>&1 && break
+      podman rm -f "rt$i" >/dev/null 2>&1 || true
+      sleep 1
+    done
     # A cached image may have been built with an older .work/key; install the current one.
-    podman exec -i -u deploy "rt$i" sh -c 'umask 077; mkdir -p "$HOME/.ssh"; cat > "$HOME/.ssh/authorized_keys"' < "$WORK/key.pub" 2>/dev/null || true
+    for _ in $(seq 1 30); do
+      podman exec -i -u deploy "rt$i" sh -c 'umask 077; mkdir -p "$HOME/.ssh"; cat > "$HOME/.ssh/authorized_keys"' < "$WORK/key.pub" 2>/dev/null && break
+      sleep 0.2
+    done
   done
-  for i in $(seq 1 $N); do for _ in $(seq 1 90); do ssh -q -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$WORK/key" -p "$((BASEPORT+i))" deploy@127.0.0.1 true 2>/dev/null && break; sleep 1; done; done
+  for i in $(seq 1 $N); do
+    ready=0
+    for _ in $(seq 1 90); do
+      if ssh -q -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$WORK/key" -p "$((BASEPORT+i))" deploy@127.0.0.1 true 2>/dev/null; then
+        ready=1; break
+      fi
+      sleep 1
+    done
+    [ "$ready" = 1 ] || { echo "e2e container rt$i not reachable on port $((BASEPORT+i))" >&2; exit 2; }
+  done
 }
 inventory() {
   { echo "[app]"; for i in $(seq 1 $N); do echo "c$i ansible_host=127.0.0.1 ansible_port=$((BASEPORT+i))"; done
