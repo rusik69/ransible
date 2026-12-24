@@ -161,7 +161,8 @@ config (`udev_sync=0`, `udev_rules=0`, `obtain_device_list_from_udev=0`), used b
 `make lab-storage-audit`. `test-ubuntu2404-vm` is provisioned from the Ubuntu
 24.04 cloud qcow2 with cloud-init (`root` SSH key, static IP); `test-fedora43-vm`
 is provisioned from Fedora 43 Cloud Base qcow2 similarly and boots SELinux
-targeted/enforcing. Lab groups in `tests/proxmox/inventory.ini`: `linux`,
+targeted/enforcing. Both cloud VMs use 1024 MB RAM. Lab groups in
+`tests/proxmox/inventory.ini`: `linux`,
 `freebsd`, `windows`, `storage`, `gentoo`, `snap`, `selinux`.
 
 Templates on `local` (`pveam available --section system`): Debian 12/13,
@@ -176,8 +177,8 @@ Ensure `sshd` + `python3` are installed/enabled per distro.
 
 | VMID | name | OS | IP | notes |
 |---|---|---|---|---|
-| 230 | `freebsd15` | FreeBSD 15.0-RELEASE-p14 | 192.168.178.231 | BIOS, virtio-scsi 8G qcow2 on `hdd`, 2048 MB; `root` SSH key auth; `python3` at `/usr/local/bin/python3`; virtio-balloon built into GENERIC + `qemu-guest-agent` installed/enabled; console on VGA |
-| 240 | `win2025` | Windows Server 2025 Standard Evaluation (Server Core) | 192.168.178.232 | machine `q35`, OVMF + Secure Boot keys (`efidisk0 ... pre-enrolled-keys=1`), vTPM 2.0, 2 cores / 4 GB, 32G SATA qcow2 on `hdd`, `e1000`; install ISO + `windows-unattend.iso`; Administrator SSH key access + OpenSSH Server configured on first logon; virtio-win Balloon/vioserial drivers + QEMU guest agent; balloon 2048 |
+| 230 | `freebsd15` | FreeBSD 15.0-RELEASE-p14 | 192.168.178.231 | BIOS, virtio-scsi 8G qcow2 on `hdd`, 512 MB (balloon min 256 MB); `root` SSH key auth; `python3` at `/usr/local/bin/python3`; virtio-balloon built into GENERIC + `qemu-guest-agent` installed/enabled; console on VGA |
+| 240 | `win2025` | Windows Server 2025 Standard Evaluation (Server Core) | 192.168.178.232 | machine `q35`, OVMF + Secure Boot keys (`efidisk0 ... pre-enrolled-keys=1`), vTPM 2.0, 2 cores / 2 GB, 32G SATA qcow2 on `hdd`, `e1000`; install ISO + `windows-unattend.iso`; Administrator SSH key access + OpenSSH Server configured on first logon; virtio-win Balloon/vioserial drivers + QEMU guest agent; balloon min 1024 MB |
 
 - FreeBSD 15 uses `nuageinit`, which only reads **network-config v2**; Proxmox's
   generated v1 config is silently ignored. The VM therefore boots a custom
