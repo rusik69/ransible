@@ -4,6 +4,25 @@ Status is *measured*: `make e2e` runs each case with real `ansible-playbook` and
 against fresh systemd containers (podman) and compares changed/failed/unreachable counts,
 remote state and idempotence (second run = 0 changes).
 
+## Release v0.7.1 (2026-12-24)
+
+- **Facts parity hardening**: `setup` preserves multiline environment values
+  (such as `SUDO_COMMAND`), reports `ansible_is_chroot` when `/proc/1/root`
+  cannot be read, and parses empty `capsh --print` capability lists like
+  Ansible. `local-facts-audit` matches all 104 keys on the self-hosted runner.
+- **All CI self-hosted**: every `ci.yml` and `release.yml` job runs on the
+  Proxmox `ci-runner`; cross-target type checks use `make check-targets`,
+  macOS compatibility audits run locally with fake tools, and each job isolates
+  its pipx environment and collections.
+- **Rootless e2e reliability**: the `e2e` job installs the required collections
+  and `jmespath`/`ansible.windows`, injects SSH keys into cached images,
+  retries container startup while stale rootless ports release, and requires
+  SSH readiness before tests.
+- **Audit harness fixes**: probe fixtures install their optional Python
+  libraries and pin `umask 022`; `keyaudit` resets case-owned paths between
+  engines; timezone `diff` matches Ansible. Full 25-case e2e and all 13 CI
+  jobs pass.
+
 ## Release v0.7.0 (2026-12-22)
 
 - **Release pipeline**: `.github/workflows/release.yml` runs only on the self-hosted
