@@ -64,7 +64,8 @@ remote state and idempotence (second run = 0 changes).
 - **Server/UI**: login, logout and password-change activity-stream audit entries;
   Playwright browser e2e (`tests/ui/e2e.mjs`, `make ui-e2e`) verified job event
   drill-down and workflow visual editor save; wired into CI `ui-smoke` job,
-  alongside macOS fact/homebrew/launchd audits in `test-macos`.
+  alongside macOS fact/homebrew/launchd audits in `macos-audit` (self-hosted
+  Linux local/fake-tool audits).
 - **Performance**: bounded parallel fact gathering measured on 11 lab hosts
   (forks 1/4/8 = 28.52/8.20/6.90 s, 4.13x speedup; `make lab-parallel-bench`);
   release benchmark 1/50/500 hosts tasks50 = 98 ms / 2.54 s / 43.48 s.

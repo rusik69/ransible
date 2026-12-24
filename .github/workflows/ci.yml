@@ -46,29 +46,35 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
       - run: cargo test --locked --all-targets
-  test-macos:
+  macos-audit:
     if: >-
       github.repository == 'rusik69/ransible' &&
       github.actor == 'rusik69' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' &&
         github.event.head_commit.author.username == 'rusik69'))
-    runs-on: macos-latest
+    name: macOS compatibility audits
+    runs-on: [self-hosted, linux, x64, ransible]
     timeout-minutes: 40
+    env:
+      PIPX_HOME: ${{ runner.temp }}/pipx-macos-audit
+      PIPX_BIN_DIR: ${{ runner.temp }}/pipx-macos-audit/bin
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
-      - run: cargo test --locked --all-targets
-      - name: Install ansible for macOS differential audits
+      - name: Install ansible and collections
         run: |
-          python3 -m venv "$RUNNER_TEMP/ansible-venv"
-          "$RUNNER_TEMP/ansible-venv/bin/pip" install -q ansible-core==2.22.1 jmespath
-          echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/ansible-venv/bin/ansible-galaxy" collection install -p "$RUNNER_TEMP/collections" community.general ansible.posix
+          rm -rf "$PIPX_HOME"
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          pipx install ansible-core==2.22.1
+          pipx inject ansible-core jmespath
+          rm -rf "$RUNNER_TEMP/collections"
+          ansible-galaxy collection install -p "$RUNNER_TEMP/collections" community.general ansible.posix
           echo "ANSIBLE_COLLECTIONS_PATH=$RUNNER_TEMP/collections" >> "$GITHUB_ENV"
-      - name: macOS/native fact differential
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
+      - name: Local/native fact differential
         run: make local-facts-audit
       - name: Homebrew services differential
         run: make homebrew-services-audit
@@ -98,7 +104,7 @@ jobs:
       - run: make ui-e2e
   cross-check:
     # Type-check every release target (CLI-only, no linker needed) on the
-    # self-hosted Linux runner; native macOS tests stay in test-macos.
+    # self-hosted Linux runner; macOS compatibility audits run in macos-audit.
     if: >-
       github.repository == 'rusik69/ransible' &&
       github.actor == 'rusik69' &&
@@ -133,7 +139,8 @@ jobs:
   probe-drift:
     # Previous-version drift monitor: frozen probe fixtures (ansible-core 2.22.1, frozen on macOS)
     # vs ansible-core 2.21.1 on Linux. Informational until per-version expectations exist
-    # (see COMPATIBILITY.md): ansible-core builds differ in result keys and defaults.
+    # (see COMPATIBILITY.md): ansible-core builds differ in result keys and defaults, so report
+    # drift as a warning instead of failing the workflow.
     if: >-
       github.repository == 'rusik69/ransible' &&
       github.actor == 'rusik69' &&
@@ -141,22 +148,26 @@ jobs:
        (github.event_name == 'push' &&
         github.event.head_commit.author.username == 'rusik69'))
     runs-on: [self-hosted, linux, x64, ransible]
-    continue-on-error: true
     timeout-minutes: 20
     env:
-      PIPX_HOME: ${{ github.workspace }}/.pipx
-      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
+      PIPX_HOME: ${{ runner.temp }}/pipx-probe-drift
+      PIPX_BIN_DIR: ${{ runner.temp }}/pipx-probe-drift/bin
     steps:
       - uses: actions/checkout@v7
       - name: Install ansible and collections
         run: |
+          rm -rf "$PIPX_HOME"
           export PATH="$PIPX_BIN_DIR:$PATH"
           pipx install ansible-core==2.21.1
           pipx inject ansible-core jmespath netaddr pexpect jsonschema hashids prettytable petname
           ansible-galaxy collection install community.general ansible.posix ansible.utils
           ansible --version | head -2
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
-      - run: tests/tools/probe_drift.py
+      - name: Run previous-version probe drift (informational)
+        run: |
+          if ! tests/tools/probe_drift.py; then
+            echo "::warning title=Previous ansible-core probe drift::ansible-core 2.21.1 differs from frozen 2.22.1 expectations; see COMPATIBILITY.md"
+          fi
   probe-drift-latest:
     # Parity monitor: the newest compatible ansible-core from PyPI vs the frozen expectations.
     # Should be fully green; a failure means a new ansible-core release changed behaviour.
@@ -167,15 +178,15 @@ jobs:
        (github.event_name == 'push' &&
         github.event.head_commit.author.username == 'rusik69'))
     runs-on: [self-hosted, linux, x64, ransible]
-    continue-on-error: true
     timeout-minutes: 20
     env:
-      PIPX_HOME: ${{ github.workspace }}/.pipx
-      PIPX_BIN_DIR: ${{ github.workspace }}/.pipx/bin
+      PIPX_HOME: ${{ runner.temp }}/pipx-probe-drift-latest
+      PIPX_BIN_DIR: ${{ runner.temp }}/pipx-probe-drift-latest/bin
     steps:
       - uses: actions/checkout@v7
       - name: Install ansible and collections
         run: |
+          rm -rf "$PIPX_HOME"
           export PATH="$PIPX_BIN_DIR:$PATH"
           pipx install ansible-core
           pipx inject ansible-core jmespath netaddr pexpect jsonschema hashids prettytable petname
@@ -296,28 +307,33 @@ jobs:
       - run: cargo build
       - run: python3 tests/tools/keyaudit.py
   e2e:
-    # Differential tests against real ansible-playbook using podman containers.
-    # Kept on GitHub-hosted Ubuntu: rootless podman/newuidmap cannot map user
-    # namespaces inside the unprivileged LXC runner.
+    # Differential tests against real ansible-playbook using rootless podman
+    # containers on the self-hosted Proxmox runner.
     if: >-
       github.repository == 'rusik69/ransible' &&
       github.actor == 'rusik69' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event_name == 'push' &&
         github.event.head_commit.author.username == 'rusik69'))
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, ransible]
     timeout-minutes: 90
-    needs: [lint, test-linux, test-macos]
+    needs: [lint, test-linux, macos-audit]
+    env:
+      PIPX_HOME: ${{ runner.temp }}/pipx-e2e
+      PIPX_BIN_DIR: ${{ runner.temp }}/pipx-e2e/bin
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Install ansible and podman
+      - name: Install ansible and collections
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq podman openssh-client rsync
-          pipx install ansible-core
-          pipx inject ansible-core jmespath
+          rm -rf "$PIPX_HOME"
+          export PATH="$PIPX_BIN_DIR:$PATH"
+          pipx install ansible-core==2.22.1
+          pipx inject ansible-core jmespath netaddr pexpect jsonschema hashids prettytable petname
           ansible-galaxy collection install community.general ansible.posix community.postgresql ansible.windows
+          ansible --version | head -2
+          echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
+      - run: cargo build --locked
       - name: Run e2e (core cases)
         run: tests/e2e/run.sh app git-pip nginx security-ntp apache redis postgresql users apt-mod systemd-mod uri-mod modules2 archive-mod stat-mod legacy-mod facts-keys pkg-misc accounts-cron systemd-results net-facts nodejs g-pip g-ruby

@@ -100,18 +100,32 @@ Primary development and all OS-matrix testing happen in the Proxmox lab at
   `ci-runner` (jobs run as `ghrunner` and have no `sudo`):
   `su - ghrunner -c 'cd <repo>/tests/ui && npm install && npx playwright install chromium'`
   and, once as root, `cd <repo>/tests/ui && npx playwright install-deps chromium`.
-  The probe-drift jobs install `ansible.utils`, `netaddr` and `pexpect`
-  themselves via `ansible-galaxy`/`pipx inject`.
+  The probe-drift jobs install `ansible.utils`, `netaddr`, `pexpect`,
+  `jsonschema`, `hashids`, `prettytable` and `petname` themselves via
+  `ansible-galaxy`/`pipx inject`, each in its own `${{ runner.temp }}/pipx-*`
+  home so a previous `ansible-core` install cannot be reused.
+- `ci-runner` runs all CI jobs, including rootless-podman `e2e` and the
+  macOS compatibility audits (`macos-audit`: local fact diffs plus fake-tool
+  Homebrew/launchd audits). For rootless podman the LXC needs an extended id
+  map (`lxc.idmap: u/g 0 100000 131072`, host `/etc/subuid`/`/etc/subgid`
+  `root:100000:131072`), `/dev/net/tun` passed through
+  (`lxc.cgroup2.devices.allow: c 10:200 rwm` +
+  `lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file 0 0`), and
+  `/etc/subuid`/`/etc/subgid` in the container set to
+  `ghrunner:65000:65536` (must map gid 65534 for apt). After changing a subid
+  map, clear `ghrunner`'s stale rootless storage/cache once
+  (`rm -rf ~ghrunner/.local/share/containers ~ghrunner/.config/containers`).
 - `.github/workflows/release.yml` also runs only this runner; never add GitHub-hosted
   runners (`ubuntu-latest`, `macos-*`, `windows-*`) to the release workflow.
-- `.github/workflows/ci.yml` runs Linux jobs and cross-target `make check-targets`
-  on this runner; every job has an
+- `.github/workflows/ci.yml` runs all jobs (including `e2e`, `macos-audit` and
+  cross-target `make check-targets`) on this runner; every job has an
   owner guard (`github.repository == 'rusik69/ransible'` and
   `github.actor == 'rusik69'`, plus push `head_commit.author.username ==
   'rusik69'` or `workflow_dispatch`). CI has no `pull_request` trigger so fork
   PRs never reach the runner; the repo's fork-PR workflow approval policy is
-  `all_external_contributors`. `e2e` stays on GitHub-hosted Ubuntu because
-  rootless podman cannot map user namespaces inside the unprivileged LXC.
+  `all_external_contributors`. `macos-audit` uses the Linux fake-tool audits
+  because no macOS host is available in the Proxmox lab; real macOS behavior
+  remains covered by manual/local runs.
 
 ### Linux OS targets — LXC containers (use these, not laptop podman)
 
