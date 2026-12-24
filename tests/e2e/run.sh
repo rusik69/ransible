@@ -17,7 +17,7 @@ podman info >/dev/null 2>&1 || podman machine start >/dev/null 2>&1
 
 [ -f "$WORK/key" ] || ssh-keygen -q -t ed25519 -N "" -f "$WORK/key"
 if ! podman image exists $IMAGE; then
-  cp "$HERE/$DOCKERFILE" "$WORK/$DOCKERFILE"; cp "$WORK/key.pub" "$WORK/key.pub.ctx" 2>/dev/null
+  cp "$HERE/$DOCKERFILE" "$WORK/$DOCKERFILE"
   (cd "$WORK" && podman build -q -t $IMAGE -f "$DOCKERFILE" . >/dev/null) || exit 2
 fi
 
@@ -25,6 +25,8 @@ reset() {
   for i in $(seq 1 $N); do
     podman rm -f "rt$i" >/dev/null 2>&1
     podman run -d --systemd=always --name "rt$i" -p "$((BASEPORT+i)):22" $IMAGE >/dev/null
+    # A cached image may have been built with an older .work/key; install the current one.
+    podman exec -i -u deploy "rt$i" sh -c 'umask 077; mkdir -p "$HOME/.ssh"; cat > "$HOME/.ssh/authorized_keys"' < "$WORK/key.pub" 2>/dev/null || true
   done
   for i in $(seq 1 $N); do for _ in $(seq 1 90); do ssh -q -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i "$WORK/key" -p "$((BASEPORT+i))" deploy@127.0.0.1 true 2>/dev/null && break; sleep 1; done; done
 }

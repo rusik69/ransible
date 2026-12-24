@@ -102,8 +102,11 @@ Primary development and all OS-matrix testing happen in the Proxmox lab at
   and, once as root, `cd <repo>/tests/ui && npx playwright install-deps chromium`.
   The probe-drift jobs install `ansible.utils`, `netaddr`, `pexpect`,
   `jsonschema`, `hashids`, `prettytable` and `petname` themselves via
-  `ansible-galaxy`/`pipx inject`, each in its own `${{ runner.temp }}/pipx-*`
-  home so a previous `ansible-core` install cannot be reused.
+  `ansible-galaxy`/`pipx inject`, each in its own
+  `${{ github.workspace }}/.pipx-*` home so a previous `ansible-core` install
+  cannot be reused. The `expect` probe also needs `pexpect` in the target
+  system Python (`ghrunner` user site); probe jobs install it with
+  `python3 -m pip install --user --break-system-packages pexpect`.
 - `ci-runner` runs all CI jobs, including rootless-podman `e2e` and the
   macOS compatibility audits (`macos-audit`: local fact diffs plus fake-tool
   Homebrew/launchd audits). For rootless podman the LXC needs an extended id
