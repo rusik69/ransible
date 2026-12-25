@@ -1,0 +1,96 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d: /tmp/ransible-probe/xmledge
+    f: /tmp/ransible-probe/xmledge/sample.xml
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy:
+        dest: "{{ f }}"
+        content: |
+          <business>
+            <beers>
+              <beer>1</beer>
+              <beer>2</beer>
+            </beers>
+            <item>alpha</item>
+          </business>
+    - community.general.xml: {path: "{{ f }}", xpath: /business/beers/beer, state: absent}
+      register: r1
+    - debug: msg="{{ r1.changed }}|{{ lookup('file', f) }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/item, set_children: []}
+      register: r2
+    - debug: msg="{{ r2.changed }}|{{ lookup('file', f) }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/missing, value: "x", create_if_missing: false}
+      register: r3
+    - debug: msg="{{ r3.changed }}|{{ r3.actions.xpath }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business, add_children: ["<extra a='1'>E</extra>"], input_type: xml}
+      register: r4
+    - debug: msg="{{ r4.changed }}|{{ lookup('file', f) }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/extra, attribute: a, value: "2", backup: true}
+      register: r5
+    - debug: msg="{{ r5.changed }}|{{ r5.backup_file is defined }}|{{ lookup('file', r5.backup_file) | hash('sha1') }}|{{ lookup('file', f) }}"
+    - community.general.xml:
+        path: "{{ f }}"
+        pretty_print: true
+      register: r6
+    - debug: msg="{{ r6.changed }}|{{ lookup('file', f) }}"
+    - community.general.xml:
+        path: "{{ f }}"
+        pretty_print: true
+      register: r7
+    - debug: msg="{{ r7.changed }}|{{ lookup('file', f) }}"
+    - community.general.xml:
+        xmlstring: "<root>\n  <a>1</a>\n</root>\n"
+        pretty_print: true
+      register: r8
+    - debug: msg="{{ r8.changed }}|{{ r8.xmlstring }}"
+    - name: namespaced document preserving declarations
+      community.general.xml:
+        xmlstring: |
+          <foo xmlns="http://x.test" xmlns:attr="http://z.test">
+            <bar>
+              <baz xmlns="http://y.test" attr:my_namespaced_attribute="true" />
+            </bar>
+          </foo>
+        namespaces: {x: "http://x.test", y: "http://y.test", attr: "http://z.test"}
+        xpath: /x:foo/x:bar/y:baz
+        attribute: attr:my_namespaced_attribute
+        value: "false"
+      register: r9
+    - debug: msg="{{ r9.changed }}|{{ r9.xmlstring }}"
+    - community.general.xml:
+        xmlstring: "<x:r xmlns:x='urn:x'><x:a>1</x:a></x:r>"
+        namespaces: {x: "urn:x"}
+        xpath: /x:r/x:a
+        print_match: true
+      register: r10
+    - debug: msg="{{ r10.matches | to_json }}|{{ r10.msg }}"
+    - community.general.xml:
+        xmlstring: "<x:r xmlns:x='urn:x'><x:a x:v='1'>1</x:a></x:r>"
+        namespaces: {x: "urn:x"}
+        xpath: /x:r/x:a
+        content: attribute
+      register: r11
+    - debug: msg="{{ r11.matches | to_json }}"
+    - block:
+        - community.general.xml:
+            xmlstring: "<r><a>1</a></r>"
+            xpath: /r/a
+            value: true
+          register: rbad
+      rescue:
+        - debug: msg="failed|{{ rbad.msg }}"
+    - community.general.xml:
+        xmlstring: "<r/>"
+        xpath: /r/a[@x='1']
+        value: "v"
+      register: r12
+    - debug: msg="{{ r12.changed }}|{{ r12.xmlstring }}"
+    - community.general.xml:
+        xmlstring: "<r><a x='1'/><a x='2'/></r>"
+        xpath: "/r/a[@x='2']"
+        state: absent
+      register: r13
+    - debug: msg="{{ r13.changed }}|{{ r13.xmlstring }}"

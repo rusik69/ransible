@@ -874,9 +874,8 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         | "assemble" | "archive" | "npm" | "gem" | "debconf" | "ufw" | "yum_repository"
         | "alternatives" | "mount" | "snap" | "firewalld" | "rpm_key" | "modprobe" | "selinux"
         | "git_config" | "lineinfile_multi" | "crypttab" | "pids" | "usb_facts" | "rhel_facts"
-        | "launchd" | "sysupgrade" | "opkg" | "slackpkg" | "xbps" | "zfs" | "zpool" | "portage" => {
-            crate::modules_extra::run(module, a, ctx)
-        }
+        | "launchd" | "sysupgrade" | "opkg" | "slackpkg" | "xbps" | "zfs" | "zpool" | "portage"
+        | "xml" | "k8s" | "k8s_info" | "k8s_scale" => crate::modules_extra::run(module, a, ctx),
         "async_status" => async_status(a, ctx),
         "mysql_db" => crate::mysql::mysql_db(a, ctx),
         "mysql_user" => crate::mysql::mysql_user(a, ctx),

@@ -1,0 +1,112 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: create configmap
+      kubernetes.core.k8s:
+        kind: ConfigMap
+        name: cm1
+        namespace: test
+        resource_definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: cm1, namespace: test, labels: {app: web}}
+          data: {a: "1"}
+      register: r1
+    - debug: msg="{{ r1.changed }}|{{ r1.method }}|{{ r1.result.data.a }}|{{ r1.result.metadata.resourceVersion }}|{{ r1.result.metadata.name }}"
+    - name: idempotent configmap
+      kubernetes.core.k8s:
+        resource_definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: cm1, namespace: test, labels: {app: web}}
+          data: {a: "1"}
+      register: r2
+    - debug: msg="{{ r2.changed }}|{{ r2.method }}|{{ r2.result.data.a }}|{{ r2.result.metadata.resourceVersion }}"
+    - name: update configmap
+      kubernetes.core.k8s:
+        kind: ConfigMap
+        name: cm1
+        namespace: test
+        resource_definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata: {name: cm1, namespace: test, labels: {app: web}}
+          data: {a: "2"}
+      register: r3
+    - debug: msg="{{ r3.changed }}|{{ r3.method }}|{{ r3.result.data.a }}|{{ r3.result.metadata.resourceVersion }}"
+    - name: read configmap
+      kubernetes.core.k8s_info:
+        kind: ConfigMap
+        name: cm1
+        namespace: test
+      register: r4
+    - debug: msg="{{ r4.changed }}|{{ r4.api_found }}|{{ r4.resources | length }}|{{ r4.resources[0].data.a }}"
+    - name: read list by label
+      kubernetes.core.k8s_info:
+        kind: ConfigMap
+        namespace: test
+        label_selectors: ["app=web"]
+      register: r5
+    - debug: msg="{{ r5.changed }}|{{ r5.api_found }}|{{ r5.resources | length }}|{{ r5.resources[0].metadata.name }}"
+    - name: missing api
+      kubernetes.core.k8s_info:
+        kind: BadKind
+        api_version: example.com/v1
+      register: r6
+    - debug: msg="{{ r6.changed }}|{{ r6.api_found }}|{{ r6.resources | length }}|{{ r6.msg }}"
+    - name: delete configmap
+      kubernetes.core.k8s:
+        kind: ConfigMap
+        name: cm1
+        namespace: test
+        state: absent
+      register: r7
+    - debug: msg="{{ r7.changed }}|{{ r7.method }}|{{ r7.result.status | default('-') }}"
+    - name: delete absent configmap
+      kubernetes.core.k8s:
+        kind: ConfigMap
+        name: cm1
+        namespace: test
+        state: absent
+      register: r8
+    - debug: msg="{{ r8.changed }}|{{ r8.method }}|{{ r8.result | length }}"
+    - name: create deployment
+      kubernetes.core.k8s:
+        kind: Deployment
+        name: web
+        namespace: test
+        resource_definition:
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: web, namespace: test}
+          spec: {replicas: 1, selector: {matchLabels: {app: web}}, template: {metadata: {labels: {app: web}}, spec: {containers: [{name: web, image: nginx}]}}}
+      register: r9
+    - debug: msg="{{ r9.changed }}|{{ r9.method }}|{{ r9.result.spec.replicas }}"
+    - name: scale deployment
+      kubernetes.core.k8s_scale:
+        api_version: apps/v1
+        kind: Deployment
+        name: web
+        namespace: test
+        replicas: 3
+      register: r10
+    - debug: msg="{{ r10.changed }}|{{ r10.result.spec.replicas }}|{{ r10.result.status.readyReplicas }}"
+    - name: scale idempotent
+      kubernetes.core.k8s_scale:
+        api_version: apps/v1
+        kind: Deployment
+        name: web
+        namespace: test
+        replicas: 3
+      register: r11
+    - debug: msg="{{ r11.changed }}|{{ r11.result.spec.replicas }}"
+    - name: scale wrong current
+      kubernetes.core.k8s_scale:
+        api_version: apps/v1
+        kind: Deployment
+        name: web
+        namespace: test
+        current_replicas: 1
+        replicas: 5
+      register: r12
+    - debug: msg="{{ r12.changed }}|{{ r12.msg }}"

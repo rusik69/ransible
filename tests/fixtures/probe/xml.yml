@@ -1,0 +1,126 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d: /tmp/ransible-probe/xml
+    f: /tmp/ransible-probe/xml/sample.xml
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+    - file: {path: "{{ d }}", state: directory}
+    - copy:
+        dest: "{{ f }}"
+        content: |
+          <?xml version='1.0' encoding='UTF-8'?>
+          <business type="bar">
+            <name>Tasty Beverage Co.</name>
+            <beers>
+              <beer>Rochefort 10</beer>
+              <beer>St. Bernardus Abbot 12</beer>
+            </beers>
+            <rating subjective="true">10</rating>
+          </business>
+    - community.general.xml: {path: "{{ f }}", xpath: /business/rating, value: "11"}
+      register: r1
+    - debug: msg="{{ r1.changed }}|{{ r1.actions.xpath }}|{{ r1.actions.state }}|{{ r1.msg | default('-') }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/rating, value: "11"}
+      register: r2
+    - debug: msg="{{ r2.changed }}|{{ r2.actions.xpath }}|{{ r2.msg | default('-') }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/beers/beer, count: true}
+      register: r3
+    - debug: msg="{{ r3.changed }}|{{ r3.count }}|{{ r3.msg }}|{{ r3.actions.xpath }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/beers/beer, print_match: true}
+      register: r4
+    - debug: msg="{{ r4.changed }}|{{ r4.matches | to_json }}|{{ r4.msg }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/beers/beer, content: text}
+      register: r5
+    - debug: msg="{{ r5.changed }}|{{ r5.count }}|{{ r5.msg }}|{{ r5.matches | to_json }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/rating, content: attribute}
+      register: r6
+    - debug: msg="{{ r6.changed }}|{{ r6.count }}|{{ r6.msg }}|{{ r6.matches | to_json }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/rating/@subjective, state: absent}
+      register: r7
+    - debug: msg="{{ r7.changed }}|{{ r7.actions.xpath }}|{{ r7.actions.state }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/rating, attribute: subjective, value: "false"}
+      register: r8
+    - debug: msg="{{ r8.changed }}|{{ r8.actions.xpath }}|{{ r8.actions.state }}"
+    - debug: msg="{{ lookup('file', f) }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/rating2, value: "9"}
+      register: r9
+    - debug: msg="{{ r9.changed }}|{{ r9.actions.xpath }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /business/rating2, state: absent}
+      register: r10
+    - debug: msg="{{ r10.changed }}|{{ r10.actions.xpath }}"
+    - community.general.xml:
+        xmlstring: "<root><a x='1'>one</a><a x='2'>two</a></root>"
+        xpath: /root/a
+        value: "three"
+      register: r11
+    - debug: msg="{{ r11.changed }}|{{ r11.xmlstring }}"
+    - community.general.xml:
+        xmlstring: "<root><a>1</a></root>"
+        pretty_print: true
+      register: r12
+    - debug: msg="{{ r12.changed }}|{{ r12.xmlstring }}"
+    - community.general.xml:
+        xmlstring: "<root><a>1</a></root>"
+        xpath: /root/b
+      register: r13
+    - debug: msg="{{ r13.changed }}|{{ r13.actions.xpath }}|{{ r13.xmlstring }}"
+    - name: add children with attributes, text and nested children
+      community.general.xml:
+        path: "{{ f }}"
+        xpath: /business
+        add_children:
+          - building:
+              name: Scumm bar
+              location: Monkey island
+              +value: unreal
+              _:
+                - floor: Pirate hall
+                - floor: Grog storage
+          - simple
+      register: r14
+    - debug: msg="{{ r14.changed }}|{{ lookup('file', f) }}"
+    - name: replace children of an element
+      community.general.xml:
+        path: "{{ f }}"
+        xpath: /business/beers
+        set_children:
+          - beer: A
+          - beer: B
+      register: r15
+    - debug: msg="{{ r15.changed }}|{{ lookup('file', f) }}"
+    - name: insert a child before the first match
+      community.general.xml:
+        path: "{{ f }}"
+        xpath: /business/beers/beer
+        insertbefore: true
+        add_children:
+          - zero: "0"
+      register: r16
+    - debug: msg="{{ r16.changed }}|{{ lookup('file', f) }}"
+    - name: insert a child after the last match
+      community.general.xml:
+        path: "{{ f }}"
+        xpath: /business/beers/beer
+        insertafter: true
+        add_children:
+          - nine: "9"
+      register: r17
+    - debug: msg="{{ r17.changed }}|{{ lookup('file', f) }}"
+    - name: namespaced attribute update
+      community.general.xml:
+        xmlstring: "<x:root xmlns:x='urn:x' xmlns:y='urn:y'><x:a y:attr='1'>t</x:a></x:root>"
+        namespaces: {x: "urn:x", y: "urn:y"}
+        xpath: /x:root/x:a
+        attribute: y:attr
+        value: "2"
+      register: r18
+    - debug: msg="{{ r18.changed }}|{{ r18.xmlstring }}"
+    - name: namespaced element count
+      community.general.xml:
+        xmlstring: "<x:root xmlns:x='urn:x'><x:a>1</x:a><x:a>2</x:a></x:root>"
+        namespaces: {x: "urn:x"}
+        xpath: /x:root/x:a
+        count: true
+      register: r19
+    - debug: msg="{{ r19.changed }}|{{ r19.count }}|{{ r19.msg }}"

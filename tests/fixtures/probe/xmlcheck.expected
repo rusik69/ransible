@@ -1,0 +1,106 @@
+/opt/ansible-venv/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/ansible-venv/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [community.general.xml] ***************************************************
+--- before
++++ after
+@@ -1,5 +1,5 @@
+ <?xml version='1.0' encoding='UTF-8'?>
+ <root>
+-  <a x="1">one</a>
++  <a x="1">changed</a>
+   <b>two</b>
+ </root>
+
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<root>\n  <a x=\"1\">one</a>\n  <b>two</b>\n</root>\n|<?xml version='1.0' encoding='UTF-8'?>\n<root>\n  <a x=\"1\">changed</a>\n  <b>two</b>\n</root>\n|<root>\n  <a x=\"1\">one</a>\n  <b>two</b>\n</root>"
+}
+
+TASK [community.general.xml] ***************************************************
+--- before
++++ after
+@@ -1,5 +1,4 @@
+ <?xml version='1.0' encoding='UTF-8'?>
+ <root>
+   <a x="1">one</a>
+-  <b>two</b>
+-</root>
++  </root>
+
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<root>\n  <a x=\"1\">one</a>\n  <b>two</b>\n</root>\n|<?xml version='1.0' encoding='UTF-8'?>\n<root>\n  <a x=\"1\">one</a>\n  </root>\n|<root>\n  <a x=\"1\">one</a>\n  <b>two</b>\n</root>"
+}
+
+TASK [community.general.xml] ***************************************************
+--- before
++++ after
+@@ -2,4 +2,4 @@
+ <root>
+   <a x="1">one</a>
+   <b>two</b>
+-</root>
++<c>3</c></root>
+
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<root>\n  <a x=\"1\">one</a>\n  <b>two</b>\n</root>\n|<?xml version='1.0' encoding='UTF-8'?>\n<root>\n  <a x=\"1\">one</a>\n  <b>two</b>\n<c>3</c></root>\n|<root>\n  <a x=\"1\">one</a>\n  <b>two</b>\n</root>"
+}
+
+TASK [community.general.xml] ***************************************************
+--- before
++++ after
+@@ -1,4 +1,4 @@
+ <?xml version='1.0' encoding='UTF-8'?>
+ <root>
+-  <a>1</a>
++  <a>2</a>
+ </root>
+
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<root><a>2</a></root>"
+}
+
+TASK [community.general.xml] ***************************************************
+--- before
++++ after
+@@ -1,5 +1,4 @@
+ <?xml version='1.0' encoding='UTF-8'?>
+-<root>
+-  <a x="1">one</a>
++<root>same<a x="1">one</a>
+   <b>two</b>
+ </root>
+
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|{'before': '<?xml version=\\'1.0\\' encoding=\\'UTF-8\\'?>\\n<root>\\n  <a x=\"1\">one</a>\\n  <b>two</b>\\n</root>\\n', 'after': '<?xml version=\\'1.0\\' encoding=\\'UTF-8\\'?>\\n<root>same<a x=\"1\">one</a>\\n  <b>two</b>\\n</root>\\n'}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=13   changed=8    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

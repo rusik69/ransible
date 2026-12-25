@@ -81,6 +81,23 @@ enum RData {
         iterations: u16,
         salt: String,
     },
+    Svcb {
+        priority: u16,
+        target: String,
+        params: Vec<(u16, Vec<u8>)>,
+    },
+    Uri {
+        priority: u16,
+        weight: u16,
+        target: Vec<u8>,
+    },
+    Cert {
+        cert_type: u16,
+        key_tag: u16,
+        algorithm: u8,
+        cert: String,
+    },
+    Eui(String),
     Other(Vec<u8>),
 }
 
@@ -147,6 +164,7 @@ fn qtype_num(s: &str) -> Option<u16> {
         "RP" => 17,
         "AAAA" => 28,
         "LOC" => 29,
+        "CERT" => 37,
         "SRV" => 33,
         "NAPTR" => 35,
         "DNAME" => 39,
@@ -158,6 +176,11 @@ fn qtype_num(s: &str) -> Option<u16> {
         "NSEC3PARAM" => 51,
         "TLSA" => 52,
         "SPF" => 99,
+        "SVCB" => 64,
+        "HTTPS" => 65,
+        "EUI48" => 108,
+        "EUI64" => 109,
+        "URI" => 256,
         "CAA" => 257,
         "ALL" | "ANY" => 255,
         _ => return None,
@@ -177,6 +200,7 @@ fn qtype_name(n: u16) -> String {
         17 => "RP".into(),
         28 => "AAAA".into(),
         29 => "LOC".into(),
+        37 => "CERT".into(),
         33 => "SRV".into(),
         35 => "NAPTR".into(),
         39 => "DNAME".into(),
@@ -187,7 +211,12 @@ fn qtype_name(n: u16) -> String {
         48 => "DNSKEY".into(),
         51 => "NSEC3PARAM".into(),
         52 => "TLSA".into(),
+        64 => "SVCB".into(),
+        65 => "HTTPS".into(),
         99 => "SPF".into(),
+        108 => "EUI48".into(),
+        109 => "EUI64".into(),
+        256 => "URI".into(),
         257 => "CAA".into(),
         255 => "ANY".into(),
         other => format!("TYPE{other}"),
@@ -539,6 +568,65 @@ fn parse_rdata(pkt: &[u8], start: usize, end: usize, rtype: u16) -> Result<RData
                 salt: hex(&s[5..5 + sl]),
             }
         }
+        64 | 65 => {
+            if s.len() < 3 {
+                return Err("truncated SVCB rdata".into());
+            }
+            let priority = be_u16(0)?;
+            let (target, mut pos) = name_at(2)?;
+            let mut params = Vec::new();
+            while pos < s.len() {
+                if pos + 4 > s.len() {
+                    return Err("truncated SVCB parameter".into());
+                }
+                let key = u16::from_be_bytes([s[pos], s[pos + 1]]);
+                let l = u16::from_be_bytes([s[pos + 2], s[pos + 3]]) as usize;
+                pos += 4;
+                if pos + l > s.len() {
+                    return Err("truncated SVCB parameter value".into());
+                }
+                params.push((key, s[pos..pos + l].to_vec()));
+                pos += l;
+            }
+            RData::Svcb {
+                priority,
+                target,
+                params,
+            }
+        }
+        256 => {
+            if s.len() < 4 {
+                return Err("truncated URI rdata".into());
+            }
+            RData::Uri {
+                priority: be_u16(0)?,
+                weight: be_u16(2)?,
+                target: s[4..].to_vec(),
+            }
+        }
+        37 => {
+            if s.len() < 5 {
+                return Err("truncated CERT rdata".into());
+            }
+            RData::Cert {
+                cert_type: be_u16(0)?,
+                key_tag: be_u16(2)?,
+                algorithm: s[4],
+                cert: b64(&s[5..]),
+            }
+        }
+        108 if s.len() == 6 => RData::Eui(
+            s.iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join("-"),
+        ),
+        109 if s.len() == 8 => RData::Eui(
+            s.iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join("-"),
+        ),
         _ => RData::Other(s.to_vec()),
     })
 }
@@ -824,6 +912,101 @@ fn quote_txt(bytes: &[u8]) -> String {
     out
 }
 
+fn svcb_key_name(k: u16) -> String {
+    match k {
+        0 => "mandatory".into(),
+        1 => "alpn".into(),
+        2 => "no-default-alpn".into(),
+        3 => "port".into(),
+        4 => "ipv4hint".into(),
+        5 => "ech".into(),
+        6 => "ipv6hint".into(),
+        7 => "dohpath".into(),
+        8 => "ohttp".into(),
+        10 => "docpath".into(),
+        other => format!("key{other}"),
+    }
+}
+
+fn svcb_escape_bytes(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for &b in bytes {
+        match b {
+            b',' | b'\\' | b'"' => {
+                out.push('\\');
+                out.push(b as char);
+            }
+            0x20..=0x7e => out.push(b as char),
+            _ => out.push_str(&format!("\\{b:03}")),
+        }
+    }
+    out
+}
+
+fn svcb_param_text(key: u16, val: &[u8]) -> String {
+    let name = svcb_key_name(key);
+    match key {
+        0 => {
+            let keys: Vec<String> = val
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| svcb_key_name(u16::from_be_bytes(*c)))
+                .collect();
+            format!("{name}=\"{}\"", keys.join(","))
+        }
+        1 => {
+            let mut ids = Vec::new();
+            let mut i = 0usize;
+            while i < val.len() {
+                let l = val[i] as usize;
+                i += 1;
+                if i + l > val.len() {
+                    break;
+                }
+                ids.push(svcb_escape_bytes(&val[i..i + l]));
+                i += l;
+            }
+            format!("{name}=\"{}\"", ids.join(","))
+        }
+        2 => name,
+        3 => {
+            if val.len() >= 2 {
+                format!("{name}={}", u16::from_be_bytes([val[0], val[1]]))
+            } else {
+                name
+            }
+        }
+        4 => {
+            let ips: Vec<String> = val
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| Ipv4Addr::from(*c).to_string())
+                .collect();
+            format!("{name}=\"{}\"", ips.join(","))
+        }
+        5 => format!("{name}=\"{}\"", svcb_escape_bytes(b64(val).as_bytes())),
+        6 => {
+            let ips: Vec<String> = val
+                .as_chunks::<16>()
+                .0
+                .iter()
+                .map(|c| Ipv6Addr::from(*c).to_string())
+                .collect();
+            format!("{name}=\"{}\"", ips.join(","))
+        }
+        7 | 10 => format!("{name}=\"{}\"", svcb_escape_bytes(val)),
+        _ => {
+            if val.is_empty() {
+                name
+            } else {
+                format!("{name}=\"{}\"", svcb_escape_bytes(val))
+            }
+        }
+    }
+}
+
 fn rdata_text(rd: &RData) -> String {
     match rd {
         RData::A(s) | RData::Aaaa(s) | RData::Name(s) => s.clone(),
@@ -897,6 +1080,74 @@ fn rdata_text(rd: &RData) -> String {
             iterations,
             salt,
         } => format!("{algorithm} {flags} {iterations} {salt}"),
+        RData::Svcb {
+            priority,
+            target,
+            params,
+        } => {
+            let mut p = params.clone();
+            p.sort_by_key(|(k, _)| *k);
+            let ps: Vec<String> = p.iter().map(|(k, v)| svcb_param_text(*k, v)).collect();
+            if ps.is_empty() {
+                format!("{priority} {target}")
+            } else {
+                format!("{priority} {target} {}", ps.join(" "))
+            }
+        }
+        RData::Uri {
+            priority,
+            weight,
+            target,
+        } => format!(
+            "{priority} {weight} \"{}\"",
+            String::from_utf8_lossy(target)
+                .chars()
+                .flat_map(|c| {
+                    if c == '\\' || c == '"' {
+                        vec!['\\', c]
+                    } else {
+                        vec![c]
+                    }
+                })
+                .collect::<String>()
+        ),
+        RData::Cert {
+            cert_type,
+            key_tag,
+            algorithm,
+            cert,
+        } => {
+            let ct = match cert_type {
+                1 => "PKIX",
+                2 => "SPKI",
+                3 => "PGP",
+                4 => "IPKIX",
+                5 => "ISPKI",
+                6 => "IPGP",
+                7 => "ACPKIX",
+                8 => "IACPKIX",
+                253 => "URI",
+                254 => "OID",
+                _ => return format!("{cert_type} {key_tag} {algorithm} {cert}"),
+            };
+            let alg = match algorithm {
+                1 => "RSAMD5",
+                2 => "DH",
+                3 => "DSA",
+                5 => "RSASHA1",
+                7 => "RSASHA1-NSEC3-SHA1",
+                8 => "RSASHA256",
+                10 => "RSASHA512",
+                12 => "ECC-GOST",
+                13 => "ECDSAP256SHA256",
+                14 => "ECDSAP384SHA384",
+                15 => "ED25519",
+                16 => "ED448",
+                _ => return format!("{ct} {key_tag} {algorithm} {cert}"),
+            };
+            format!("{ct} {key_tag} {alg} {cert}")
+        }
+        RData::Eui(s) => s.clone(),
         RData::Other(bytes) => hex(bytes),
     }
 }
@@ -1033,7 +1284,11 @@ fn record_dict(rec: &Record, owner: &str, ttl: u32, class: u16) -> Value {
             m.insert("iterations".into(), Value::from(*iterations));
             m.insert("salt".into(), Value::String(salt.clone()));
         }
-        RData::Other(_) => {}
+        RData::Svcb { .. }
+        | RData::Uri { .. }
+        | RData::Cert { .. }
+        | RData::Eui(_)
+        | RData::Other(_) => {}
     }
     m.insert("owner".into(), Value::String(owner.to_string()));
     m.insert("type".into(), Value::String(qtype_name(rec.rtype)));

@@ -1,0 +1,45 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    d: /tmp/ransible-probe/xmlcheck
+    f: /tmp/ransible-probe/xmlcheck/sample.xml
+  tasks:
+    - file: {path: "{{ d }}", state: absent}
+      check_mode: false
+      diff: false
+    - file: {path: "{{ d }}", state: directory}
+      check_mode: false
+      diff: false
+    - copy:
+        dest: "{{ f }}"
+        content: |
+          <root>
+            <a x="1">one</a>
+            <b>two</b>
+          </root>
+      check_mode: false
+      diff: false
+    - community.general.xml: {path: "{{ f }}", xpath: /root/a, value: "changed"}
+      register: r1
+    - debug: msg="{{ r1.changed }}|{{ r1.diff.before | default('-') }}|{{ r1.diff.after | default('-') }}|{{ lookup('file', f) }}"
+    - community.general.xml: {path: "{{ f }}", xpath: /root/b, state: absent}
+      register: r2
+    - debug: msg="{{ r2.changed }}|{{ r2.diff.before | default('-') }}|{{ r2.diff.after | default('-') }}|{{ lookup('file', f) }}"
+    - community.general.xml:
+        path: "{{ f }}"
+        xpath: /root
+        add_children: [{c: "3"}]
+      register: r3
+    - debug: msg="{{ r3.changed }}|{{ r3.diff.before | default('-') }}|{{ r3.diff.after | default('-') }}|{{ lookup('file', f) }}"
+    - community.general.xml:
+        xmlstring: "<root><a>1</a></root>"
+        xpath: /root/a
+        value: "2"
+      register: r4
+    - debug: msg="{{ r4.changed }}|{{ r4.xmlstring }}"
+    - community.general.xml:
+        path: "{{ f }}"
+        xpath: /root
+        value: "same"
+      register: r5
+    - debug: msg="{{ r5.changed }}|{{ r5.diff | default('-') }}"

@@ -54,6 +54,10 @@ pub fn run(module: &str, a: &Args, ctx: &Ctx) -> Result<Res> {
         "zfs" => zfs(a, ctx),
         "zpool" => zpool(a, ctx),
         "portage" => portage(a, ctx),
+        "xml" => xml(a, ctx),
+        "k8s" => k8s(a, ctx),
+        "k8s_info" => k8s_info(a, ctx),
+        "k8s_scale" => k8s_scale(a, ctx),
         other => Err(anyhow!("unsupported module '{other}'")),
     }
 }
@@ -77,12 +81,14 @@ fn ok_or_fail(o: crate::conn::Output, what: &str) -> Option<Res> {
 mod archive;
 mod crypttab;
 mod ini;
+mod k8s;
 mod langpkg;
 mod pids;
 mod pkgmgr;
 mod portage;
 mod sysmisc;
 mod system;
+mod xml;
 mod zfs;
 mod zpool;
 
@@ -92,6 +98,7 @@ use archive::*;
 use crypttab::*;
 #[allow(unused_imports)]
 use ini::*;
+use k8s::*;
 #[allow(unused_imports)]
 use langpkg::*;
 #[allow(unused_imports)]
@@ -102,6 +109,7 @@ use portage::*;
 use sysmisc::*;
 #[allow(unused_imports)]
 pub(crate) use system::*;
+use xml::*;
 use zfs::*;
 use zpool::*;
 

@@ -4,6 +4,27 @@ Status is *measured*: `make e2e` runs each case with real `ansible-playbook` and
 against fresh systemd containers (podman) and compares changed/failed/unreachable counts,
 remote state and idempotence (second run = 0 changes).
 
+## Unreleased
+
+- **Native `community.general.xml`**: pure-Rust XML DOM + XPath 1.0 module
+  (namespaces, predicates, `value`/`attribute`, `state: absent`,
+  `add_children`/`set_children` with YAML or XML input, `insertbefore`/
+  `insertafter`, `count`, `print_match`, `content: text|attribute`,
+  `pretty_print`, `backup`, check mode and diff) preserving source attribute
+  and namespace-declaration order. Matches real Ansible byte-for-byte on the
+  `xml`, `xmlcheck` and `xmledge` probe fixtures (39 result checks).
+- **Lookup expansion**: `community.general.dig` now parses SVCB/HTTPS, URI,
+  CERT, EUI48 and EUI64 records in flat text mode (HTTPS output matches real
+  Ansible for `cloudflare.com`), while flat=0 keeps the plugin's
+  `supported_types` field set.
+- **Native Kubernetes modules**: `kubernetes.core.k8s` (`create`/`update`/
+  `patch`/`replace`/`apply`/`delete`, labels, `delete_all`, `wait`,
+  `wait_condition`, `diff`, `hidden_fields`, check mode), `k8s_info`
+  (`resources`/`api_found`, selectors, `metadata_only`, wait) and `k8s_scale`
+  (`replicas`, `current_replicas`, `resource_version`, wait, check mode)
+  backed by the target `kubectl` CLI. Exercised with a deterministic fake
+  `kubectl` state machine; no Python Kubernetes client needed.
+
 ## Release v0.7.1 (2026-12-24)
 
 - **Facts parity hardening**: `setup` preserves multiline environment values
@@ -1154,5 +1175,9 @@ identical to the normal run; only `ansible_python`, `ansible_python_version` and
   and `community.general.keyring` (OS credential stores); FQCN spelling is
   preserved in lookup failure messages, and `userpass` values are registered
   as redactable secrets like real Ansible.
-- Remaining explicitly gated compatibility gaps: `community.general.xml`
-  (requires lxml XPath/tree editing) and Kubernetes `k8s` wait/diff modules.
+- Added native `community.general.xml` (DOM + XPath 1.0, namespaces,
+  children/value/attribute/count/print_match/content, pretty-print, backup,
+  check mode and diff) and native kubectl-backed `kubernetes.core.k8s`,
+  `k8s_info` and `k8s_scale` (create/update/patch/replace/apply/delete,
+  wait/wait_condition, diff, selectors, scale). Verified by `xml`/`xmlcheck`/
+  `xmledge` probes against real Ansible and a fake-kubectl module exercise.

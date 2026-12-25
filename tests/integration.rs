@@ -1491,3 +1491,62 @@ fn interpreter_discovery_explicit_and_python2_fallback_match_ansible() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn k8s_modules_use_kubectl_cli() {
+    if cfg!(windows) {
+        return;
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fake_bin = root.join("tests/fixtures/k8s");
+    let state =
+        std::env::temp_dir().join(format!("ransible-k8s-state-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&state);
+    let path = format!(
+        "{}:{}",
+        fake_bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_ransible"))
+        .args([
+            "playbook",
+            "tests/fixtures/k8s/playbook.yml",
+            "-i",
+            "tests/fixtures/compat/inv_local.ini",
+        ])
+        .env("PATH", path)
+        .env("K8S_FAKE_STATE", &state)
+        .env("NO_COLOR", "1")
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "k8s fake playbook failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("\"msg\": \"True|create|1|2|cm1\""),
+        "{stdout}"
+    );
+    assert!(stdout.contains("\"msg\": \"False|update|1|2\""), "{stdout}");
+    assert!(stdout.contains("\"msg\": \"True|update|2|3\""), "{stdout}");
+    assert!(stdout.contains("\"msg\": \"False|True|1|2\""), "{stdout}");
+    assert!(
+        stdout.contains("\"msg\": \"False|False|0|Failed to find API"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("\"msg\": \"True|delete|Success\""),
+        "{stdout}"
+    );
+    assert!(stdout.contains("\"msg\": \"False|delete|0\""), "{stdout}");
+    assert!(stdout.contains("\"msg\": \"True|3|3\""), "{stdout}");
+    assert!(stdout.contains("\"msg\": \"False|3\""), "{stdout}");
+    assert!(
+        stdout.contains("\"msg\": \"False|current replicas 1 does not match"),
+        "{stdout}"
+    );
+    let _ = std::fs::remove_file(&state);
+}

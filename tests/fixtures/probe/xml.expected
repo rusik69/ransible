@@ -1,0 +1,175 @@
+/opt/ansible-venv/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/ansible-venv/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|/business/rating|present|-"
+}
+
+TASK [community.general.xml] ***************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "False|/business/rating|-"
+}
+
+TASK [community.general.xml] ***************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "False|2|found 2 nodes|/business/beers/beer"
+}
+
+TASK [community.general.xml] ***************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "False|[\"/business/beers/beer[1]\", \"/business/beers/beer[2]\"]|selector '/business/beers/beer' match: [\"/business/beers/beer[1]\", \"/business/beers/beer[2]\"]"
+}
+
+TASK [community.general.xml] ***************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "False|2|2|[{\"beer\": \"Rochefort 10\"}, {\"beer\": \"St. Bernardus Abbot 12\"}]"
+}
+
+TASK [community.general.xml] ***************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "False|1|1|[{\"rating\": {\"subjective\": \"true\"}}]"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|/business/rating/@subjective|absent"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|/business/rating|present"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "<?xml version='1.0' encoding='UTF-8'?>\n<business type=\"bar\">\n  <name>Tasty Beverage Co.</name>\n  <beers>\n    <beer>Rochefort 10</beer>\n    <beer>St. Bernardus Abbot 12</beer>\n  </beers>\n  <rating subjective=\"false\">11</rating>\n</business>"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|/business/rating2"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|/business/rating2"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<root><a x=\"1\">three</a><a x=\"2\">three</a></root>"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<root>\n  <a>1</a>\n</root>\n"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|/root/b|<?xml version='1.0' encoding='UTF-8'?>\n<root><a>1</a><b/></root>"
+}
+
+TASK [add children with attributes, text and nested children] ******************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<business type=\"bar\">\n  <name>Tasty Beverage Co.</name>\n  <beers>\n    <beer>Rochefort 10</beer>\n    <beer>St. Bernardus Abbot 12</beer>\n  </beers>\n  <rating subjective=\"false\">11</rating>\n<building name=\"Scumm bar\" location=\"Monkey island\">unreal<floor>Pirate hall</floor><floor>Grog storage</floor></building><simple/></business>"
+}
+
+TASK [replace children of an element] ******************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<business type=\"bar\">\n  <name>Tasty Beverage Co.</name>\n  <beers>\n    <beer>A</beer><beer>B</beer></beers>\n  <rating subjective=\"false\">11</rating>\n<building name=\"Scumm bar\" location=\"Monkey island\">unreal<floor>Pirate hall</floor><floor>Grog storage</floor></building><simple/></business>"
+}
+
+TASK [insert a child before the first match] ***********************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<business type=\"bar\">\n  <name>Tasty Beverage Co.</name>\n  <beers>\n    <zero>0</zero><beer>A</beer><beer>B</beer></beers>\n  <rating subjective=\"false\">11</rating>\n<building name=\"Scumm bar\" location=\"Monkey island\">unreal<floor>Pirate hall</floor><floor>Grog storage</floor></building><simple/></business>"
+}
+
+TASK [insert a child after the last match] *************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<business type=\"bar\">\n  <name>Tasty Beverage Co.</name>\n  <beers>\n    <zero>0</zero><beer>A</beer><beer>B</beer><nine>9</nine></beers>\n  <rating subjective=\"false\">11</rating>\n<building name=\"Scumm bar\" location=\"Monkey island\">unreal<floor>Pirate hall</floor><floor>Grog storage</floor></building><simple/></business>"
+}
+
+TASK [namespaced attribute update] *********************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<x:root xmlns:x=\"urn:x\" xmlns:y=\"urn:y\"><x:a y:attr=\"2\">t</x:a></x:root>"
+}
+
+TASK [namespaced element count] ************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "False|2|found 2 nodes"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=42   changed=16   unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

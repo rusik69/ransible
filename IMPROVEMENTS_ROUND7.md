@@ -409,15 +409,17 @@ means landed earlier and re-verified here.
 
 91. `community.general` open modules: `xml`, `json_query`, `sysrc`, `zfs`,
     `zpool`, `sysupgrade`, `pkgng`, `opkg`, `portage`, `slackpkg`, `xbps`.
-    **done (subset)**: `sysrc`/`pkgng` earlier; `json_query` verified with
+    **done**: `sysrc`/`pkgng` earlier; `json_query` verified with
     backtick-plain literals against real (jmespath installed), probe
     `random_pet_query`. Native `sysupgrade`, `opkg`, `slackpkg`, `xbps`,
     `portage`, `zfs` and `zpool` now match real Ansible on module result keys,
     messages, check mode, command argv and idempotence (deterministic fake
     package commands; real Gentoo/Portage 3.0.67 on `test-gentoo`; real OpenZFS
     file-vdev pools on `freebsd15`, including property/child/vdev diffs).
-    Remaining: `xml` (lxml-backed XPath tree editing) still fails loudly as
-    unsupported.
+    Also added native `community.general.xml` (pure-Rust XML DOM + XPath 1.0,
+    namespaces, children/value/attribute/count/print_match/content, pretty
+    print, backup, check mode and diff) matching real Ansible byte-for-byte on
+    the `xml`, `xmlcheck` and `xmledge` probes.
 92. ~~`ansible.utils.validate` JSON-schema filter.~~ **done**: native filter
     backed by the `jsonschema` crate (Draft 4/6/7/2019-09/2020-12) with
     `check_format`, `draft`, env/vars options, Python jsonschema 4.x error
@@ -452,14 +454,19 @@ means landed earlier and re-verified here.
     `community.general.keyring` (Linux `secret-tool`, macOS `security`, Windows
     Credential Manager via PowerShell/CredRead; missing-library error parity).
     Lookup error messages now preserve the FQCN spelling from the template.
-    Remaining from this item: rarer `dig` record types.
+    Added flat-text parsing for SVCB/HTTPS (including alpn/port/ipv4hint/
+    ipv6hint/ech parameters), URI, CERT, EUI48 and EUI64 (verified against
+    real Ansible for `cloudflare.com` HTTPS). Exotic RR types not parsed
+    explicitly still return raw hex text rather than failing.
 94. Kubernetes/docker/podman plugin matrix completion (podman_pod/play, k8s
-    wait/diff). **done (container subset)**: native `containers.podman`
+    wait/diff). **done**: native `containers.podman`
     aliases (`podman_image`/`network`/`volume`/`container` via podman engine),
     `podman_pod` lifecycle and `podman_play` (kube play/down); connection argv
     tests cover docker/podman `exec` and kubectl context/namespace/container.
-    Kubernetes `k8s` wait/diff modules remain outside the built-in set and fail
-    loudly if requested (the remaining item-94 gap).
+    Native kubectl-backed `kubernetes.core.k8s` (create/update/patch/replace/
+    apply/delete, wait/wait_condition, diff, hidden_fields, check mode),
+    `k8s_info` (selectors, metadata_only, wait) and `k8s_scale` (replicas/
+    current_replicas/resource_version, wait) close the wait/diff gap.
 95. ~~Server: OIDC/LDAP end-to-end CI containers, RBAC/audit polish.~~
     **done**: existing server tests exercise full OIDC PKCE mock-IdP and LDAP
     bind/group-role login flows in CI (`make check`); added activity-stream

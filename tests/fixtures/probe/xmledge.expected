@@ -1,0 +1,138 @@
+/opt/ansible-venv/lib/python3.13/site-packages/ansible/_internal/_ssh/_ssh_agent.py:17: CryptographyDeprecationWarning: DSA is deprecated and support will be removed in a future release. Use a more modern signature algorithm.
+  from cryptography.hazmat.primitives.asymmetric.dsa import (
+
+PLAY [localhost] ***************************************************************
+
+TASK [file] ********************************************************************
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/opt/ansible-venv/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.22/reference_appendices/interpreter_discovery.html for more information.
+changed: [localhost]
+
+TASK [file] ********************************************************************
+changed: [localhost]
+
+TASK [copy] ********************************************************************
+changed: [localhost]
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<business>\n  <beers>\n    </beers>\n  <item>alpha</item>\n</business>"
+}
+
+TASK [community.general.xml] ***************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "False|<?xml version='1.0' encoding='UTF-8'?>\n<business>\n  <beers>\n    </beers>\n  <item>alpha</item>\n</business>"
+}
+
+TASK [community.general.xml] ***************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "False|/business/missing"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<business>\n  <beers>\n    </beers>\n  <item>alpha</item>\n<extra a=\"1\">E</extra></business>"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|True|d2f16d66ead50076a1aaef10c7054e7b46da1a7c|<?xml version='1.0' encoding='UTF-8'?>\n<business>\n  <beers>\n    </beers>\n  <item>alpha</item>\n<extra a=\"2\">E</extra></business>"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<business>\n  <beers>\n    </beers>\n  <item>alpha</item>\n  <extra a=\"2\">E</extra>\n</business>"
+}
+
+TASK [community.general.xml] ***************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "False|<?xml version='1.0' encoding='UTF-8'?>\n<business>\n  <beers>\n    </beers>\n  <item>alpha</item>\n  <extra a=\"2\">E</extra>\n</business>"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<root>\n  <a>1</a>\n</root>\n"
+}
+
+TASK [namespaced document preserving declarations] *****************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<foo xmlns=\"http://x.test\" xmlns:attr=\"http://z.test\">\n  <bar>\n    <baz xmlns=\"http://y.test\" attr:my_namespaced_attribute=\"false\"/>\n  </bar>\n</foo>"
+}
+
+TASK [community.general.xml] ***************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[\"/x:r/x:a\"]|selector '/x:r/x:a' match: [\"/x:r/x:a\"]"
+}
+
+TASK [community.general.xml] ***************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[{\"{urn:x}a\": {\"{urn:x}v\": \"1\"}}]"
+}
+
+TASK [community.general.xml] ***************************************************
+[ERROR]: Task failed: Module failed: A non-string value True was parsed for element text at xpath '/r/a'. YAML values for booleans, octals, floats may not yield the string you intended. Quote the value to be explicit, like `value: "yes"`.
+Origin: /root/ransible/tests/fixtures/probe/xmledge.yml:78:11
+
+76     - debug: msg="{{ r11.matches | to_json }}"
+77     - block:
+78         - community.general.xml:
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "A non-string value True was parsed for element text at xpath '/r/a'. YAML values for booleans, octals, floats may not yield the string you intended. Quote the value to be explicit, like `value: \"yes\"`."}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "failed|A non-string value True was parsed for element text at xpath '/r/a'. YAML values for booleans, octals, floats may not yield the string you intended. Quote the value to be explicit, like `value: \"yes\"`."
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<r><a x=\"1\">v</a></r>"
+}
+
+TASK [community.general.xml] ***************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "True|<?xml version='1.0' encoding='UTF-8'?>\n<r><a x=\"1\"/></r>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=30   changed=11   unreachable=0    failed=0    skipped=0    rescued=1    ignored=0   
+

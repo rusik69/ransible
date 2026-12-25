@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+import json, os, sys
+
+state_path = os.environ.get("K8S_FAKE_STATE", "/tmp/k8sfake/state.json")
+args = sys.argv[1:]
+# strip global auth flags and their values
+value_flags = {"--kubeconfig","--context","--server","--token","--username","--password","--client-certificate","--client-key","--certificate-authority","--proxy-url","--as","--as-group","-n","--namespace","-l","--field-selector","-o","--type","--patch","--replicas","--cascade","--grace-period","--field-manager"}
+i = 0
+while i < len(args):
+    a = args[i]
+    if a in value_flags:
+        i += 2
+    elif a.startswith("--") and "=" in a:
+        i += 1
+    elif not a.startswith("-"):
+        break
+    else:
+        i += 1
+verb = args[i] if i < len(args) else ""
+rest = args[i+1:]
+def opt(name):
+    for j,x in enumerate(rest):
+        if x == name and j+1 < len(rest): return rest[j+1]
+        if x.startswith(name+"="): return x.split("=",1)[1]
+    return None
+def flag(name): return name in rest
+ns = opt("-n") or opt("--namespace") or "default"
+try:
+    state = json.load(open(state_path))
+except Exception:
+    state = {"rv": 1, "objects": {}}
+def save(): json.dump(state, open(state_path,"w"))
+def key(kind, nsx, name): return f"{kind.lower()}/{nsx}/{name}"
+def find_kind_name():
+    # after verb, skip flags; positional args before flags
+    pos=[]
+    j=0
+    while j < len(rest):
+        a=rest[j]
+        if a in value_flags or a in {"--ignore-not-found","--server-side","--force-conflicts"}: j += 2 if a in value_flags else 1
+        elif a.startswith("-"): j += 1
+        else: pos.append(a); j += 1
+    return pos
+def is_list(o): return o and o.get("kind","").endswith("List")
+def bump(o):
+    state["rv"] += 1
+    o.setdefault("metadata", {})["resourceVersion"] = str(state["rv"])
+    return o
+if verb == "get":
+    pos = find_kind_name()
+    kind = pos[0]; name = pos[1] if len(pos)>1 else None
+    target_ns = ns
+    if name:
+        k = key(kind, target_ns, name)
+        if k in state["objects"]:
+            print(json.dumps(state["objects"][k]))
+        elif flag("--ignore-not-found"):
+            pass
+        else:
+            print(f"Error from server (NotFound): {kind} \"{name}\" not found", file=sys.stderr); sys.exit(1)
+    else:
+        items=[v for kk,v in state["objects"].items() if kk.startswith(kind.lower()+"/")]
+        if opt("-l"):
+            sel=opt("-l"); kv=sel.split("=",1)
+            if len(kv)==2:
+                items=[o for o in items if o.get("metadata",{}).get("labels",{}).get(kv[0])==kv[1]]
+        if not items and kind.lower() == "badkind":
+            print(f"error: the server doesn't have a resource type \"{kind}\"", file=sys.stderr); sys.exit(1)
+        print(json.dumps({"apiVersion":"v1","kind": kind+"List","items":items}))
+elif verb in ("create","apply","replace"):
+    data = json.load(sys.stdin)
+    kind=data.get("kind",""); nsx=data.get("metadata",{}).get("namespace","default"); name=data.get("metadata",{}).get("name","")
+    k=key(kind,nsx,name)
+    old=state["objects"].get(k)
+    if verb=="create" and old is not None:
+        print(f"Error from server (AlreadyExists): {kind} \"{name}\" already exists", file=sys.stderr); sys.exit(1)
+    if verb=="apply":
+        obj=json.loads(json.dumps(old)) if old else data
+        def merge(a,b):
+            if isinstance(a,dict) and isinstance(b,dict):
+                out=dict(a)
+                for kk,vv in b.items():
+                    out[kk]=merge(out.get(kk),vv) if kk in out else vv
+                return out
+            return b
+        obj=merge(obj,data)
+    else:
+        obj=data
+    if old is None or json.dumps(old,sort_keys=True)!=json.dumps(obj,sort_keys=True):
+        obj=bump(obj)
+    state["objects"][k]=obj; save(); print(json.dumps(obj))
+elif verb == "patch":
+    pos=find_kind_name(); kind=pos[0]; name=pos[1]
+    nsx=ns; k=key(kind,nsx,name)
+    if k not in state["objects"]:
+        print(f"Error from server (NotFound): {kind} \"{name}\" not found", file=sys.stderr); sys.exit(1)
+    patch=json.loads(opt("--patch"))
+    old=state["objects"][k]
+    def merge(a,b):
+        if isinstance(a,dict) and isinstance(b,dict):
+            out=dict(a)
+            for kk,vv in b.items(): out[kk]=merge(out.get(kk),vv) if kk in out else vv
+            return out
+        return b
+    obj=merge(old,patch)
+    if json.dumps(old,sort_keys=True)!=json.dumps(obj,sort_keys=True): obj=bump(obj)
+    state["objects"][k]=obj; save(); print(json.dumps(obj))
+elif verb == "delete":
+    pos=find_kind_name(); kind=pos[0]; name=pos[1]
+    nsx=ns; k=key(kind,nsx,name)
+    if k in state["objects"]:
+        del state["objects"][k]; save()
+    print(json.dumps({"kind":"Status","apiVersion":"v1","metadata":{},"status":"Success","details":{"name":name,"kind":kind.lower()}}))
+elif verb == "scale":
+    pos=find_kind_name(); kind=pos[0]; name=pos[1]
+    nsx=ns; k=key(kind,nsx,name)
+    if k not in state["objects"]:
+        print(f"Error from server (NotFound): {kind} \"{name}\" not found", file=sys.stderr); sys.exit(1)
+    obj=state["objects"][k]
+    reps=int(opt("--replicas"))
+    obj.setdefault("spec",{})["replicas"]=reps
+    obj.setdefault("status",{})["replicas"]=reps
+    obj.setdefault("status",{})["readyReplicas"]=reps
+    obj=bump(obj); state["objects"][k]=obj; save(); print(json.dumps(obj))
+else:
+    print("unsupported fake kubectl verb "+verb, file=sys.stderr); sys.exit(2)
