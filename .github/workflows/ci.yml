@@ -162,8 +162,8 @@ jobs:
           ansible-galaxy collection install community.general ansible.posix ansible.utils
           ansible --version | head -2
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
-      - name: Ensure target pexpect for expect probe
-        run: python3 -m pip install --user --break-system-packages --quiet pexpect
+      - name: Ensure target pexpect/lxml for probes
+        run: python3 -m pip install --user --break-system-packages --quiet pexpect lxml
       - name: Run previous-version probe drift (informational)
         run: |
           if ! tests/tools/probe_drift.py; then
@@ -194,8 +194,8 @@ jobs:
           ansible-galaxy collection install community.general ansible.posix ansible.utils
           ansible --version | head -2
           echo "$PIPX_BIN_DIR" >> "$GITHUB_PATH"
-      - name: Ensure target pexpect for expect probe
-        run: python3 -m pip install --user --break-system-packages --quiet pexpect
+      - name: Ensure target pexpect/lxml for probes
+        run: python3 -m pip install --user --break-system-packages --quiet pexpect lxml
       - run: tests/tools/probe_drift.py
   erraudit:
     # Error-text differential audit: every invalid-argument case in
