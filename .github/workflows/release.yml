@@ -50,7 +50,7 @@ jobs:
         with: { path: dist, pattern: ransible-*, merge-multiple: true }
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with: { subject-path: "dist/*" }
       - uses: softprops/action-gh-release@v2
         with:
