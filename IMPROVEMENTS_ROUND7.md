@@ -407,8 +407,8 @@ means landed earlier and re-verified here.
 
 ## H. Modules, server, performance, docs — 91–100
 
-91. `community.general` open modules: `xml`, `json_query`, `sysrc`, `zfs`,
-    `zpool`, `sysupgrade`, `pkgng`, `opkg`, `portage`, `slackpkg`, `xbps`.
+91. ~~`community.general` open modules: `xml`, `json_query`, `sysrc`, `zfs`,
+    `zpool`, `sysupgrade`, `pkgng`, `opkg`, `portage`, `slackpkg`, `xbps`.~~
     **done**: `sysrc`/`pkgng` earlier; `json_query` verified with
     backtick-plain literals against real (jmespath installed), probe
     `random_pet_query`. Native `sysupgrade`, `opkg`, `slackpkg`, `xbps`,
@@ -458,8 +458,8 @@ means landed earlier and re-verified here.
     ipv6hint/ech parameters), URI, CERT, EUI48 and EUI64 (verified against
     real Ansible for `cloudflare.com` HTTPS). Exotic RR types not parsed
     explicitly still return raw hex text rather than failing.
-94. Kubernetes/docker/podman plugin matrix completion (podman_pod/play, k8s
-    wait/diff). **done**: native `containers.podman`
+94. ~~Kubernetes/docker/podman plugin matrix completion (podman_pod/play, k8s
+    wait/diff).~~ **done**: native `containers.podman`
     aliases (`podman_image`/`network`/`volume`/`container` via podman engine),
     `podman_pod` lifecycle and `podman_play` (kube play/down); connection argv
     tests cover docker/podman `exec` and kubectl context/namespace/container.

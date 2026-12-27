@@ -6,6 +6,11 @@ remote state and idempotence (second run = 0 changes).
 
 ## Unreleased
 
+- **Full `ansible-config dump` parity**: all 218 base options plus every plugin-type
+  section (608 lines for `--type all`) now match ansible-core 2.22, including env/ini
+  precedence and formatting for bool/int/float/list/path/pathspec/pathlist/tmppath,
+  absolute config paths, source annotations, and `--only-changed`. Verified across
+  defaults and env/ansible.cfg overrides.
 - **Native `community.general.xml`**: pure-Rust XML DOM + XPath 1.0 module
   (namespaces, predicates, `value`/`attribute`, `state: absent`,
   `add_children`/`set_children` with YAML or XML input, `insertbefore`/
@@ -358,9 +363,10 @@ ansible-core 2.22 registers secrets and masks every occurrence as `$REDACTED$` i
 - Registry semantics mirror `SecretMasker`: values stripped of `" \t\r\n"` before registration, empty-after-strip
   ignored, exact-substring case-sensitive matching, overlapping/touching spans merge into one placeholder.
 - `password` lookup registers the generated/loaded password (as real ansible does).
-- Still missing (tracked in `PLAN.md` workstream A): `vars_prompt` private auto-registration (ransible has no
-  `vars_prompt` support at all), `no_log` *option*-value registration (needs a root-capable fixture), vault/
-  `--ask-pass` registration (invisible in output), `_SECRETS_INPUT_FILES` config.
+- Also implemented in workstream K: `vars_prompt` private values auto-register; `_SECRETS_INPUT_FILES` /
+  `_ANSIBLE_SECRETS_INPUT_FILES` parses, validates, and registers secrets (including executable inputs); and
+  `no_log` option-value registration was verified with the root-capable BusyBox `user` differential.
+  Vault/`--ask-pass` values never surface in output, so registration is unobservable.
 
 ### Workstream C: accepted-but-ignored options audit (NOOP_OPTS)
 Every documented option ansible accepts that ransible used to ignore is now either implemented
@@ -411,8 +417,8 @@ ansible-core 2.22.1 sources (`ansible-doc -s` + module code), one option at a ti
   `cron_file`; macOS TCC blocks user crontab for both implementations), `shell` (confirms
   real shell expansion semantics for unset vars), `tempfile` (random-name shape + file/dir
   existence), `expect` (needs the `expect` binary on target; freeze machine needs `pexpect`).
-- Tracked gaps deferred to follow-up workstreams (see `PLAN.md` workstream D): BusyBox
-  `user` support (Alpine targets), macOS `setup` facts key parity.
+- Follow-up workstreams completed: BusyBox `user`/`group` (Alpine), macOS `setup` facts parity,
+  real SELinux host facts/`stat` contexts, and recursive-copy result shapes.
 
 ### Workstream E: template engine audit (2026-12-06)
 Measured against real ansible-core 2.22.1 (homebrew ansible 15.1.0).
@@ -492,8 +498,9 @@ Documented divergences (deliberately not fixed):
 | any other `ANSIBLE_<OPTION>` | **no** | real ansible maps every config option to an env override; ransible honours the run-affecting subset above and ignores the rest |
 | `ANSIBLE_ADMIN_PASSWORD`, `ANSIBLE_SECRET_KEY`, `ANSIBLE_EXTERNAL_URL`, `ANSIBLE_SERVER`, `ANSIBLE_WORKER_TOKEN`, `ANSIBLE_DATA_DIR` | yes | ransible server extensions, not ansible-core options |
 
-Tracked gaps: full `ansible-config dump -t all` (~608 entries incl. plugin sections) is not
-replicated; CLI-provided values carry no source annotation in the dump.
+Full `ansible-config dump -t all` parity is implemented: all base and plugin options,
+env/ini overrides, source annotations, and `--only-changed` match real ansible byte-for-byte
+after normalising the random `DEFAULT_LOCAL_TMP` suffix.
 
 ### Workstream G: forward-looking ansible-core 2.24/2.25 (tracked 2026-12-06)
 Announced removals affecting Ansible-compatible engines, measured against the 2.22

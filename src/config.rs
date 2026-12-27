@@ -115,6 +115,11 @@ pub fn load() -> Config {
             && let Ok(t) = std::fs::read_to_string(&p)
         {
             ini = parse_ini(&t);
+            let p = if p.is_absolute() {
+                p
+            } else {
+                std::env::current_dir().map(|cwd| cwd.join(&p)).unwrap_or(p)
+            };
             c.path = Some(p);
             break;
         }

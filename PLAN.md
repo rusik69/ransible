@@ -41,7 +41,7 @@ Playwright UI e2e, bounded parallel fact-gathering benchmark (`forks 1/4/8 =
 Workstreams are executed roughly in the order below; each one lands with its
 acceptance criteria met before the next starts.
 
-## A. Secret masking parity (2.22 headline) — core done (2026-12-05), gaps remain
+## A. Secret masking parity (2.22 headline) — done
 
 ansible-core 2.22 registers secrets and masks them everywhere as `$REDACTED$`:
 vault passwords, `--ask-pass`/`--ask-become-pass`, `no_log` option values, and
@@ -58,14 +58,11 @@ lines + memory/API), the `register_secret`/`mask_secrets` filters, `password` lo
 registration, and the `secrets` probe fixture (frozen vs real ansible 2.22.1; banner
 masking + custom placeholder included).
 
-Remaining gaps (tracked, not yet done):
-- `vars_prompt` private values auto-registered — ransible does not support `vars_prompt`
-  at all (feature gap, not just masking)
-- `no_log` option values: real 2.22 keeps the real value in results and registers it;
-  needs a root-capable fixture/e2e to verify (no non-root builtin module has no_log options)
-- vault password / `--ask-pass` / `--ask-become-pass` registration (values never reach
-  output in ransible; parity is invisible — revisit if they ever surface)
-- `_SECRETS_INPUT_FILES` config not supported
+Completed in workstream K: `vars_prompt` private values auto-register, `_SECRETS_INPUT_FILES`
+/ `_ANSIBLE_SECRETS_INPUT_FILES` parses and registers secrets (executable inputs, pathlist
+expansion, validation errors matching real), and `no_log` real-value retention is verified
+against the root-capable BusyBox `user` differential. Vault/`--ask-pass`/`--ask-become-pass`
+values never reach display output, so registration remains unobservable (documented parity).
 
 Scope:
 - secret registry + output masking in all sinks (console/JSON/events)
@@ -137,10 +134,8 @@ module sources (ansible 15.1.0 / core 2.22.1); every entry is now either impleme
 Acceptance met: `optaudit.baseline` stays empty; every implemented option has a probe
 fixture diffed against real ansible.
 
-Remaining, tracked for later workstreams: `stat.get_selinux_context` on real SELinux hosts
-(would need libselinux); recursive-copy result *shape* quirk (ansible returns the module
-result when the source tree has exactly one regular file, else a minimal
-`{dest, src, changed}` — see workstream D).
+Follow-ups completed: `stat.get_selinux_context` on real SELinux lab hosts (workstream I/J)
+and recursive-copy result shapes (workstream L, probe `copydir`).
 
 ## D. Module/facts coverage — done (2026-12-06)
 
@@ -167,18 +162,9 @@ result when the source tree has exactly one regular file, else a minimal
   - `expect` probe needs the `expect` binary on target (both implementations shell out);
     the freeze machine additionally needs `pexpect` for the real module.
 
-Deferred to dedicated follow-up workstreams (needs user sign-off):
-- **BusyBox user module**: real `user.py` has a BusyBox class (adduser/chpasswd/deluser/
-  delgroup, LOCK_INDICATOR `!`, direct /etc/passwd editing). Alpine-based targets have no
-  useradd/usermod/userdel, so ransible's `user` fails entirely there.
-- **macOS facts parity**: real ansible's macOS setup facts (65 keys) diverge from ransible's
-  Linux-oriented GATHER script (92 keys on macOS): real has `discovered_interpreter_python`/
-  `interfaces`/`loadavg`/`model`/`osrevision`/`osversion` that ransible lacks; ransible emits
-  27 Linux-only keys (bios_*, board_*, chassis_*, device_links, devices, lvm, mounts,
-  memory_mb, proc_cmdline, product_*, swap*, system_vendor, …) that real lacks on macOS.
-  Full parity is a larger project.
-- `stat.get_selinux_context` on real SELinux hosts (needs libselinux) — tracked under C.
-- recursive-copy result *shape* quirk — tracked under C.
+Follow-up workstreams completed: BusyBox `user`/`group` (workstream H), macOS facts parity
+(workstreams I/J), real SELinux host facts/`stat` contexts (lab audit), and recursive-copy
+result shapes (workstream L).
 
 ## E. Template engine audit — done (2026-12-06)
 
@@ -221,12 +207,14 @@ gap found.
   `~` expansion for env `ANSIBLE_ROLES_PATH`.
 - Env matrix documented in `COMPATIBILITY.md` ("Workstream F").
 
-Tracked gaps (not done):
-- full `ansible-config dump` (`-t all` prints ~608 entries incl. per-plugin-type sections);
-  ransible dumps only its honoured subset, but every line matches real byte-for-byte.
-- ransible does not implement ssh pipelining (`ANSIBLE_PIPELINING` has no effect).
-- CLI-flag-provided values are not source-annotated in the dump (real ansible tracks the
-  command line as a config source).
+Tracked gaps:
+- `ansible-config dump` now covers all **608 lines** of `-t all`: all 218 base options plus
+  all plugin sections, with env/ini precedence, pathspec/pathlist/list/bool/int/float/tmppath
+  formatting, relative config path resolution, source annotations, and `--only-changed`.
+  Verified byte-for-byte against real ansible (normalising the random `DEFAULT_LOCAL_TMP`
+  suffix), including env and ansible.cfg overrides, in `config_dump_matches_ansible`.
+- ransible does not implement ssh pipelining (`ANSIBLE_PIPELINING` has no effect; commands
+  already stream over one ssh session — documented no-op).
 
 ## G. Forward-looking: ansible-core 2.24/2.25 — done (2026-12-06)
 

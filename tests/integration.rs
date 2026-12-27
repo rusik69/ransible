@@ -1053,9 +1053,10 @@ fn probe_fixtures_match_ansible() {
     }
 }
 
-/// `ansible-config dump` parity for the options ransible honours. Runs the real
+/// `ansible-config dump` parity for all base and plugin options. Runs the real
 /// `ansible-config` under a clean env (HOME/PATH only) and asserts every ransible
-/// dump line appears verbatim in its output. Skips when real ansible is absent.
+/// dump line (including section layout) matches after normalising the random
+/// per-process `DEFAULT_LOCAL_TMP` suffix. Skips when real ansible is absent.
 #[test]
 fn config_dump_matches_ansible() {
     use std::process::Stdio;
@@ -1087,19 +1088,76 @@ fn config_dump_matches_ansible() {
             .filter(|l| !l.is_empty())
             .collect()
     };
-    let mut real_cmd = std::process::Command::new("ansible-config");
-    real_cmd.arg("dump");
-    let real: std::collections::HashSet<String> = dump(&mut real_cmd).into_iter().collect();
-    let mut mine_cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ransible"));
-    mine_cmd.args(["config", "dump"]);
-    let mine = dump(&mut mine_cmd);
+    let normalize = |lines: Vec<String>| -> Vec<String> {
+        lines
+            .into_iter()
+            .map(|l| {
+                if let Some(i) = l.find("ansible-local-") {
+                    format!("{}ansible-local-X", &l[..i])
+                } else {
+                    l
+                }
+            })
+            .collect()
+    };
+    let real = normalize({
+        let mut cmd = std::process::Command::new("ansible-config");
+        cmd.arg("dump");
+        dump(&mut cmd)
+    });
+    let mine = normalize({
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_ransible"));
+        cmd.args(["config", "dump"]);
+        dump(&mut cmd)
+    });
     assert!(!mine.is_empty(), "ransible config dump printed nothing");
-    for l in &mine {
-        assert!(
-            real.contains(l),
-            "line missing from real `ansible-config dump`: {l}"
-        );
-    }
+    assert_eq!(
+        mine, real,
+        "ransible config dump differs from ansible-config"
+    );
+
+    // Environment and config-file overrides for base and plugin options.
+    let dir = std::env::temp_dir().join(format!("ransible-config-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = dir.join("ansible.cfg");
+    std::fs::write(
+        &cfg,
+        "[defaults]\nforks = 7\nnocows = yes\n[callback]\ndisplay_ok_hosts = no\n",
+    )
+    .unwrap();
+    let run_override = |real: bool| -> Vec<String> {
+        let mut cmd = if real {
+            let mut c = std::process::Command::new("ansible-config");
+            c.arg("dump");
+            c
+        } else {
+            let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_ransible"));
+            c.args(["config", "dump"]);
+            c
+        };
+        let out = cmd
+            .env_clear()
+            .env("HOME", std::env::var("HOME").unwrap_or_default())
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("ANSIBLE_CONFIG", &cfg)
+            .env("ANSIBLE_FORKS", "9")
+            .env("ANSIBLE_CALLBACK_RESULT_FORMAT", "yaml")
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| l.trim().to_string())
+            .collect()
+    };
+    let real_over = normalize(run_override(true));
+    let mine_over = normalize(run_override(false));
+    assert_eq!(mine_over, real_over, "config dump override mismatch");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `setup` facts key-set parity on macOS: ransible's `ansible_facts` keys must be

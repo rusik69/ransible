@@ -1,4 +1,8 @@
 mod config;
+mod config_base;
+
+type ResolvedConfigOption = (String, String, String);
+type SelectedConfigPlugin<'a> = (&'a config_plugins::Plugin, Vec<ResolvedConfigOption>);
 mod config_plugins;
 mod conn;
 mod dig;
@@ -539,6 +543,7 @@ fn build_runner(c: &Common, dir: &Path, style: Option<events::Style>) -> Result<
         }
         if c.ask_pass {
             let pw = rpassword::prompt_password("SSH password: ")?;
+            secrets::register_secret(&pw);
             all.vars.insert("ansible_password".into(), pw.into());
         } else if let Some(f) = c.connection_password_file.clone().or_else(|| {
             std::env::var("ANSIBLE_CONNECTION_PASSWORD_FILE")
@@ -546,10 +551,12 @@ fn build_runner(c: &Common, dir: &Path, style: Option<events::Style>) -> Result<
                 .filter(|s| !s.is_empty())
         }) {
             let pw = read_password_file(&f)?;
+            secrets::register_secret(&pw);
             all.vars.insert("ansible_password".into(), pw.into());
         }
         if c.ask_become_pass {
             let pw = rpassword::prompt_password("BECOME password: ")?;
+            secrets::register_secret(&pw);
             all.vars.insert("ansible_become_password".into(), pw.into());
             all.vars.insert("ansible_become".into(), true.into());
         } else if let Some(f) = c.become_password_file.clone().or_else(|| {
@@ -558,6 +565,7 @@ fn build_runner(c: &Common, dir: &Path, style: Option<events::Style>) -> Result<
                 .filter(|s| !s.is_empty())
         }) {
             let pw = read_password_file(&f)?;
+            secrets::register_secret(&pw);
             all.vars.insert("ansible_become_password".into(), pw.into());
             all.vars.insert("ansible_become".into(), true.into());
         }
@@ -712,6 +720,9 @@ fn init_vault(file: &Option<String>, ask: bool, ids: &[String]) -> Result<()> {
     }
     if ask {
         pws.push((None, rpassword::prompt_password("Vault password: ")?));
+    }
+    for (_, pw) in &pws {
+        crate::secrets::register_secret(pw);
     }
     vault::set_passwords(pws);
     Ok(())
@@ -882,197 +893,7 @@ fn run() -> Result<i32> {
             args,
         } => {
             let cfg = config::get();
-            // Value-source annotation parity with `ansible-config dump`: `(default)`,
-            // `(env: ANSIBLE_X)` or the config file path when set via ansible.cfg.
-            let src = |ini_keys: &[(&str, &str)], env_name: &str| -> String {
-                if std::env::var(env_name)
-                    .ok()
-                    .filter(|v| !v.is_empty())
-                    .is_some()
-                {
-                    format!("env: {env_name}")
-                } else if ini_keys
-                    .iter()
-                    .any(|(s, k)| cfg.ini.contains_key(&(s.to_string(), k.to_string())))
-                {
-                    cfg.path
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "default".into())
-                } else {
-                    "default".into()
-                }
-            };
-            // python repr parity: bools print True/False, unset strings print None,
-            // list options print ['a', 'b']
-            let pybool = |b: bool| String::from(if b { "True" } else { "False" });
-            let pylist = |parts: &[String]| {
-                format!(
-                    "[{}]",
-                    parts
-                        .iter()
-                        .map(|p| format!("'{p}'"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            };
-            let cb: Vec<String> = cfg
-                .callbacks_enabled
-                .as_ref()
-                .map(|v| {
-                    v.split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default();
-            let rp: Vec<String> = cfg
-                .roles_path
-                .as_ref()
-                .map(|v| v.split(':').map(String::from).collect())
-                .unwrap_or_else(|| {
-                    // real ansible expands ~ in config values, including defaults
-                    [
-                        "~/.ansible/roles",
-                        "/usr/share/ansible/roles",
-                        "/etc/ansible/roles",
-                    ]
-                    .iter()
-                    .map(|s| config::expand(s))
-                    .collect()
-                });
-            // alphabetical, like the real dump; empty source = no annotation (CONFIG_FILE)
-            let entries: Vec<(String, String, String)> = vec![
-                (
-                    "CALLBACKS_ENABLED".into(),
-                    src(
-                        &[
-                            ("defaults", "callbacks_enabled"),
-                            ("defaults", "callback_whitelist"),
-                        ],
-                        "ANSIBLE_CALLBACKS_ENABLED",
-                    ),
-                    pylist(&cb),
-                ),
-                (
-                    "CONFIG_FILE()".into(),
-                    String::new(),
-                    cfg.path
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_else(|| "None".into()),
-                ),
-                (
-                    "DEFAULT_BECOME".into(),
-                    src(&[("privilege_escalation", "become")], "ANSIBLE_BECOME"),
-                    pybool(cfg.become_.unwrap_or(false)),
-                ),
-                (
-                    "DEFAULT_BECOME_FLAGS".into(),
-                    src(
-                        &[("privilege_escalation", "become_flags")],
-                        "ANSIBLE_BECOME_FLAGS",
-                    ),
-                    cfg.become_flags.clone().unwrap_or_default(),
-                ),
-                (
-                    "DEFAULT_BECOME_METHOD".into(),
-                    src(
-                        &[("privilege_escalation", "become_method")],
-                        "ANSIBLE_BECOME_METHOD",
-                    ),
-                    cfg.become_method.clone().unwrap_or_else(|| "sudo".into()),
-                ),
-                (
-                    "DEFAULT_BECOME_USER".into(),
-                    src(
-                        &[("privilege_escalation", "become_user")],
-                        "ANSIBLE_BECOME_USER",
-                    ),
-                    cfg.become_user.clone().unwrap_or_else(|| "root".into()),
-                ),
-                (
-                    "DEFAULT_FORKS".into(),
-                    src(&[("defaults", "forks")], "ANSIBLE_FORKS"),
-                    cfg.forks.unwrap_or(5).to_string(),
-                ),
-                (
-                    "DEFAULT_HOST_LIST".into(),
-                    src(&[("defaults", "inventory")], "ANSIBLE_INVENTORY"),
-                    pylist(&[cfg
-                        .inventory
-                        .clone()
-                        .unwrap_or_else(|| "/etc/ansible/hosts".into())]),
-                ),
-                (
-                    "DEFAULT_PRIVATE_KEY_FILE".into(),
-                    src(
-                        &[("defaults", "private_key_file")],
-                        "ANSIBLE_PRIVATE_KEY_FILE",
-                    ),
-                    cfg.private_key_file
-                        .clone()
-                        .unwrap_or_else(|| "None".into()),
-                ),
-                (
-                    "DEFAULT_REMOTE_USER".into(),
-                    src(&[("defaults", "remote_user")], "ANSIBLE_REMOTE_USER"),
-                    cfg.remote_user.clone().unwrap_or_else(|| "None".into()),
-                ),
-                (
-                    "DEFAULT_ROLES_PATH".into(),
-                    src(&[("defaults", "roles_path")], "ANSIBLE_ROLES_PATH"),
-                    pylist(&rp),
-                ),
-                (
-                    "DEFAULT_STDOUT_CALLBACK".into(),
-                    src(
-                        &[("defaults", "stdout_callback")],
-                        "ANSIBLE_STDOUT_CALLBACK",
-                    ),
-                    cfg.stdout_callback
-                        .clone()
-                        .unwrap_or_else(|| "default".into()),
-                ),
-                (
-                    "DEFAULT_TIMEOUT".into(),
-                    src(&[("defaults", "timeout")], "ANSIBLE_TIMEOUT"),
-                    cfg.timeout.unwrap_or(10).to_string(),
-                ),
-                (
-                    "DEFAULT_VAULT_PASSWORD_FILE".into(),
-                    src(
-                        &[("defaults", "vault_password_file")],
-                        "ANSIBLE_VAULT_PASSWORD_FILE",
-                    ),
-                    cfg.vault_password_file
-                        .clone()
-                        .unwrap_or_else(|| "None".into()),
-                ),
-                (
-                    "HOST_KEY_CHECKING".into(),
-                    src(
-                        &[("defaults", "host_key_checking")],
-                        "ANSIBLE_HOST_KEY_CHECKING",
-                    ),
-                    pybool(cfg.host_key_checking.unwrap_or(true)),
-                ),
-                // '_' sorts after the uppercase names, like the real dump; the
-                // pathlist value is shown resolved, like the real dump
-                (
-                    "_SECRETS_INPUT_FILES".into(),
-                    src(&[], "_ANSIBLE_SECRETS_INPUT_FILES"),
-                    pylist(
-                        &std::env::var("_ANSIBLE_SECRETS_INPUT_FILES")
-                            .unwrap_or_default()
-                            .split(',')
-                            .map(|s| s.trim())
-                            .filter(|s| !s.is_empty())
-                            .map(secrets::resolve_path)
-                            .collect::<Vec<String>>(),
-                    ),
-                ),
-            ];
+            let entries = config_base::base_entries(&cfg.ini, cfg.path.as_deref());
             match action.as_str() {
                 "view" => match &cfg.path {
                     Some(p) => print!("{}", std::fs::read_to_string(p)?),
@@ -1098,51 +919,99 @@ fn run() -> Result<i32> {
                             }
                         }
                     }
+                    if ptype == "base" && args.is_empty() {
+                        println!("\nGALAXY_SERVERS:");
+                    }
                     let section_types: Vec<&str> = if ptype == "all" {
                         vec![]
                     } else {
                         vec![ptype.as_str()]
                     };
-                    let mut any_plugin = false;
+                    let mut printed_plugin = false;
+                    let mut after_galaxy = false;
                     for sec in config_plugins::SECTIONS {
                         if !section_types.is_empty() && !section_types.contains(&sec.cli) {
                             continue;
                         }
-                        // GALAXY_SERVERS and empty plugin types print a bare blank section
-                        if sec.plugins.is_empty() {
-                            if ptype == "all" && args.is_empty() {
-                                println!("\n{}:", sec.title);
+                        let selected: Vec<SelectedConfigPlugin<'_>> = sec
+                            .plugins
+                            .iter()
+                            .filter(|p| args.is_empty() || args.iter().any(|a| a == p.name))
+                            .filter_map(|p| {
+                                let opts: Vec<_> = p
+                                    .options
+                                    .iter()
+                                    .filter_map(|o| {
+                                        let (source, display) = config_base::resolve_option(
+                                            &config_base::OptionSpec {
+                                                name: o.name,
+                                                kind: o.kind,
+                                                origin: o.origin,
+                                                default_display: o.display,
+                                                env: o.env,
+                                                ini: o.ini,
+                                            },
+                                            &cfg.ini,
+                                            cfg.path.as_deref(),
+                                        );
+                                        if only_changed
+                                            && (source == "default" || source == "REQUIRED")
+                                        {
+                                            None
+                                        } else {
+                                            Some((o.name.to_string(), source, display))
+                                        }
+                                    })
+                                    .collect();
+                                if only_changed && opts.is_empty() {
+                                    None
+                                } else {
+                                    Some((p, opts))
+                                }
+                            })
+                            .collect();
+                        if selected.is_empty() {
+                            if sec.plugins.is_empty()
+                                && ptype == "all"
+                                && args.is_empty()
+                                && (!only_changed || sec.title == "GALAXY_SERVERS")
+                            {
+                                if sec.title == "GALAXY_SERVERS" {
+                                    println!("\n{}:", sec.title);
+                                    after_galaxy = true;
+                                } else {
+                                    println!("\n{}:\n{}", sec.title, "=".repeat(sec.title.len()));
+                                }
                             }
                             continue;
                         }
-                        let mut printed_heading = false;
-                        for p in sec.plugins {
-                            if !args.is_empty() && !args.iter().any(|a| a == p.name) {
-                                continue;
-                            }
-                            let opts: Vec<_> = p
-                                .options
-                                .iter()
-                                .filter(|o| !only_changed || o.origin != "default")
-                                .collect();
-                            if only_changed && opts.is_empty() {
-                                continue;
-                            }
-                            if !printed_heading {
-                                if ptype == "all" {
-                                    println!("\n{}:\n{}", sec.title, "=".repeat(sec.title.len()));
-                                }
-                                printed_heading = true;
-                            }
-                            any_plugin = true;
-                            println!("{}:\n{}", p.name, "_".repeat(p.name.len()));
-                            for o in opts {
-                                println!("{}({}) = {}", o.name, o.origin, o.display);
+                        printed_plugin = true;
+                        if ptype == "all" {
+                            if after_galaxy {
+                                println!("\n\n{}:\n{}", sec.title, "=".repeat(sec.title.len()));
+                                after_galaxy = false;
+                            } else {
+                                println!("\n{}:\n{}", sec.title, "=".repeat(sec.title.len()));
                             }
                             println!();
                         }
+                        for (idx, (p, opts)) in selected.iter().enumerate() {
+                            if ptype != "all" || idx > 0 {
+                                println!();
+                            }
+                            println!("{}:\n{}", p.name, "_".repeat(p.name.len()));
+                            for (name, source, display) in opts {
+                                if source.is_empty() {
+                                    println!("{name} = {display}");
+                                } else {
+                                    println!("{name}({source}) = {display}");
+                                }
+                            }
+                        }
                     }
-                    let _ = any_plugin;
+                    if !printed_plugin && !matches!(ptype.as_str(), "all" | "base") {
+                        println!();
+                    }
                 }
                 other => {
                     return Err(anyhow!(
